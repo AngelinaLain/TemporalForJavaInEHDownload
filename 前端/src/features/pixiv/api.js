@@ -15,8 +15,8 @@ export const lookupSeries = (id, lastOrder) => api.get(`${root}/novels/lookup/se
   params: lastOrder == null ? undefined : { lastOrder }, timeout: 180000
 })
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
-export const importNovel = (novelId, seriesId, collectionId) => api.post(`${root}/novels/${novelId}/import`, null, {
-  params: { ...(seriesId ? { seriesId } : {}), ...(collectionId ? { collectionId } : {}) }
+export const importNovel = (novelId, seriesId, collectionId, seriesImportMode = 'MERGED') => api.post(`${root}/novels/${novelId}/import`, null, {
+  params: { ...(seriesId ? { seriesId, seriesImportMode } : {}), ...(collectionId ? { collectionId } : {}) }
 })
 
 export const listCollections = () => api.get(`${root}/collections`)

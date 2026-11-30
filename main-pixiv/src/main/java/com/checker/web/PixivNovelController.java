@@ -40,7 +40,8 @@ public class PixivNovelController {
     }
     @PostMapping("/{id}/import") public Result<Map<String, String>> importNovel(
             @PathVariable long id, @RequestParam(required = false) Long seriesId,
-            @RequestParam(required = false) Long collectionId) {
-        return Result.success(Map.of("workflowId", service.importNovel(id, seriesId, collectionId)));
+            @RequestParam(required = false) Long collectionId,
+            @RequestParam(defaultValue = "MERGED") String seriesImportMode) {
+        return Result.success(Map.of("workflowId", service.importNovel(id, seriesId, collectionId, seriesImportMode)));
     }
 }

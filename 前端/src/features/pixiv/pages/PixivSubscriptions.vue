@@ -6,7 +6,7 @@
     <el-card shadow="never">
       <el-table :data="subscriptions" v-loading="loading" row-key="id" empty-text="暂无 Pixiv 小说订阅">
         <el-table-column label="订阅" min-width="240"><template #default="{ row }"><strong>{{ row.name }}</strong><div class="muted">{{ row.scope === 'SERIES' ? `系列 #${row.seriesId}` : [row.keyword, ...parseTags(row.tags), row.authorName || row.authorId].filter(Boolean).join(' · ') }}</div></template></el-table-column>
-        <el-table-column label="合集" min-width="130"><template #default="{ row }">{{ collectionName(row.collectionId) }}</template></el-table-column>
+        <el-table-column label="合集" min-width="130"><template #default="{ row }">{{ collectionName(row.collectionId) }}<div v-if="row.scope === 'SERIES'" class="muted">{{ row.seriesImportMode === 'SPLIT' ? '按章节分册' : '合并一本' }}</div></template></el-table-column>
         <el-table-column label="间隔" width="100"><template #default="{ row }">{{ row.intervalMinutes }} 分钟</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '运行中' : '已暂停' }}</el-tag></template></el-table-column>
         <el-table-column label="上次检查" min-width="165"><template #default="{ row }">{{ formatDate(row.lastPollAt) }}<div v-if="row.lastError" class="error">{{ row.lastError }}</div></template></el-table-column>
@@ -24,7 +24,7 @@
           <el-form-item label="作者名"><el-input v-model="form.authorName" placeholder="可选，进一步筛选" /></el-form-item>
           <el-form-item label="检索范围"><el-select v-model="form.searchTarget"><el-option label="标签部分匹配" value="partial_match_for_tags" /><el-option label="标签完全匹配" value="exact_match_for_tags" /><el-option label="正文" value="text" /><el-option label="关键词" value="keyword" /></el-select></el-form-item>
         </template>
-        <template v-else><el-form-item label="系列 ID"><el-input v-model="form.seriesId" placeholder="Pixiv 系列 ID" /></el-form-item><el-form-item label="系列标题"><el-input v-model="form.seriesTitle" /></el-form-item></template>
+        <template v-else><el-form-item label="系列 ID"><el-input v-model="form.seriesId" placeholder="Pixiv 系列 ID" /></el-form-item><el-form-item label="系列标题"><el-input v-model="form.seriesTitle" /></el-form-item><el-form-item label="导入方式"><el-radio-group v-model="form.seriesImportMode"><el-radio value="MERGED">合并为一本</el-radio><el-radio value="SPLIT">按章节分册</el-radio></el-radio-group></el-form-item></template>
         <el-form-item label="存入合集"><el-select v-model="form.collectionId" clearable placeholder="默认小说书库"><el-option v-for="item in collections" :key="item.id" :value="item.id" :label="item.name" /></el-select><el-button text @click="createCollectionInline">新建合集</el-button></el-form-item>
         <el-form-item label="检查间隔"><el-input-number v-model="form.intervalMinutes" :min="15" :max="10080" /> <span class="muted">分钟</span></el-form-item>
         <el-form-item label="检索页数"><el-input-number v-model="form.maxPages" :min="1" :max="10" /></el-form-item>
@@ -48,7 +48,7 @@ import * as pixiv from '../api'
 const router = useRouter(), route = useRoute()
 const subscriptions = ref([]), collections = ref([]), items = ref([])
 const loading = ref(false), saving = ref(false), polling = ref(null), dialog = ref(false), itemsOpen = ref(false), itemsTitle = ref(''), editingId = ref(null)
-const defaults = () => ({ name: '', scope: 'SEARCH', keyword: '', tags: [], authorId: '', authorName: '', searchTarget: 'partial_match_for_tags', seriesId: null, seriesTitle: '', intervalMinutes: 60, maxPages: 3, enabled: true, autoImport: true, initialMode: 'NEW_ONLY', collectionId: null, selectedNovelIds: [] })
+const defaults = () => ({ name: '', scope: 'SEARCH', keyword: '', tags: [], authorId: '', authorName: '', searchTarget: 'partial_match_for_tags', seriesId: null, seriesTitle: '', intervalMinutes: 60, maxPages: 3, enabled: true, autoImport: true, initialMode: 'NEW_ONLY', seriesImportMode: 'MERGED', collectionId: null, selectedNovelIds: [] })
 const form = reactive(defaults())
 const parseTags = value => { try { return Array.isArray(value) ? value : JSON.parse(value || '[]') } catch { return [] } }
 const formatDate = value => value ? new Date(value).toLocaleString('zh-CN') : '—'

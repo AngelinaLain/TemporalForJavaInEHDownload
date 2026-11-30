@@ -43,11 +43,15 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
     @Override public void saveNovel(PixivCrawlActivity.Novel novel, String seriesTitle) { novels.save(novel, seriesTitle); }
     @Override public void packaging(List<PixivCrawlActivity.Novel> items) { novels.status(items, "PACKAGING"); }
     @Override public PixivArchiveManager.Result archive(List<PixivCrawlActivity.Novel> items, String seriesTitle,
-                                                        Long collectionId) {
+                                                        Long collectionId, boolean split) {
         novels.status(items, "WAITING_KOMGA");
         String collectionName = collectionId == null ? null : collections.get(collectionId).getName();
-        return archive.archive(items, seriesTitle, collectionName);
+        return archive.archive(items, seriesTitle, collectionName, split);
     }
+    @Override public void removeMergedSeries(long seriesId, String splitPath) {
+        archive.removeMergedSeries(seriesId, splitPath);
+    }
+    @Override public List<String> mergedSeriesPaths(long seriesId) { return novels.mergedSeriesPaths(seriesId); }
     @Override public void imported(List<PixivCrawlActivity.Novel> items, String path, String bookId,
                                    Long collectionId, String komgaCollectionId) {
         if (collectionId != null) collections.recordImport(collectionId,

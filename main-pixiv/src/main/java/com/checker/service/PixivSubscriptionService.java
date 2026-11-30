@@ -41,7 +41,16 @@ public class PixivSubscriptionService {
     }
     public PixivSubscription update(long id, PixivSubscriptionRequest request) {
         validateCollection(request.collectionId());
-        return subscriptions.save(id, request);
+        PixivSubscription previous = subscriptions.get(id);
+        PixivSubscription saved = subscriptions.save(id, request);
+        // A format switch is an explicit request to rebuild the existing series, even if RSS found no new chapter.
+        if ("SERIES".equals(saved.getScope()) && Boolean.TRUE.equals(saved.getAutoImport())
+                && !java.util.Objects.equals(previous.getSeriesImportMode(), saved.getSeriesImportMode())) {
+            subscriptions.items(id).stream().map(PixivSubscriptionItem::getNovelId)
+                    .filter(java.util.Objects::nonNull).findFirst()
+                    .ifPresent(novelId -> startImport(saved, novelId, saved.getSeriesId()));
+        }
+        return saved;
     }
     public void delete(long id) { subscriptions.delete(id); }
     private void validateCollection(Long id) { if (id != null) collections.get(id); }
@@ -133,7 +142,8 @@ public class PixivSubscriptionService {
             startImport(subscription, firstNovel, subscription.getSeriesId());
     }
     private void startImport(PixivSubscription subscription, long novelId, Long seriesId) {
-        novels.importNovel(novelId, seriesId, subscription.getCollectionId());
+        novels.importNovel(novelId, seriesId, subscription.getCollectionId(),
+                seriesId == null ? "MERGED" : subscription.getSeriesImportMode());
         subscriptions.status(subscription.getId(), novelId, "IMPORTING");
     }
 }

@@ -6,4 +6,4 @@ import java.util.List;
 public record PixivSubscriptionRequest(String name, String scope, String keyword, List<String> tags,
         String authorId, String authorName, String searchTarget, Long seriesId, String seriesTitle,
         Integer intervalMinutes, Integer maxPages, Boolean enabled, Boolean autoImport,
-        String initialMode, Long collectionId, List<Long> selectedNovelIds) { }
+        String initialMode, String seriesImportMode, Long collectionId, List<Long> selectedNovelIds) { }

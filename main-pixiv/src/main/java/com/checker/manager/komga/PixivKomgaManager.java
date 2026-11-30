@@ -56,6 +56,19 @@ public class PixivKomgaManager {
         throw new IOException("Komga did not index the Pixiv EPUB within 10 minutes");
     }
 
+    public void scanAndConfirmRemoved(ArchiveTargetConfig target, String relativeDir,
+                                      String filename, String prefix) throws Exception {
+        Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
+                .post(RequestBody.create(new byte[0])).build();
+        execute(scan);
+        String title = filename.substring(prefix.length(), filename.length() - ".epub".length()).trim();
+        for (int attempt = 0; attempt < 40; attempt++) {
+            if (findExact(target, relativeDir, filename, prefix, title) == null) return;
+            Thread.sleep(15_000);
+        }
+        throw new IOException("Komga still lists the removed combined EPUB after 10 minutes");
+    }
+
     /** Komga collections contain Series IDs. Confirm the book belongs to the Pixiv library first. */
     public synchronized String ensureCollectionMembership(String name, String bookId, String libraryId) throws IOException {
         JsonNode book = mapper.readTree(execute(authorized(base + "/api/v1/books/" + bookId).get().build()));

@@ -17,7 +17,9 @@ public interface PixivLocalActivity {
     @ActivityMethod void saveNovel(PixivCrawlActivity.Novel novel, String seriesTitle);
     @ActivityMethod void packaging(List<PixivCrawlActivity.Novel> novels);
     @ActivityMethod com.checker.manager.archive.PixivArchiveManager.Result archive(
-            List<PixivCrawlActivity.Novel> novels, String seriesTitle, Long collectionId);
+            List<PixivCrawlActivity.Novel> novels, String seriesTitle, Long collectionId, boolean split);
+    @ActivityMethod void removeMergedSeries(long seriesId, String splitPath);
+    @ActivityMethod List<String> mergedSeriesPaths(long seriesId);
     @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId,
                                   Long collectionId, String komgaCollectionId);
     @ActivityMethod void failed(long novelId, String message);

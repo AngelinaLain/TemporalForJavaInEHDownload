@@ -26,6 +26,7 @@ public class PixivSubscription {
     private Boolean enabled;
     private Boolean autoImport;
     private String initialMode;
+    private String seriesImportMode;
     private Boolean initialScanDone;
     private Long collectionId;
     private LocalDateTime nextPollAt;

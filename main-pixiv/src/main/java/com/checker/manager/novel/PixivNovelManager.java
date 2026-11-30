@@ -68,6 +68,12 @@ public class PixivNovelManager {
         }
     }
 
+    public List<String> mergedSeriesPaths(long seriesId) {
+        return jdbc.queryForList("SELECT DISTINCT archive_path FROM pixiv_novels WHERE series_id=? " +
+                "AND archive_path IS NOT NULL AND archive_path LIKE ?", String.class,
+                seriesId, "%[pixiv-s" + seriesId + "]%.epub");
+    }
+
     public void failed(long novelId, String error) {
         jdbc.update("UPDATE pixiv_novels SET status='FAILED', last_error=? WHERE novel_id=?",
                 error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)), novelId);

@@ -55,6 +55,8 @@ public class PixivSubscriptionManager {
             throw new IllegalArgumentException("Invalid poll interval or page limit");
         String mode = request.initialMode() == null ? "NEW_ONLY" : request.initialMode();
         if (!List.of("NEW_ONLY", "CURRENT").contains(mode)) throw new IllegalArgumentException("Invalid initial mode");
+        String seriesMode = request.seriesImportMode() == null ? "MERGED" : request.seriesImportMode();
+        if (!List.of("MERGED", "SPLIT").contains(seriesMode)) throw new IllegalArgumentException("Invalid series import mode");
         PixivSubscription value = id == null ? new PixivSubscription() : get(id);
         value.setName(request.name().trim()); value.setScope(scope); value.setKeyword(keyword);
         try { value.setTags(json.writeValueAsString(tags)); }
@@ -64,7 +66,7 @@ public class PixivSubscriptionManager {
         value.setIntervalMinutes(interval); value.setMaxPages(pages);
         value.setEnabled(request.enabled() == null || request.enabled());
         value.setAutoImport(request.autoImport() == null || request.autoImport());
-        value.setInitialMode(mode); value.setCollectionId(request.collectionId());
+        value.setInitialMode(mode); value.setSeriesImportMode(seriesMode); value.setCollectionId(request.collectionId());
         if (id == null) { value.setInitialScanDone(false); mapper.insert(value); }
         else mapper.updateById(value);
         return value;

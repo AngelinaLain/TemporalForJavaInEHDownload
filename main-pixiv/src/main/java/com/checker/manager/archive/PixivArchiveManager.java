@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.stream.Stream;
 
 @Component
 public class PixivArchiveManager {
@@ -62,12 +63,16 @@ public class PixivArchiveManager {
     }
 
     public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName) {
+        return archive(novels, seriesTitle, collectionName, false);
+    }
+
+    public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName, boolean split) {
         if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("No novels to archive");
         PixivCrawlActivity.Novel first = novels.get(0);
         boolean series = first.seriesId() != null && seriesTitle != null;
-        String title = series ? seriesTitle : first.title();
+        String title = series && !split ? seriesTitle : first.title();
         if (title == null || title.isBlank()) title = first.title();
-        String prefix = series ? "[pixiv-s" + first.seriesId() + "]" : "[pixiv-" + first.novelId() + "]";
+        String prefix = series && !split ? "[pixiv-s" + first.seriesId() + "]" : "[pixiv-" + first.novelId() + "]";
         String filename = prefix + " " + safe(title) + ".epub";
         String author = safe(first.authorName() == null ? "Unknown author" : first.authorName());
         String relativeDir = series ? author + "/" + safe(seriesTitle == null ? title : seriesTitle) : author;
@@ -91,6 +96,78 @@ public class PixivArchiveManager {
         } finally {
             if (temp != null) try { Files.deleteIfExists(temp); } catch (Exception ignored) { }
         }
+    }
+
+    /** Deletes only this series' old combined EPUB, after every split book was confirmed by Komga. */
+    public void removeMergedSeries(long seriesId, String path) {
+        if (seriesId <= 0 || path == null || path.isBlank()) throw new IllegalArgumentException("Invalid series cleanup path");
+        String prefix = "[pixiv-s" + seriesId + "]";
+        Path relative = Path.of(path).normalize();
+        if (relative.isAbsolute() || relative.startsWith("..")) throw new IllegalArgumentException("Unsafe series cleanup path");
+        String name = relative.getFileName().toString();
+        Path directory = relative.getParent();
+        if (directory == null) throw new IllegalArgumentException("Missing series directory");
+        try {
+            if (target.localMountPath() != null && !target.localMountPath().isBlank()) {
+                Path root = Path.of(target.localMountPath()).toRealPath();
+                Path dir = root.resolve(directory).normalize();
+                if (!dir.startsWith(root) || !Files.isDirectory(dir)) return;
+                if (name.startsWith(prefix) && name.endsWith(".epub")) {
+                    removeMounted(root, dir.resolve(name), prefix);
+                } else {
+                    try (Stream<Path> files = Files.list(dir)) {
+                        for (Path file : files.filter(p -> p.getFileName().toString().startsWith(prefix)
+                                && p.getFileName().toString().endsWith(".epub")).toList())
+                            removeMounted(root, file, prefix);
+                    }
+                }
+            } else if (name.startsWith(prefix) && name.endsWith(".epub")) {
+                // Remote targets use the recorded exact path; directory enumeration is deliberately avoided.
+                removeRemote(directory.toString().replace('\\', '/'), name);
+                komga.scanAndConfirmRemoved(target, directory.toString().replace('\\', '/'), name, prefix);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot remove old combined Pixiv EPUB: " + e.getMessage(), e);
+        }
+    }
+
+    private void removeMounted(Path root, Path file, String prefix) throws Exception {
+        if (!Files.exists(file)) return;
+        if (!file.toRealPath().startsWith(root) || !Files.isRegularFile(file))
+            throw new IllegalArgumentException("Unsafe combined EPUB path");
+        Files.delete(file);
+        Path relative = root.relativize(file);
+        komga.scanAndConfirmRemoved(target, relative.getParent().toString().replace('\\', '/'),
+                relative.getFileName().toString(), prefix);
+    }
+
+    private void removeRemote(String directory, String filename) throws Exception {
+        if (smbHost != null && !smbHost.isBlank() && smbShare != null && !smbShare.isBlank()) {
+            String root = target.remoteTargetDir() == null ? "" : target.remoteTargetDir().replace('/', '\\').replaceAll("^\\\\+|\\\\+$", "");
+            String file = (root.isBlank() ? "" : root + "\\") + directory.replace('/', '\\') + "\\" + filename;
+            try (SMBClient client = new SMBClient(); Connection connection = client.connect(smbHost)) {
+                Session session = connection.authenticate(new AuthenticationContext(smbUser, smbPassword.toCharArray(), smbDomain));
+                try (DiskShare share = (DiskShare) session.connectShare(smbShare)) {
+                    if (share.fileExists(file)) share.rm(file);
+                }
+            }
+            return;
+        }
+        if (sftpHost == null || sftpHost.isBlank() || knownHosts == null || knownHosts.isBlank())
+            throw new IllegalStateException("No configured archive transport");
+        JSch jsch = new JSch(); jsch.setKnownHosts(knownHosts);
+        com.jcraft.jsch.Session session = jsch.getSession(sftpUser, sftpHost, sftpPort);
+        session.setPassword(sftpPassword); session.setConfig("StrictHostKeyChecking", "yes"); session.connect(30_000);
+        try {
+            ChannelSftp channel = (ChannelSftp) session.openChannel("sftp"); channel.connect(30_000);
+            try {
+                String root = target.remoteTargetDir();
+                if (root == null || !root.startsWith("/")) throw new IllegalArgumentException("SFTP target must be absolute");
+                String file = root.replaceAll("/+$", "") + "/" + directory + "/" + filename;
+                try { channel.rm(file); }
+                catch (com.jcraft.jsch.SftpException missing) { if (missing.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw missing; }
+            } finally { channel.disconnect(); }
+        } finally { session.disconnect(); }
     }
 
     private void writeMounted(Path source, String directory, String filename) throws Exception {

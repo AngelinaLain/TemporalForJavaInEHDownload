@@ -33,10 +33,15 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
 
     @Override
-    public String importNovel(long novelId, Long seriesId, Long collectionId) {
+    public String importNovel(long novelId, Long seriesId, Long collectionId, String seriesImportMode) {
         if (novelId <= 0) throw ApplicationFailure.newNonRetryableFailure("Invalid novel ID", "InvalidRequest");
+        boolean split = "SPLIT".equals(seriesImportMode);
+        if (split && seriesId == null) throw ApplicationFailure.newNonRetryableFailure("Split mode requires a series", "InvalidRequest");
+        List<String> mergedPaths = split ? local.mergedSeriesPaths(seriesId) : List.of();
         local.fetching(novelId);
         List<PixivCrawlActivity.Novel> novels = new ArrayList<>();
+        Set<Long> importedIds = new HashSet<>();
+        boolean allChaptersImported = false;
         try {
             String seriesTitle = null;
             if (seriesId == null) {
@@ -76,16 +81,36 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             }
             if (novels.isEmpty()) throw new IllegalStateException("No chapters found");
             for (PixivCrawlActivity.Novel novel : novels) local.saveNovel(novel, seriesTitle);
+            if (split) {
+                String firstPath = null;
+                for (PixivCrawlActivity.Novel chapter : novels) {
+                    List<PixivCrawlActivity.Novel> one = List.of(chapter);
+                    local.packaging(one);
+                    com.checker.manager.archive.PixivArchiveManager.Result result =
+                            archive.archive(one, seriesTitle, collectionId, true);
+                    local.imported(one, result.path(), result.bookId(), collectionId, result.komgaCollectionId());
+                    importedIds.add(chapter.novelId());
+                    if (firstPath == null) firstPath = result.path();
+                }
+                allChaptersImported = true;
+                // Every chapter is confirmed in Komga before the old combined EPUB is removed.
+                for (String mergedPath : mergedPaths) archive.removeMergedSeries(seriesId, mergedPath);
+                archive.removeMergedSeries(seriesId, firstPath);
+                return firstPath;
+            }
             local.packaging(novels);
             com.checker.manager.archive.PixivArchiveManager.Result result =
-                    archive.archive(novels, seriesTitle, collectionId);
+                    archive.archive(novels, seriesTitle, collectionId, false);
             local.imported(novels, result.path(), result.bookId(), collectionId, result.komgaCollectionId());
             return result.path();
         } catch (RuntimeException e) {
             String message = e instanceof ActivityFailure ? "Pixiv activity failed" :
                     e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            local.failed(novelId, message);
-            for (PixivCrawlActivity.Novel novel : novels) if (novel.novelId() != novelId) local.failed(novel.novelId(), message);
+            if (!allChaptersImported) {
+                if (!importedIds.contains(novelId)) local.failed(novelId, message);
+                for (PixivCrawlActivity.Novel novel : novels)
+                    if (novel.novelId() != novelId && !importedIds.contains(novel.novelId())) local.failed(novel.novelId(), message);
+            }
             throw e;
         }
     }

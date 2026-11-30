@@ -62,13 +62,19 @@ public class PixivNovelService {
                 target, sort, filter.offset()));
     }
     public String importNovel(long novelId, Long seriesId, Long collectionId) {
+        return importNovel(novelId, seriesId, collectionId, "MERGED");
+    }
+    public String importNovel(long novelId, Long seriesId, Long collectionId, String seriesImportMode) {
         if (novelId <= 0 || (seriesId != null && seriesId <= 0)) throw new IllegalArgumentException("Invalid Pixiv ID");
+        if (!List.of("MERGED", "SPLIT").contains(seriesImportMode)) throw new IllegalArgumentException("Invalid series import mode");
+        if (seriesId == null && "SPLIT".equals(seriesImportMode)) throw new IllegalArgumentException("Split mode requires a series ID");
         if (collectionId != null) collections.get(collectionId);
-        String id = seriesId == null ? "pixiv-novel-" + novelId : "pixiv-series-" + seriesId;
+        String id = seriesId == null ? "pixiv-novel-" + novelId :
+                "pixiv-series-" + ("SPLIT".equals(seriesImportMode) ? "split-" : "") + seriesId;
         PixivImportWorkflow workflow = workflows.newWorkflowStub(PixivImportWorkflow.class,
                 WorkflowOptions.newBuilder().setWorkflowId(id).setTaskQueue(PixivTasks.JAVA_QUEUE).build());
         try {
-            WorkflowExecution execution = WorkflowClient.start(workflow::importNovel, novelId, seriesId, collectionId);
+            WorkflowExecution execution = WorkflowClient.start(workflow::importNovel, novelId, seriesId, collectionId, seriesImportMode);
             return execution.getWorkflowId();
         } catch (WorkflowExecutionAlreadyStarted running) {
             return id;

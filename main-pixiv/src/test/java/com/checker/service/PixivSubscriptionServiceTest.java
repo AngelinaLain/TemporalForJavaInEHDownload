@@ -29,6 +29,7 @@ class PixivSubscriptionServiceTest {
         subscription.setMaxPages(1);
         subscription.setAutoImport(true);
         subscription.setInitialMode("CURRENT");
+        subscription.setSeriesImportMode("MERGED");
         subscription.setInitialScanDone(true);
         when(subscriptions.get(3)).thenReturn(subscription);
         when(subscriptions.hasPending(3)).thenReturn(true);
@@ -37,7 +38,7 @@ class PixivSubscriptionServiceTest {
         when(lookup.series(1460712L, null)).thenReturn(new PixivCrawlActivity.SeriesResult(
                 1460712L, "Series", 1, false, null, List.of(new PixivCrawlActivity.Chapter(42L, 1, "Chapter"))));
         new PixivSubscriptionService(subscriptions, collections, novels, workflows).pollNow(3);
-        verify(novels).importNovel(42L, 1460712L, 2L);
+        verify(novels).importNovel(42L, 1460712L, 2L, "MERGED");
         verify(subscriptions).status(3L, 42L, "IMPORTING");
         verify(subscriptions).success(3L);
     }
