@@ -11,7 +11,8 @@ services:
     container_name: eh-main-pixiv
     restart: unless-stopped
     env_file:
-      - ${GALLERY_ENV_FILE:?Set GALLERY_ENV_FILE to the existing GalleryImport .env}
+      - path: ${GALLERY_ENV_FILE:?Set GALLERY_ENV_FILE to the existing GalleryImport .env}
+        format: raw
     environment:
       PIXIV_ARCHIVE_MOUNT_PATH: /data/archive-pixiv
       PIXIV_KOMGA_LIBRARY_ID: ${PIXIV_KOMGA_LIBRARY_ID:?Set dedicated Pixiv Komga library ID}
@@ -34,7 +35,8 @@ services:
     container_name: eh-pixiv-worker
     restart: unless-stopped
     env_file:
-      - ${PIXIV_WORKER_ENV_FILE:?Set PIXIV_WORKER_ENV_FILE to a minimal worker env file}
+      - path: ${PIXIV_WORKER_ENV_FILE:?Set PIXIV_WORKER_ENV_FILE to a minimal worker env file}
+        format: raw
     labels:
       com.centurylinklabs.watchtower.enable: "true"
       com.centurylinklabs.watchtower.scope: "pixiv"
