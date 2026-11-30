@@ -25,6 +25,8 @@ spring:
   flyway:
     enabled: true
     table: pixiv_flyway_schema_history
+    baseline-on-migrate: true
+    baseline-version: 0
   temporal:
     connection:
       target: ${TEMPORAL_HOST:localhost}:${TEMPORAL_PORT:7233}
