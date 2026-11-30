@@ -52,6 +52,12 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
         archive.removeMergedSeries(seriesId, splitPath);
     }
     @Override public List<String> mergedSeriesPaths(long seriesId) { return novels.mergedSeriesPaths(seriesId); }
+    @Override public List<PixivArchiveManager.Result> archiveSplit(List<PixivCrawlActivity.Novel> items,
+                                                                    String seriesTitle, Long collectionId) {
+        novels.status(items, "WAITING_KOMGA");
+        String collectionName = collectionId == null ? null : collections.get(collectionId).getName();
+        return archive.archiveSplit(items, seriesTitle, collectionName);
+    }
     @Override public void imported(List<PixivCrawlActivity.Novel> items, String path, String bookId,
                                    Long collectionId, String komgaCollectionId) {
         if (collectionId != null) collections.recordImport(collectionId,

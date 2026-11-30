@@ -82,12 +82,16 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             if (novels.isEmpty()) throw new IllegalStateException("No chapters found");
             for (PixivCrawlActivity.Novel novel : novels) local.saveNovel(novel, seriesTitle);
             if (split) {
+                local.packaging(novels);
+                List<com.checker.manager.archive.PixivArchiveManager.Result> results =
+                        archive.archiveSplit(novels, seriesTitle, collectionId);
+                if (results.size() != novels.size()) throw new IllegalStateException("Incomplete Komga split result");
                 String firstPath = null;
-                for (PixivCrawlActivity.Novel chapter : novels) {
+                for (int index = 0; index < novels.size(); index++) {
+                    PixivCrawlActivity.Novel chapter = novels.get(index);
                     List<PixivCrawlActivity.Novel> one = List.of(chapter);
-                    local.packaging(one);
                     com.checker.manager.archive.PixivArchiveManager.Result result =
-                            archive.archive(one, seriesTitle, collectionId, true);
+                            results.get(index);
                     local.imported(one, result.path(), result.bookId(), collectionId, result.komgaCollectionId());
                     importedIds.add(chapter.novelId());
                     if (firstPath == null) firstPath = result.path();

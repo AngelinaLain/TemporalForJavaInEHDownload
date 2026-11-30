@@ -20,6 +20,8 @@ public interface PixivLocalActivity {
             List<PixivCrawlActivity.Novel> novels, String seriesTitle, Long collectionId, boolean split);
     @ActivityMethod void removeMergedSeries(long seriesId, String splitPath);
     @ActivityMethod List<String> mergedSeriesPaths(long seriesId);
+    @ActivityMethod List<com.checker.manager.archive.PixivArchiveManager.Result> archiveSplit(
+            List<PixivCrawlActivity.Novel> novels, String seriesTitle, Long collectionId);
     @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId,
                                   Long collectionId, String komgaCollectionId);
     @ActivityMethod void failed(long novelId, String message);

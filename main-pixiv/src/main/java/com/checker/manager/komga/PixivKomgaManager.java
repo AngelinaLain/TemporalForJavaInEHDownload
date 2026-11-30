@@ -56,6 +56,40 @@ public class PixivKomgaManager {
         throw new IOException("Komga did not index the Pixiv EPUB within 10 minutes");
     }
 
+    /** Indexes a complete series with one library scan instead of a scan for each chapter. */
+    public List<ScanResult> scanAndConfirmBatch(ArchiveTargetConfig target, List<BatchBook> books,
+                                                String collectionName) throws Exception {
+        if (books == null || books.isEmpty()) throw new IllegalArgumentException("No Pixiv books to index");
+        if (base.isBlank() || apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Komga is not configured");
+        for (BatchBook book : books)
+            if (!target.accepts(book.filename(), book.prefix()))
+                throw new IllegalArgumentException("Unexpected archive filename prefix");
+        Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
+                .post(RequestBody.create(new byte[0])).build();
+        execute(scan);
+        ScanResult[] results = new ScanResult[books.size()];
+        for (int attempt = 0; attempt < 40; attempt++) {
+            boolean complete = true;
+            for (int index = 0; index < books.size(); index++) {
+                if (results[index] != null) continue;
+                BatchBook book = books.get(index);
+                String id = findExact(target, book.relativeDir(), book.filename(), book.prefix(), book.title());
+                if (id == null) { complete = false; continue; }
+                updateMetadata(id, book.title(), book.metadata());
+                results[index] = new ScanResult(id, null);
+            }
+            if (complete) {
+                String collectionId = collectionName == null ? null :
+                        ensureCollectionMembership(collectionName, results[0].bookId(), target.komgaLibraryId());
+                List<ScanResult> confirmed = new ArrayList<>(results.length);
+                for (ScanResult result : results) confirmed.add(new ScanResult(result.bookId(), collectionId));
+                return confirmed;
+            }
+            Thread.sleep(15_000);
+        }
+        throw new IOException("Komga did not index every Pixiv chapter within 10 minutes");
+    }
+
     public void scanAndConfirmRemoved(ArchiveTargetConfig target, String relativeDir,
                                       String filename, String prefix) throws Exception {
         Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
@@ -204,4 +238,6 @@ public class PixivKomgaManager {
         }
     }
     public record ScanResult(String bookId, String collectionId) { }
+    public record BatchBook(String relativeDir, String filename, String prefix, String title,
+                            PixivCrawlActivity.Novel metadata) { }
 }

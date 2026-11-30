@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.stream.Stream;
 
 @Component
@@ -95,6 +96,46 @@ public class PixivArchiveManager {
             throw new IllegalStateException("Pixiv archive failed: " + e.getMessage(), e);
         } finally {
             if (temp != null) try { Files.deleteIfExists(temp); } catch (Exception ignored) { }
+        }
+    }
+
+    public List<Result> archiveSplit(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName) {
+        if (novels == null || novels.isEmpty() || seriesTitle == null || seriesTitle.isBlank())
+            throw new IllegalArgumentException("A series title and chapters are required");
+        List<PixivKomgaManager.BatchBook> books = new ArrayList<>(novels.size());
+        List<Path> temporary = new ArrayList<>(novels.size());
+        try {
+            for (PixivCrawlActivity.Novel novel : novels) {
+                if (novel.seriesId() == null || !novel.seriesId().equals(novels.get(0).seriesId()))
+                    throw new IllegalArgumentException("Mixed Pixiv series IDs");
+                String prefix = "[pixiv-" + novel.novelId() + "]";
+                String title = novel.title();
+                String filename = prefix + " " + safe(title) + ".epub";
+                String author = safe(novel.authorName() == null ? "Unknown author" : novel.authorName());
+                String directory = author + "/" + safe(seriesTitle);
+                if (collectionName != null) directory = "Collections/" + safe(collectionName) + "/" + directory;
+                PixivCoverClient.Cover cover = covers.download(novel.coverUrl());
+                Path epub = packager.packageBook(List.of(novel), title, cover.bytes(), cover.type());
+                temporary.add(epub);
+                if (target.localMountPath() != null && !target.localMountPath().isBlank())
+                    writeMounted(epub, directory, filename);
+                else if (smbHost != null && !smbHost.isBlank() && smbShare != null && !smbShare.isBlank())
+                    writeSmb(epub, directory, filename);
+                else writeSftp(epub, directory, filename);
+                books.add(new PixivKomgaManager.BatchBook(directory, filename, prefix, title, novel));
+            }
+            List<PixivKomgaManager.ScanResult> indexed = komga.scanAndConfirmBatch(target, books, collectionName);
+            List<Result> results = new ArrayList<>(books.size());
+            for (int index = 0; index < books.size(); index++) {
+                PixivKomgaManager.BatchBook book = books.get(index);
+                PixivKomgaManager.ScanResult scan = indexed.get(index);
+                results.add(new Result(book.relativeDir() + "/" + book.filename(), scan.bookId(), scan.collectionId()));
+            }
+            return results;
+        } catch (Exception e) {
+            throw new IllegalStateException("Pixiv split archive failed: " + e.getMessage(), e);
+        } finally {
+            for (Path file : temporary) try { Files.deleteIfExists(file); } catch (Exception ignored) { }
         }
     }
 
