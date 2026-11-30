@@ -4,6 +4,7 @@ import com.checker.model.dataobject.PixivNovel;
 import com.checker.service.PixivNovelService;
 import com.checker.shared.Result;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
+import com.checker.model.dto.PixivSearchFilterRequest;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
@@ -23,10 +24,16 @@ public class PixivNovelController {
     @GetMapping("/search") public Result<PixivCrawlActivity.SearchResult> search(
             @RequestParam String keyword, @RequestParam(defaultValue = "partial_match_for_tags") String searchTarget,
             @RequestParam(defaultValue = "date_desc") String sort, @RequestParam(defaultValue = "0") int offset) {
-        return Result.success(service.search(keyword, searchTarget, sort, offset));
+        return Result.success(service.search(new PixivSearchFilterRequest(keyword, List.of(), "", "",
+                searchTarget, sort, offset)));
+    }
+    @PostMapping("/search") public Result<PixivCrawlActivity.SearchResult> searchFiltered(
+            @RequestBody PixivSearchFilterRequest filter) {
+        return Result.success(service.search(filter));
     }
     @PostMapping("/{id}/import") public Result<Map<String, String>> importNovel(
-            @PathVariable long id, @RequestParam(required = false) Long seriesId) {
-        return Result.success(Map.of("workflowId", service.importNovel(id, seriesId)));
+            @PathVariable long id, @RequestParam(required = false) Long seriesId,
+            @RequestParam(required = false) Long collectionId) {
+        return Result.success(Map.of("workflowId", service.importNovel(id, seriesId, collectionId)));
     }
 }

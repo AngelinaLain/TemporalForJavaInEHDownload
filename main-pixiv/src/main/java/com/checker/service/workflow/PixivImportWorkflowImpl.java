@@ -33,7 +33,7 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
 
     @Override
-    public String importNovel(long novelId, Long seriesId) {
+    public String importNovel(long novelId, Long seriesId, Long collectionId) {
         if (novelId <= 0) throw ApplicationFailure.newNonRetryableFailure("Invalid novel ID", "InvalidRequest");
         local.fetching(novelId);
         List<PixivCrawlActivity.Novel> novels = new ArrayList<>();
@@ -77,8 +77,9 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             if (novels.isEmpty()) throw new IllegalStateException("No chapters found");
             for (PixivCrawlActivity.Novel novel : novels) local.saveNovel(novel, seriesTitle);
             local.packaging(novels);
-            com.checker.manager.archive.PixivArchiveManager.Result result = archive.archive(novels, seriesTitle);
-            local.imported(novels, result.path(), result.bookId());
+            com.checker.manager.archive.PixivArchiveManager.Result result =
+                    archive.archive(novels, seriesTitle, collectionId);
+            local.imported(novels, result.path(), result.bookId(), collectionId, result.komgaCollectionId());
             return result.path();
         } catch (RuntimeException e) {
             String message = e instanceof ActivityFailure ? "Pixiv activity failed" :

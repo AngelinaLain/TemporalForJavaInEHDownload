@@ -33,6 +33,12 @@ class FakeApi:
                     tags=[Obj(name="tag")], caption="summary")
         return Obj(novel=novel)
 
+    def user_novels(self, user_id, **kwargs):
+        return self.search_novel()
+
+    def search_user(self, word, **kwargs):
+        return Obj(user_previews=[Obj(user=Obj(id=7, name="author"))])
+
     def webview_novel(self, novel_id):
         return Obj(text="A real body", series_navigation=Obj(content_order=3), cover_url=None)
 
@@ -71,6 +77,19 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("A real body", result["content"])
         self.assertEqual(3, result["series_order"])
         self.assertEqual("https://i.pximg.net/a.jpg", result["cover_url"])
+
+    def test_multi_tag_and_author_filters(self):
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
+            matching = worker.search_pixiv_novels({"keyword": "A", "tags": ["tag"],
+                                                    "author_name": "AUTH", "refresh_token": "one"})
+            missing = worker.search_pixiv_novels({"keyword": "A", "tags": ["tag", "other"],
+                                                   "refresh_token": "one"})
+            by_author = worker.search_pixiv_novels({"author_id": "7", "refresh_token": "one"})
+            by_name = worker.search_pixiv_novels({"author_name": "author", "refresh_token": "one"})
+        self.assertEqual([123], [item["novel_id"] for item in matching["novels"]])
+        self.assertEqual([], missing["novels"])
+        self.assertEqual([123], [item["novel_id"] for item in by_author["novels"]])
+        self.assertEqual([123], [item["novel_id"] for item in by_name["novels"]])
 
     def test_403_is_ip_block_even_during_auth(self):
         failure = worker.classify(Exception("auth failed! check refresh_token. HTTP 403"))

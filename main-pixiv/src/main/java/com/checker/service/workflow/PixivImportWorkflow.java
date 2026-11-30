@@ -6,5 +6,5 @@ import io.temporal.workflow.WorkflowMethod;
 @WorkflowInterface
 public interface PixivImportWorkflow {
     @WorkflowMethod
-    String importNovel(long novelId, Long seriesId);
+    String importNovel(long novelId, Long seriesId, Long collectionId);
 }

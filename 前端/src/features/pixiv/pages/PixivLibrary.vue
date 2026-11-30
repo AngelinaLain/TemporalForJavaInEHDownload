@@ -10,7 +10,7 @@
         <el-table-column label="系列" min-width="150"><template #default="{ row }">{{ row.seriesTitle || (row.seriesId ? `系列 #${row.seriesId}` : '单篇') }}</template></el-table-column>
         <el-table-column label="状态" width="125"><template #default="{ row }"><el-tag :type="statusMeta(row.status).type">{{ statusMeta(row.status).label }}</el-tag></template></el-table-column>
         <el-table-column label="更新时间" min-width="170"><template #default="{ row }">{{ formatDate(row.updatedAt) }}</template></el-table-column>
-        <el-table-column label="操作" width="180" fixed="right"><template #default="{ row }"><div class="actions"><el-button size="small" @click="showDetail(row)">详情</el-button><el-button v-if="row.status === 'FAILED'" size="small" type="primary" :loading="retryingId === row.novelId" @click="retry(row)">重试</el-button></div></template></el-table-column>
+        <el-table-column label="操作" width="230" fixed="right"><template #default="{ row }"><div class="actions"><el-button size="small" @click="showDetail(row)">详情</el-button><el-button v-if="row.status === 'IMPORTED'" size="small" @click="assign(row)">加入合集</el-button><el-button v-if="row.status === 'FAILED'" size="small" type="primary" :loading="retryingId === row.novelId" @click="retry(row)">重试</el-button></div></template></el-table-column>
       </el-table>
     </el-card>
 
@@ -27,6 +27,7 @@
         <el-descriptions-item label="最近错误">{{ selected.lastError || '—' }}</el-descriptions-item>
       </el-descriptions><p class="detail-link"><a :href="pixivUrl(selected.novelId)" target="_blank" rel="noopener noreferrer">在 Pixiv 打开小说 ↗</a></p></template>
     </el-drawer>
+    <el-dialog v-model="collectionDialog" title="加入小说合集" width="min(460px, 95vw)"><el-select v-model="selectedCollectionId" placeholder="选择合集" style="width:100%"><el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" /></el-select><template #footer><el-button @click="collectionDialog = false">取消</el-button><el-button type="primary" :disabled="!selectedCollectionId" @click="saveAssignment">加入</el-button></template></el-dialog>
   </div>
 </template>
 
@@ -44,6 +45,7 @@ const limit = ref(50)
 const retryingId = ref(null)
 const detailOpen = ref(false)
 const selected = ref(null)
+const collections = ref([]), collectionDialog = ref(false), selectedCollectionId = ref(null), assigningNovelId = ref(null)
 const statusMeta = status => ({
   DISCOVERED: { label: '已发现', type: 'info' }, FETCHING: { label: '抓取中', type: 'primary' },
   PACKAGING: { label: '打包中', type: 'primary' }, WAITING_KOMGA: { label: '等待 Komga', type: 'warning' },
@@ -58,6 +60,8 @@ async function load() {
   finally { loading.value = false }
 }
 function showDetail(row) { selected.value = row; detailOpen.value = true }
+async function assign(row) { assigningNovelId.value = row.novelId; selectedCollectionId.value = null; collections.value = (await pixiv.listCollections()).data || []; collectionDialog.value = true }
+async function saveAssignment() { await pixiv.addCollectionBooks(selectedCollectionId.value, [assigningNovelId.value]); collectionDialog.value = false; ElMessage.success('已加入 Komga 小说合集') }
 async function retry(row) {
   try { await ElMessageBox.confirm(`重新提交“${row.title}”的导入任务？`, '确认重试', { type: 'warning' }) }
   catch { return }

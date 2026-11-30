@@ -36,6 +36,8 @@ const routes = [
         component: () => import('../features/pixiv/pages/PixivLibrary.vue'),
         meta: { title: 'Pixiv 小说入库' }
       },
+      { path: 'pixiv-collections', name: 'PixivCollections', component: () => import('../features/pixiv/pages/PixivCollections.vue'), meta: { title: 'Pixiv 小说合集' } },
+      { path: 'pixiv-subscriptions', name: 'PixivSubscriptions', component: () => import('../features/pixiv/pages/PixivSubscriptions.vue'), meta: { title: 'Pixiv 小说订阅' } },
       {
         path: 'pixiv-accounts',
         name: 'PixivAccounts',

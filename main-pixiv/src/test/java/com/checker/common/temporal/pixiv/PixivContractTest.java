@@ -10,7 +10,8 @@ class PixivContractTest {
     @Test
     void snakeCasePayloadsMatchPythonWorker() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
-        var request = new PixivCrawlActivity.SearchRequest("cat", "partial_match_for_tags", "date_desc", 0, "secret");
+        var request = new PixivCrawlActivity.SearchRequest("cat", "partial_match_for_tags", "date_desc", 0,
+                java.util.List.of("tag-one", "tag-two"), "7", "author", "secret");
         String json = mapper.writeValueAsString(request);
         assertTrue(json.contains("\"refresh_token\":\"secret\""));
         assertTrue(json.contains("\"search_target\":\"partial_match_for_tags\""));

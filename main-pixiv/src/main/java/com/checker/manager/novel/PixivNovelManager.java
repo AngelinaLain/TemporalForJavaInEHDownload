@@ -2,6 +2,7 @@ package com.checker.manager.novel;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.checker.dao.PixivNovelMapper;
+import com.checker.dao.PixivSubscriptionItemMapper;
 import com.checker.model.dataobject.PixivNovel;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -15,11 +16,14 @@ public class PixivNovelManager {
     private final JdbcTemplate jdbc;
     private final PixivNovelMapper mapper;
     private final ObjectMapper json;
+    private final PixivSubscriptionItemMapper subscriptionItems;
 
-    public PixivNovelManager(JdbcTemplate jdbc, PixivNovelMapper mapper, ObjectMapper json) {
+    public PixivNovelManager(JdbcTemplate jdbc, PixivNovelMapper mapper, ObjectMapper json,
+                             PixivSubscriptionItemMapper subscriptionItems) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.json = json;
+        this.subscriptionItems = subscriptionItems;
     }
 
     public List<PixivNovel> list(int limit) {
@@ -60,11 +64,13 @@ public class PixivNovelManager {
         for (PixivCrawlActivity.Novel novel : novels) {
             jdbc.update("UPDATE pixiv_novels SET status='IMPORTED', archive_path=?, komga_book_id=?, last_error=NULL WHERE novel_id=?",
                     path, bookId, novel.novelId());
+            subscriptionItems.statusByNovel(novel.novelId(), "IMPORTED");
         }
     }
 
     public void failed(long novelId, String error) {
         jdbc.update("UPDATE pixiv_novels SET status='FAILED', last_error=? WHERE novel_id=?",
                 error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)), novelId);
+        subscriptionItems.statusByNovel(novelId, "FAILED");
     }
 }

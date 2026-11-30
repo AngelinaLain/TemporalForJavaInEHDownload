@@ -25,7 +25,8 @@ public interface PixivCrawlActivity {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record VerifyResult(boolean valid, String userId, String userName) { }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    record SearchRequest(String keyword, String searchTarget, String sort, int offset, String refreshToken) { }
+    record SearchRequest(String keyword, String searchTarget, String sort, int offset,
+                         List<String> tags, String authorId, String authorName, String refreshToken) { }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
     record SearchResult(boolean hasNext, int nextOffset, List<Novel> novels) { }

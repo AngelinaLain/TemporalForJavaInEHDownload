@@ -143,12 +143,45 @@ def verify_pixiv_token(request: dict[str, Any]) -> dict[str, Any]:
 def search_pixiv_novels(request: dict[str, Any]) -> dict[str, Any]:
     token = request.get("refresh_token", "")
     api, _, _ = clients.get(token)
-    result = call(api, "search_novel", request["keyword"], refresh_token=token,
-                  search_target=request.get("search_target", "partial_match_for_tags"),
-                  sort=request.get("sort", "date_desc"), offset=int(request.get("offset", 0)))
+    keyword = str(request.get("keyword") or "").strip()
+    tags = [str(tag).strip() for tag in (request.get("tags") or []) if str(tag).strip()]
+    author_id = str(request.get("author_id") or "").strip()
+    author_name = str(request.get("author_name") or "").strip().casefold()
+    offset = int(request.get("offset", 0))
+    if author_name and not author_id and not keyword and not tags:
+        users = call(api, "search_user", author_name, refresh_token=token)
+        candidates = [field(preview, "user") for preview in field(users, "user_previews", []) or []]
+        matches = [user for user in candidates if author_name in str(field(user, "name", "")).casefold()]
+        exact = next((user for user in matches if str(field(user, "name", "")).casefold() == author_name), None)
+        chosen = exact or (matches[0] if matches else None)
+        if chosen is None:
+            return {"has_next": False, "next_offset": 0, "novels": []}
+        author_id = str(field(chosen, "id"))
+    if author_id:
+        result = call(api, "user_novels", author_id, refresh_token=token, offset=offset)
+    else:
+        # Pixiv accepts one search expression. Apply the remaining tags as an AND filter below.
+        term = keyword or tags[0]
+        result = call(api, "search_novel", term, refresh_token=token,
+                      search_target=request.get("search_target", "partial_match_for_tags"),
+                      sort=request.get("sort", "date_desc"), offset=offset)
     next_page = next_query(field(result, "next_url"))
+    novels = []
+    for raw in field(result, "novels", []) or []:
+        item = metadata(raw)
+        actual_tags = {tag.casefold() for tag in item["tags"]}
+        if not all(tag.casefold() in actual_tags for tag in tags):
+            continue
+        if author_id and item["author_id"] != author_id:
+            continue
+        if author_name and author_name not in item["author_name"].casefold():
+            continue
+        if author_id and keyword and keyword.casefold() not in (
+                item["title"] + " " + item["caption"]).casefold():
+            continue
+        novels.append(item)
     return {"has_next": "offset" in next_page, "next_offset": integer(next_page.get("offset"), 0),
-            "novels": [metadata(novel) for novel in field(result, "novels", [])]}
+            "novels": novels}
 
 
 @activity.defn(name="fetch_pixiv_series")

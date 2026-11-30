@@ -1,11 +1,13 @@
 package com.checker.service;
 
 import com.checker.manager.novel.PixivNovelManager;
+import com.checker.manager.collection.PixivCollectionManager;
 import com.checker.model.dataobject.PixivNovel;
 import com.checker.service.workflow.PixivImportWorkflow;
 import com.checker.service.workflow.PixivLookupWorkflow;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.checker.common.temporal.pixiv.PixivTasks;
+import com.checker.model.dto.PixivSearchFilterRequest;
 import io.temporal.api.common.v1.WorkflowExecution;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
@@ -17,28 +19,41 @@ import java.util.List;
 public class PixivNovelService {
     private final PixivNovelManager novels;
     private final WorkflowClient workflows;
-    public PixivNovelService(PixivNovelManager novels, WorkflowClient workflows) {
-        this.novels = novels; this.workflows = workflows;
+    private final PixivCollectionManager collections;
+    public PixivNovelService(PixivNovelManager novels, WorkflowClient workflows, PixivCollectionManager collections) {
+        this.novels = novels; this.workflows = workflows; this.collections = collections;
     }
     public List<PixivNovel> list(int limit) { return novels.list(limit); }
     public PixivNovel get(long id) { return novels.get(id); }
-    public PixivCrawlActivity.SearchResult search(String keyword, String target, String sort, int offset) {
-        if (keyword == null || keyword.isBlank() || keyword.length() > 200 || offset < 0)
+    public PixivCrawlActivity.SearchResult search(PixivSearchFilterRequest filter) {
+        String keyword = filter.keyword() == null ? "" : filter.keyword().trim();
+        List<String> tags = filter.tags() == null ? List.of() : filter.tags().stream()
+                .filter(tag -> tag != null && !tag.isBlank()).map(String::trim).distinct().toList();
+        String authorId = filter.authorId() == null ? "" : filter.authorId().trim();
+        String authorName = filter.authorName() == null ? "" : filter.authorName().trim();
+        if (keyword.isBlank() && tags.isEmpty() && authorId.isBlank() && authorName.isBlank())
+            throw new IllegalArgumentException("Enter a keyword, tag, or Pixiv author");
+        if (keyword.length() > 200 || tags.size() > 10 || tags.stream().anyMatch(tag -> tag.length() > 64)
+                || authorName.length() > 255 || !authorId.matches("[0-9]{0,20}") || filter.offset() < 0)
             throw new IllegalArgumentException("Invalid search parameters");
+        String target = filter.searchTarget() == null ? "partial_match_for_tags" : filter.searchTarget();
+        String sort = filter.sort() == null ? "date_desc" : filter.sort();
         if (!List.of("partial_match_for_tags", "exact_match_for_tags", "text", "keyword").contains(target))
             throw new IllegalArgumentException("Invalid search target");
         if (!List.of("date_desc", "date_asc").contains(sort)) throw new IllegalArgumentException("Invalid sort order");
         PixivLookupWorkflow workflow = workflows.newWorkflowStub(PixivLookupWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(PixivTasks.JAVA_QUEUE).build());
-        return workflow.search(keyword, target, sort, offset);
+        return workflow.search(new PixivSearchFilterRequest(keyword, tags, authorId, authorName,
+                target, sort, filter.offset()));
     }
-    public String importNovel(long novelId, Long seriesId) {
+    public String importNovel(long novelId, Long seriesId, Long collectionId) {
         if (novelId <= 0 || (seriesId != null && seriesId <= 0)) throw new IllegalArgumentException("Invalid Pixiv ID");
+        if (collectionId != null) collections.get(collectionId);
         String id = seriesId == null ? "pixiv-novel-" + novelId : "pixiv-series-" + seriesId;
         PixivImportWorkflow workflow = workflows.newWorkflowStub(PixivImportWorkflow.class,
                 WorkflowOptions.newBuilder().setWorkflowId(id).setTaskQueue(PixivTasks.JAVA_QUEUE).build());
         try {
-            WorkflowExecution execution = WorkflowClient.start(workflow::importNovel, novelId, seriesId);
+            WorkflowExecution execution = WorkflowClient.start(workflow::importNovel, novelId, seriesId, collectionId);
             return execution.getWorkflowId();
         } catch (WorkflowExecutionAlreadyStarted running) {
             return id;

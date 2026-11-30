@@ -9,8 +9,22 @@ export const verifyAccount = id => api.post(`${root}/accounts/${id}/verify`, nul
 export const startAccountLogin = payload => api.post(`${root}/accounts/oauth/start`, payload)
 export const completeAccountLogin = payload => api.post(`${root}/accounts/oauth/complete`, payload, { timeout: 45000 })
 
-export const searchNovels = params => api.get(`${root}/novels/search`, { params, timeout: 180000 })
+export const searchNovels = filters => api.post(`${root}/novels/search`, filters, { timeout: 180000 })
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
-export const importNovel = (novelId, seriesId) => api.post(`${root}/novels/${novelId}/import`, null, {
-  params: seriesId ? { seriesId } : undefined
+export const importNovel = (novelId, seriesId, collectionId) => api.post(`${root}/novels/${novelId}/import`, null, {
+  params: { ...(seriesId ? { seriesId } : {}), ...(collectionId ? { collectionId } : {}) }
 })
+
+export const listCollections = () => api.get(`${root}/collections`)
+export const createCollection = payload => api.post(`${root}/collections`, payload)
+export const updateCollection = (id, payload) => api.put(`${root}/collections/${id}`, payload)
+export const deleteCollection = id => api.delete(`${root}/collections/${id}`)
+export const collectionBooks = id => api.get(`${root}/collections/${id}/books`)
+export const addCollectionBooks = (id, novelIds) => api.post(`${root}/collections/${id}/books`, novelIds)
+
+export const listSubscriptions = () => api.get(`${root}/subscriptions`)
+export const createSubscription = payload => api.post(`${root}/subscriptions`, payload)
+export const updateSubscription = (id, payload) => api.put(`${root}/subscriptions/${id}`, payload)
+export const deleteSubscription = id => api.delete(`${root}/subscriptions/${id}`)
+export const pollSubscription = id => api.post(`${root}/subscriptions/${id}/poll`, null, { timeout: 180000 })
+export const subscriptionItems = id => api.get(`${root}/subscriptions/${id}/items`)

@@ -1,15 +1,18 @@
 <template>
   <div class="pixiv-page">
     <PageHeading title="Pixiv 小说检索" eyebrow="NOVEL DISCOVERY" description="搜索 Pixiv 小说，选择单篇或整部系列导入独立的 Komga 小说书库。">
-      <template #actions><el-button @click="router.push('/pixiv-accounts')">管理账号池</el-button></template>
+      <template #actions><el-button @click="router.push('/pixiv-collections')">小说合集</el-button><el-button @click="router.push('/pixiv-subscriptions')">小说订阅</el-button><el-button @click="router.push('/pixiv-accounts')">管理账号池</el-button></template>
     </PageHeading>
 
     <el-alert v-if="!accountLoading && !hasActiveAccount" class="notice" type="warning" :closable="false" show-icon
-      title="当前没有可用的 Pixiv 账号。请先添加 refresh token，再开始检索。" />
+      title="当前没有可用的 Pixiv 账号。请先完成账号授权，再开始检索。" />
 
     <el-card shadow="never" class="search-card">
       <el-form class="search-form" @submit.prevent="startSearch">
         <el-form-item label="关键词"><el-input v-model="keyword" maxlength="200" clearable placeholder="输入标题、正文关键词或标签" /></el-form-item>
+        <el-form-item label="标签（多选）"><el-select v-model="tags" multiple filterable allow-create default-first-option clearable placeholder="输入标签后按回车" class="tag-filter"><el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" /></el-select></el-form-item>
+        <el-form-item label="作者 ID"><el-input v-model="authorId" clearable placeholder="精确匹配 Pixiv 作者 ID" /></el-form-item>
+        <el-form-item label="作者名"><el-input v-model="authorName" clearable placeholder="筛选作者名" /></el-form-item>
         <el-form-item label="检索范围"><el-select v-model="searchTarget">
           <el-option label="标签部分匹配" value="partial_match_for_tags" />
           <el-option label="标签完全匹配" value="exact_match_for_tags" />
@@ -19,13 +22,15 @@
         <el-form-item label="排序"><el-select v-model="sort">
           <el-option label="最新优先" value="date_desc" /><el-option label="最早优先" value="date_asc" />
         </el-select></el-form-item>
+        <el-form-item label="导入合集"><el-select v-model="collectionId" clearable placeholder="默认小说书库"><el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item>
         <el-form-item class="submit-field"><el-button type="primary" native-type="submit" :loading="loading" :disabled="!hasActiveAccount">搜索小说</el-button></el-form-item>
       </el-form>
     </el-card>
 
     <el-card shadow="never" class="results-card">
-      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span></div></template>
-      <el-table :data="novels" v-loading="loading" row-key="novel_id" empty-text="输入关键词开始检索">
+      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span><el-button size="small" :disabled="!selected.length" @click="importSelected">导入选中 {{ selected.length }} 篇</el-button><el-button size="small" type="primary" :disabled="!searched" @click="subscribe">订阅此检索</el-button></div></template>
+      <el-table :data="novels" v-loading="loading" row-key="novel_id" empty-text="输入关键词、标签或作者 ID 开始检索" @selection-change="selected = $event">
+        <el-table-column type="selection" width="44" />
         <el-table-column label="小说" min-width="300">
           <template #default="{ row }">
             <div class="novel-name"><a :href="pixivUrl(row.novel_id)" target="_blank" rel="noopener noreferrer">{{ row.title || `Pixiv #${row.novel_id}` }}</a></div>
@@ -50,7 +55,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeading from '../../../shared/components/PageHeading.vue'
@@ -58,6 +63,12 @@ import * as pixiv from '../api'
 
 const router = useRouter()
 const keyword = ref('')
+const tags = ref([])
+const authorId = ref('')
+const authorName = ref('')
+const collectionId = ref(null)
+const collections = ref([])
+const selected = ref([])
 const searchTarget = ref('partial_match_for_tags')
 const sort = ref('date_desc')
 const loading = ref(false)
@@ -68,6 +79,7 @@ const hasNext = ref(false)
 const nextOffset = ref(0)
 const searched = ref(false)
 const importingKey = ref('')
+const tagOptions = computed(() => [...new Set(novels.value.flatMap(n => n.tags || []))].slice(0, 100))
 
 const pixivUrl = id => `https://www.pixiv.net/novel/show.php?id=${Number(id)}`
 const stripHtml = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -83,10 +95,10 @@ async function loadAccounts() {
 
 async function search(offset) {
   const query = keyword.value.trim()
-  if (!query) return ElMessage.warning('请输入关键词')
+  if (!query && !tags.value.length && !authorId.value.trim() && !authorName.value.trim()) return ElMessage.warning('请输入关键词、标签或作者')
   loading.value = true
   try {
-    const response = await pixiv.searchNovels({ keyword: query, searchTarget: searchTarget.value, sort: sort.value, offset })
+    const response = await pixiv.searchNovels({ keyword: query, tags: tags.value, authorId: authorId.value.trim(), authorName: authorName.value.trim(), searchTarget: searchTarget.value, sort: sort.value, offset })
     const result = response.data || {}
     novels.value = result.novels || []
     hasNext.value = Boolean(result.has_next ?? result.hasNext)
@@ -105,12 +117,23 @@ async function startImport(novel, series) {
   } catch { return }
   importingKey.value = `${series ? 's' : 'n'}${series ? novel.series_id : novel.novel_id}`
   try {
-    const response = await pixiv.importNovel(novel.novel_id, series ? novel.series_id : null)
+    const response = await pixiv.importNovel(novel.novel_id, series ? novel.series_id : null, collectionId.value)
     ElMessage.success(`已提交导入任务：${response.data?.workflowId || '处理中'}`)
   } finally { importingKey.value = '' }
 }
 
-onMounted(() => { void loadAccounts() })
+async function importSelected() {
+  try { await ElMessageBox.confirm(`导入选中的 ${selected.value.length} 篇小说？`, '批量导入') } catch { return }
+  for (const item of selected.value) await pixiv.importNovel(item.novel_id, null, collectionId.value)
+  ElMessage.success('已提交选中小说的导入任务')
+}
+function subscribe() {
+  sessionStorage.setItem('pixiv-subscription-draft', JSON.stringify({ name: keyword.value.trim() || tags.value.join('、') || `作者 ${authorId.value}`,
+    scope: 'SEARCH', keyword: keyword.value.trim(), tags: tags.value, authorId: authorId.value.trim(), authorName: authorName.value.trim(),
+    searchTarget: searchTarget.value, collectionId: collectionId.value, selectedNovelIds: selected.value.map(item => item.novel_id) }))
+  router.push({ path: '/pixiv-subscriptions', query: { create: '1' } })
+}
+onMounted(async () => { await loadAccounts(); collections.value = (await pixiv.listCollections()).data || [] })
 </script>
 
 <style scoped>
@@ -120,6 +143,7 @@ onMounted(() => { void loadAccounts() })
 .search-form :deep(.el-form-item) { margin-bottom: 0; }
 .search-form :deep(.el-input) { width: min(340px, 100%); }
 .search-form :deep(.el-select) { width: 170px; }
+.search-form :deep(.tag-filter) { width: min(340px, 100%); }
 .card-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .card-heading span, .secondary, .caption, .result-footer { color: var(--app-text-muted, #8492a8); font-size: 12px; }
 .novel-name a { color: var(--app-accent, #4169e1); text-decoration: none; font-weight: 600; }

@@ -61,7 +61,7 @@ public class PixivArchiveManager {
         this.packager = packager; this.covers = covers; this.komga = komga;
     }
 
-    public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle) {
+    public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName) {
         if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("No novels to archive");
         PixivCrawlActivity.Novel first = novels.get(0);
         boolean series = first.seriesId() != null && seriesTitle != null;
@@ -71,6 +71,7 @@ public class PixivArchiveManager {
         String filename = prefix + " " + safe(title) + ".epub";
         String author = safe(first.authorName() == null ? "Unknown author" : first.authorName());
         String relativeDir = series ? author + "/" + safe(seriesTitle == null ? title : seriesTitle) : author;
+        if (collectionName != null) relativeDir = "Collections/" + safe(collectionName) + "/" + relativeDir;
         Path temp = null;
         try {
             PixivCoverClient.Cover cover = covers.download(first.coverUrl());
@@ -82,8 +83,9 @@ public class PixivArchiveManager {
             } else {
                 writeSftp(temp, relativeDir, filename);
             }
-            String bookId = komga.scanAndConfirm(target, relativeDir, filename, prefix, title, first);
-            return new Result(relativeDir + "/" + filename, bookId);
+            PixivKomgaManager.ScanResult book = komga.scanAndConfirm(target, relativeDir, filename,
+                    prefix, title, first, collectionName);
+            return new Result(relativeDir + "/" + filename, book.bookId(), book.collectionId());
         } catch (Exception e) {
             throw new IllegalStateException("Pixiv archive failed: " + e.getMessage(), e);
         } finally {
@@ -182,5 +184,5 @@ public class PixivArchiveManager {
         if (cleaned.isBlank() || cleaned.equals(".") || cleaned.equals("..")) cleaned = "Untitled";
         return cleaned.length() > 120 ? cleaned.substring(0, 120).trim() : cleaned;
     }
-    public record Result(String path, String bookId) { }
+    public record Result(String path, String bookId, String komgaCollectionId) { }
 }

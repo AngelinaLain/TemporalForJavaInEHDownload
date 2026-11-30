@@ -16,8 +16,10 @@ public interface PixivLocalActivity {
     @ActivityMethod int maxSeriesChapters();
     @ActivityMethod void saveNovel(PixivCrawlActivity.Novel novel, String seriesTitle);
     @ActivityMethod void packaging(List<PixivCrawlActivity.Novel> novels);
-    @ActivityMethod com.checker.manager.archive.PixivArchiveManager.Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle);
-    @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId);
+    @ActivityMethod com.checker.manager.archive.PixivArchiveManager.Result archive(
+            List<PixivCrawlActivity.Novel> novels, String seriesTitle, Long collectionId);
+    @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId,
+                                  Long collectionId, String komgaCollectionId);
     @ActivityMethod void failed(long novelId, String message);
 
     record Selection(long accountId, String refreshToken) {

@@ -3,6 +3,7 @@ package com.checker.service.workflow;
 import com.checker.service.activity.PixivLocalActivity;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.checker.common.temporal.pixiv.PixivTasks;
+import com.checker.model.dto.PixivSearchFilterRequest;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ActivityFailure;
@@ -20,11 +21,13 @@ public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
             ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(30)).build());
 
     @Override
-    public PixivCrawlActivity.SearchResult search(String keyword, String target, String sort, int offset) {
+    public PixivCrawlActivity.SearchResult search(PixivSearchFilterRequest filter) {
         for (int attempt = 0; attempt < 10; attempt++) {
             PixivLocalActivity.Selection account = local.selectAccount();
             try {
-                return crawl.search(new PixivCrawlActivity.SearchRequest(keyword, target, sort, offset, account.refreshToken()));
+                return crawl.search(new PixivCrawlActivity.SearchRequest(filter.keyword(), filter.searchTarget(),
+                        filter.sort(), filter.offset(), filter.tags(), filter.authorId(), filter.authorName(),
+                        account.refreshToken()));
             } catch (ActivityFailure failure) {
                 String type = failure.getCause() instanceof ApplicationFailure app ? app.getType() : "";
                 if ("RateLimitException".equals(type)) local.rateLimited(account.accountId());
