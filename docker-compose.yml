@@ -111,6 +111,22 @@ services:
     networks:
       - eh-net
 
+  pixiv-worker:
+    build:
+      context: ./scraper-worker/pixiv-python
+      dockerfile: Dockerfile
+    container_name: eh-pixiv-worker
+    restart: unless-stopped
+    environment:
+      TEMPORAL_HOST: ${TEMPORAL_HOST}
+      TEMPORAL_PORT: ${TEMPORAL_PORT:-7233}
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      PIXIV_PROXY: ${PIXIV_PROXY:?Set PIXIV_PROXY to the LAN proxy for Pixiv API traffic}
+      PIXIV_PROXY_USERNAME: ${PIXIV_PROXY_USERNAME:-${PROXY_USERNAME:-}}
+      PIXIV_PROXY_PASSWORD: ${PIXIV_PROXY_PASSWORD:-${PROXY_PASSWORD:-}}
+    networks:
+      - eh-net
+
   frontend:
     build:
       context: ./前端

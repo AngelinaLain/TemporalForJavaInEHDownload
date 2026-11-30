@@ -60,6 +60,8 @@ pixiv:
     url: ${KOMGA_URL:}
     api-key: ${KOMGA_API_KEY:}
   cover-proxy: ${PIXIV_PROXY:}
+  cover-proxy-username: ${PIXIV_PROXY_USERNAME:${PROXY_USERNAME:}}
+  cover-proxy-password: ${PIXIV_PROXY_PASSWORD:${PROXY_PASSWORD:}}
   max-series-chapters: ${PIXIV_MAX_SERIES_CHAPTERS:500}
 security:
   jwt:

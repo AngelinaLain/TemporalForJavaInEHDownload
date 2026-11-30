@@ -1,0 +1,59 @@
+name: galleryimport-pixiv
+services:
+  main-pixiv:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        MODULE: main-pixiv
+        SERVICE_PORT: 8003
+    image: galleryimport-main-pixiv:latest
+    container_name: eh-main-pixiv
+    restart: unless-stopped
+    env_file:
+      - ${GALLERY_ENV_FILE:?Set GALLERY_ENV_FILE to the existing GalleryImport .env}
+    environment:
+      PIXIV_ARCHIVE_MOUNT_PATH: /data/archive-pixiv
+      PIXIV_KOMGA_LIBRARY_ID: ${PIXIV_KOMGA_LIBRARY_ID:?Set dedicated Pixiv Komga library ID}
+      PIXIV_PROXY: ${PIXIV_PROXY:?Set Pixiv-only proxy URL}
+    volumes:
+      - type: bind
+        source: ${PIXIV_ARCHIVE_HOST_PATH:?Set Pixiv fiction host mount path}
+        target: /data/archive-pixiv
+      - download-cache:/data/download-cache
+    ports:
+      - "8003:8003"
+    networks:
+      - galleryimport
+
+  pixiv-worker:
+    build:
+      context: ../../scraper-worker/pixiv-python
+      dockerfile: Dockerfile
+    image: ghcr.io/angelinalain/galleryimport-pixiv-worker:latest
+    container_name: eh-pixiv-worker
+    restart: unless-stopped
+    env_file:
+      - ${PIXIV_WORKER_ENV_FILE:?Set PIXIV_WORKER_ENV_FILE to a minimal worker env file}
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.scope: "pixiv"
+    networks:
+      - galleryimport
+
+  pixiv-watchtower:
+    image: containrrr/watchtower:latest
+    container_name: eh-pixiv-watchtower
+    restart: unless-stopped
+    command: --interval 86400 --label-enable --scope pixiv --cleanup
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+networks:
+  galleryimport:
+    external: true
+    name: galleryimport_eh-net
+volumes:
+  download-cache:
+    external: true
+    name: galleryimport_download-cache

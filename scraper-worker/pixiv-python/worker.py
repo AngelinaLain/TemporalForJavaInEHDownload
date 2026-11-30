@@ -1,0 +1,207 @@
+"""Stateless Pixiv activities. Only Pixiv HTTP uses PIXIV_PROXY; Temporal uses direct gRPC."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+from urllib.parse import parse_qs, quote, urlparse, urlunparse
+
+from pixivpy3 import AppPixivAPI
+from temporalio import activity
+from temporalio.client import Client
+from temporalio.exceptions import ApplicationError
+from temporalio.worker import Worker
+
+TASK_QUEUE = "pixiv-crawl-queue"
+TOKEN_LIFETIME_SECONDS = 55 * 60
+RATE_LIMIT = 0.2
+MAX_CONCURRENT = 1
+
+
+def field(value: Any, name: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
+def integer(value: Any, default: int | None = None) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def next_query(url: str | None) -> dict[str, str]:
+    if not url:
+        return {}
+    return {key: values[0] for key, values in parse_qs(urlparse(url).query).items() if values}
+
+
+def classify(error: Exception) -> ApplicationError:
+    """Never return source exception text: OAuth responses may contain credentials."""
+    description = str(error).lower()
+    body = str(field(error, "body", "")).lower()
+    text = description + " " + body
+    if re.search(r"\b429\b|rate.?limit", text):
+        return ApplicationError("Pixiv rate limit", type="RateLimitException", non_retryable=False)
+    if re.search(r"\b403\b|cloudflare|ip.?block", text):
+        return ApplicationError("Pixiv IP blocked", type="IpBlockedException", non_retryable=True)
+    if "invalid_grant" in text or "refresh_token" in text or re.search(r"\b401\b", text):
+        return ApplicationError("Pixiv token expired", type="TokenExpiredException", non_retryable=True)
+    return ApplicationError("Pixiv request failed", type="PixivScrapeException", non_retryable=False)
+
+
+class PixivClientManager:
+    """One API client per refresh-token hash, with a 55-minute access-token cache."""
+
+    def __init__(self, proxy: str | None = None, api_factory: Any = AppPixivAPI,
+                 proxy_user: str | None = None, proxy_password: str | None = None) -> None:
+        if proxy and proxy_user:
+            parsed = urlparse(proxy)
+            auth = f"{quote(proxy_user, safe='')}:{quote(proxy_password or '', safe='')}@"
+            proxy = urlunparse(parsed._replace(netloc=auth + parsed.netloc))
+        self.proxy = proxy
+        self.api_factory = api_factory
+        self.cache: dict[str, tuple[Any, float, str, str]] = {}
+
+    def get(self, refresh_token: str) -> tuple[Any, str, str]:
+        if not refresh_token:
+            raise ApplicationError("Missing refresh token", type="TokenExpiredException", non_retryable=True)
+        key = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+        now = time.monotonic()
+        cached = self.cache.get(key)
+        if cached and cached[1] > now:
+            return cached[0], cached[2], cached[3]
+        kwargs = {"proxies": {"http": self.proxy, "https": self.proxy}} if self.proxy else {}
+        api = self.api_factory(**kwargs)
+        try:
+            result = api.auth(refresh_token=refresh_token)
+            user = field(field(result, "response"), "user")
+            user_id = str(field(user, "id", field(api, "user_id", "")))
+            user_name = str(field(user, "name", ""))
+            if not field(api, "access_token"):
+                raise RuntimeError("OAuth response did not contain access token")
+        except ApplicationError:
+            raise
+        except Exception as error:
+            raise classify(error) from None
+        self.cache[key] = (api, now + TOKEN_LIFETIME_SECONDS, user_id, user_name)
+        return api, user_id, user_name
+
+    def invalidate(self, refresh_token: str) -> None:
+        self.cache.pop(hashlib.sha256(refresh_token.encode("utf-8")).hexdigest(), None)
+
+
+clients = PixivClientManager(os.getenv("PIXIV_PROXY"), proxy_user=os.getenv("PIXIV_PROXY_USERNAME"),
+                             proxy_password=os.getenv("PIXIV_PROXY_PASSWORD"))
+
+
+def call(api: Any, operation: str, *args: Any, refresh_token: str, **kwargs: Any) -> Any:
+    try:
+        return getattr(api, operation)(*args, **kwargs)
+    except Exception as error:
+        failure = classify(error)
+        if failure.type == "TokenExpiredException":
+            clients.invalidate(refresh_token)
+        raise failure from None
+
+
+def metadata(novel: Any, content: str | None = None, order: int | None = None) -> dict[str, Any]:
+    user = field(novel, "user")
+    series = field(novel, "series")
+    images = field(novel, "image_urls")
+    tags = field(novel, "tags", []) or []
+    return {
+        "novel_id": integer(field(novel, "id")),
+        "title": field(novel, "title", ""),
+        "author_id": str(field(user, "id", "")),
+        "author_name": field(user, "name", ""),
+        "tags": [str(field(tag, "name", tag)) for tag in tags],
+        "caption": field(novel, "caption", ""),
+        "series_id": integer(field(series, "id")),
+        "series_order": order if order is not None else integer(field(novel, "series_order")),
+        "content": content,
+        "cover_url": field(images, "large"),
+    }
+
+
+@activity.defn(name="verify_pixiv_token")
+def verify_pixiv_token(request: dict[str, Any]) -> dict[str, Any]:
+    _, user_id, user_name = clients.get(request.get("refresh_token", ""))
+    return {"valid": True, "user_id": user_id, "user_name": user_name}
+
+
+@activity.defn(name="search_pixiv_novels")
+def search_pixiv_novels(request: dict[str, Any]) -> dict[str, Any]:
+    token = request.get("refresh_token", "")
+    api, _, _ = clients.get(token)
+    result = call(api, "search_novel", request["keyword"], refresh_token=token,
+                  search_target=request.get("search_target", "partial_match_for_tags"),
+                  sort=request.get("sort", "date_desc"), offset=int(request.get("offset", 0)))
+    next_page = next_query(field(result, "next_url"))
+    return {"has_next": "offset" in next_page, "next_offset": integer(next_page.get("offset"), 0),
+            "novels": [metadata(novel) for novel in field(result, "novels", [])]}
+
+
+@activity.defn(name="fetch_pixiv_series")
+def fetch_pixiv_series(request: dict[str, Any]) -> dict[str, Any]:
+    token = request.get("refresh_token", "")
+    api, _, _ = clients.get(token)
+    series_id = int(request["series_id"])
+    cursor = request.get("last_order")
+    result = call(api, "novel_series", series_id, refresh_token=token, last_order=cursor)
+    detail = field(result, "novel_series_detail")
+    novels = field(result, "novels", []) or []
+    chapters = []
+    for index, novel in enumerate(novels):
+        order = integer(field(novel, "series_order"), integer(field(novel, "content_order")))
+        if order is None:
+            order = (integer(cursor, 0) or 0) + index + 1
+        chapters.append({"novel_id": int(field(novel, "id")), "series_order": order,
+                         "title": field(novel, "title", "")})
+    next_page = next_query(field(result, "next_url"))
+    next_order = integer(next_page.get("last_order"))
+    return {"series_id": series_id, "series_title": field(detail, "title", ""),
+            "total_novels": integer(field(detail, "content_count"), len(chapters)),
+            "has_next": next_order is not None, "next_last_order": next_order, "chapters": chapters}
+
+
+@activity.defn(name="fetch_pixiv_novel")
+def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
+    token = request.get("refresh_token", "")
+    api, _, _ = clients.get(token)
+    novel_id = int(request["novel_id"])
+    detail = call(api, "novel_detail", novel_id, refresh_token=token)
+    webview = call(api, "webview_novel", novel_id, refresh_token=token)
+    content = field(webview, "text")
+    if not isinstance(content, str) or not content:
+        raise ApplicationError("Pixiv novel body is empty", type="EmptyNovelException", non_retryable=True)
+    navigation = field(webview, "series_navigation")
+    order = integer(field(navigation, "content_order"), integer(field(detail, "series_order")))
+    result = metadata(detail, content=content, order=order)
+    result["cover_url"] = field(webview, "cover_url", result["cover_url"])
+    return result
+
+
+async def main() -> None:
+    address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
+    client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"))
+    # pixivpy3 is synchronous; one executor thread and one activity slot enforce serial requests.
+    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT) as executor:
+        worker = Worker(client, task_queue=TASK_QUEUE,
+                        activities=[verify_pixiv_token, search_pixiv_novels,
+                                    fetch_pixiv_series, fetch_pixiv_novel],
+                        activity_executor=executor,
+                        max_concurrent_activities=MAX_CONCURRENT,
+                        max_task_queue_activities_per_second=RATE_LIMIT,
+                        max_activities_per_second=RATE_LIMIT)
+        await worker.run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -3,6 +3,7 @@ package com.checker.manager.archive;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import okhttp3.Credentials;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.io.IOException;
@@ -17,7 +18,9 @@ public class PixivCoverClient {
     private final OkHttpClient client;
     private final boolean proxyConfigured;
 
-    public PixivCoverClient(@Value("${pixiv.cover-proxy:}") String proxyAddress) {
+    public PixivCoverClient(@Value("${pixiv.cover-proxy:}") String proxyAddress,
+                            @Value("${pixiv.cover-proxy-username:}") String proxyUser,
+                            @Value("${pixiv.cover-proxy-password:}") String proxyPassword) {
         OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(45));
         proxyConfigured = proxyAddress != null && !proxyAddress.isBlank();
         if (proxyConfigured) {
@@ -25,6 +28,13 @@ public class PixivCoverClient {
             if (!"http".equalsIgnoreCase(proxy.getScheme()) || proxy.getHost() == null || proxy.getPort() < 1)
                 throw new IllegalArgumentException("PIXIV_PROXY must be an HTTP proxy URL");
             builder.proxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.getHost(), proxy.getPort())));
+            if (proxyUser != null && !proxyUser.isBlank()) {
+                builder.proxyAuthenticator((route, response) -> {
+                    if (response.request().header("Proxy-Authorization") != null) return null;
+                    return response.request().newBuilder().header("Proxy-Authorization",
+                            Credentials.basic(proxyUser, proxyPassword == null ? "" : proxyPassword)).build();
+                });
+            }
         }
         client = builder.build();
     }

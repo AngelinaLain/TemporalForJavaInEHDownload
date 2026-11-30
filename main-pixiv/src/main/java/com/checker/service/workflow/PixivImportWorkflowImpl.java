@@ -58,6 +58,9 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                         PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(
                                 new PixivCrawlActivity.NovelRequest(chapter.novelId(), token)));
                         if (novel == null || novel.content() == null) throw new IllegalStateException("Series chapter body is empty");
+                        novel = new PixivCrawlActivity.Novel(novel.novelId(), novel.title(), novel.authorId(),
+                                novel.authorName(), novel.tags(), novel.caption(), seriesId,
+                                chapter.seriesOrder(), novel.content(), novel.coverUrl());
                         novels.add(novel);
                         local.saveNovel(novel, seriesTitle);
                     }

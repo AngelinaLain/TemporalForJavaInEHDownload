@@ -25,7 +25,7 @@ public class PixivNovelService {
     public PixivCrawlActivity.SearchResult search(String keyword, String target, String sort, int offset) {
         if (keyword == null || keyword.isBlank() || keyword.length() > 200 || offset < 0)
             throw new IllegalArgumentException("Invalid search parameters");
-        if (!List.of("partial_match_for_tags", "exact_match_for_tags", "title_and_caption").contains(target))
+        if (!List.of("partial_match_for_tags", "exact_match_for_tags", "text", "keyword").contains(target))
             throw new IllegalArgumentException("Invalid search target");
         if (!List.of("date_desc", "date_asc").contains(sort)) throw new IllegalArgumentException("Invalid sort order");
         PixivLookupWorkflow workflow = workflows.newWorkflowStub(PixivLookupWorkflow.class,
