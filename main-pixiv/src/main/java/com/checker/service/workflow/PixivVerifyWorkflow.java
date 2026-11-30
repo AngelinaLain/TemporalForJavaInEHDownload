@@ -7,5 +7,5 @@ import io.temporal.workflow.WorkflowMethod;
 @WorkflowInterface
 public interface PixivVerifyWorkflow {
     @WorkflowMethod
-    PixivCrawlActivity.VerifyResult verify(String refreshToken);
+    PixivCrawlActivity.VerifyResult verify(long accountId);
 }

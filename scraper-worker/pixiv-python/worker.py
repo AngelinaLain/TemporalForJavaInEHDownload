@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import os
 import re
@@ -14,8 +15,10 @@ from urllib.parse import parse_qs, quote, urlparse, urlunparse
 from pixivpy3 import AppPixivAPI
 from temporalio import activity
 from temporalio.client import Client
+from temporalio.converter import default
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
+from payload_codec import PixivPayloadCodec
 
 TASK_QUEUE = "pixiv-crawl-queue"
 TOKEN_LIFETIME_SECONDS = 55 * 60
@@ -190,7 +193,9 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
 
 async def main() -> None:
     address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
-    client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"))
+    master_key = os.getenv("AI_CONFIG_MASTER_KEY", "")
+    client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
+                                  data_converter=dataclasses.replace(default(), payload_codec=PixivPayloadCodec(master_key)))
     # pixivpy3 is synchronous; one executor thread and one activity slot enforce serial requests.
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,

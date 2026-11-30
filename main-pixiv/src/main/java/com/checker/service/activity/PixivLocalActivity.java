@@ -9,6 +9,7 @@ import java.util.List;
 @ActivityInterface
 public interface PixivLocalActivity {
     @ActivityMethod Selection selectAccount();
+    @ActivityMethod Selection tokenForAccount(long accountId);
     @ActivityMethod void rateLimited(long accountId);
     @ActivityMethod void expired(long accountId);
     @ActivityMethod void fetching(long novelId);

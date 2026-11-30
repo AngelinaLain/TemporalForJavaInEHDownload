@@ -29,6 +29,9 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
     }
 
     @Override public Selection selectAccount() { return new Selection(accounts.select()); }
+    @Override public Selection tokenForAccount(long accountId) {
+        return new Selection(accountId, accounts.token(accountId));
+    }
     @Override public void rateLimited(long id) { accounts.rateLimited(id); }
     @Override public void expired(long id) { accounts.expired(id); }
     @Override public void fetching(long novelId) { novels.fetching(novelId); }

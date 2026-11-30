@@ -46,12 +46,12 @@ public class PixivAccountService {
         return PixivAccountView.of(accounts.get(account.getId()));
     }
     public PixivAccountView verify(long id) {
-        String token = accounts.token(id);
+        accounts.get(id);
         PixivVerifyWorkflow workflow = workflows.newWorkflowStub(PixivVerifyWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(PixivTasks.JAVA_QUEUE).build());
         PixivCrawlActivity.VerifyResult result;
         try {
-            result = workflow.verify(token);
+            result = workflow.verify(id);
         } catch (RuntimeException error) {
             Throwable cause = error;
             while (cause != null) {

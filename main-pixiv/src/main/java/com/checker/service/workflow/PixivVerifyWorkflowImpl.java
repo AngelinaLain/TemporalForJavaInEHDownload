@@ -15,9 +15,13 @@ public class PixivVerifyWorkflowImpl implements PixivVerifyWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
             ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(2))
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
-    @Override public PixivCrawlActivity.VerifyResult verify(String refreshToken) {
+    private final com.checker.service.activity.PixivLocalActivity local = Workflow.newActivityStub(
+            com.checker.service.activity.PixivLocalActivity.class,
+            ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(30)).build());
+    @Override public PixivCrawlActivity.VerifyResult verify(long accountId) {
+        var account = local.tokenForAccount(accountId);
         try {
-            return crawl.verify(new PixivCrawlActivity.VerifyRequest(refreshToken));
+            return crawl.verify(new PixivCrawlActivity.VerifyRequest(account.refreshToken()));
         } catch (ActivityFailure failure) {
             if (failure.getCause() instanceof ApplicationFailure app
                     && "IpBlockedException".equals(app.getType())) PixivIpAlert.notifyBlocked("账号验证");

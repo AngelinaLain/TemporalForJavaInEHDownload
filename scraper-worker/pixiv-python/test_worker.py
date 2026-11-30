@@ -1,8 +1,10 @@
 import unittest
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
+from temporalio.api.common.v1 import Payload
 
 import worker
+from payload_codec import PixivPayloadCodec
 
 
 class FakeApi:
@@ -56,6 +58,20 @@ class WorkerTest(unittest.TestCase):
         failure = worker.classify(Exception("auth failed! check refresh_token. HTTP 403"))
         self.assertEqual("IpBlockedException", failure.type)
         self.assertTrue(failure.non_retryable)
+
+
+class PayloadCodecTest(unittest.IsolatedAsyncioTestCase):
+    async def test_encrypts_objects_and_leaves_alert_strings_readable(self):
+        codec = PixivPayloadCodec("a-test-master-key-which-is-long-enough")
+        token = Payload(metadata={"encoding": b"json/plain"}, data=b'{"refresh_token":"private-token"}')
+        alert = Payload(metadata={"encoding": b"json/plain"}, data=b'"Pixiv IP blocked"')
+        encrypted_token, unchanged_alert = await codec.encode([token, alert])
+        self.assertEqual(b"binary/encrypted-pixiv-v1", encrypted_token.metadata["encoding"])
+        self.assertNotIn(b"private-token", encrypted_token.data)
+        self.assertEqual(alert, unchanged_alert)
+        self.assertEqual([token, alert], await codec.decode([encrypted_token, unchanged_alert]))
+        with self.assertRaises(Exception):
+            await PixivPayloadCodec("another-master-key-long-enough").decode([encrypted_token])
 
 
 if __name__ == "__main__":
