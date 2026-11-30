@@ -1,0 +1,132 @@
+<template>
+  <div class="pixiv-page">
+    <PageHeading title="Pixiv 小说检索" eyebrow="NOVEL DISCOVERY" description="搜索 Pixiv 小说，选择单篇或整部系列导入独立的 Komga 小说书库。">
+      <template #actions><el-button @click="router.push('/pixiv-accounts')">管理账号池</el-button></template>
+    </PageHeading>
+
+    <el-alert v-if="!accountLoading && !hasActiveAccount" class="notice" type="warning" :closable="false" show-icon
+      title="当前没有可用的 Pixiv 账号。请先添加 refresh token，再开始检索。" />
+
+    <el-card shadow="never" class="search-card">
+      <el-form class="search-form" @submit.prevent="startSearch">
+        <el-form-item label="关键词"><el-input v-model="keyword" maxlength="200" clearable placeholder="输入标题、正文关键词或标签" /></el-form-item>
+        <el-form-item label="检索范围"><el-select v-model="searchTarget">
+          <el-option label="标签部分匹配" value="partial_match_for_tags" />
+          <el-option label="标签完全匹配" value="exact_match_for_tags" />
+          <el-option label="正文" value="text" />
+          <el-option label="关键词" value="keyword" />
+        </el-select></el-form-item>
+        <el-form-item label="排序"><el-select v-model="sort">
+          <el-option label="最新优先" value="date_desc" /><el-option label="最早优先" value="date_asc" />
+        </el-select></el-form-item>
+        <el-form-item class="submit-field"><el-button type="primary" native-type="submit" :loading="loading" :disabled="!hasActiveAccount">搜索小说</el-button></el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="results-card">
+      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span></div></template>
+      <el-table :data="novels" v-loading="loading" row-key="novel_id" empty-text="输入关键词开始检索">
+        <el-table-column label="小说" min-width="300">
+          <template #default="{ row }">
+            <div class="novel-name"><a :href="pixivUrl(row.novel_id)" target="_blank" rel="noopener noreferrer">{{ row.title || `Pixiv #${row.novel_id}` }}</a></div>
+            <div class="secondary">{{ row.author_name || '未知作者' }} · ID {{ row.novel_id }}</div>
+            <p v-if="row.caption" class="caption">{{ stripHtml(row.caption) }}</p>
+          </template>
+        </el-table-column>
+        <el-table-column label="标签" min-width="180">
+          <template #default="{ row }"><div class="tag-list"><el-tag v-for="tag in (row.tags || []).slice(0, 5)" :key="tag" size="small" type="info">{{ tag }}</el-tag></div></template>
+        </el-table-column>
+        <el-table-column label="系列" min-width="130"><template #default="{ row }">{{ row.series_id ? `系列 #${row.series_id}` : '单篇' }}</template></el-table-column>
+        <el-table-column label="操作" width="210" fixed="right">
+          <template #default="{ row }"><div class="row-actions">
+            <el-button size="small" type="primary" :loading="importingKey === `n${row.novel_id}`" :disabled="!!importingKey" @click="startImport(row, false)">导入单篇</el-button>
+            <el-button v-if="row.series_id" size="small" :loading="importingKey === `s${row.series_id}`" :disabled="!!importingKey" @click="startImport(row, true)">整部系列</el-button>
+          </div></template>
+        </el-table-column>
+      </el-table>
+      <div v-if="searched" class="result-footer"><span>本页 {{ novels.length }} 部小说</span><el-button v-if="hasNext" :loading="loading" @click="loadNext">下一页</el-button></div>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import PageHeading from '../../../shared/components/PageHeading.vue'
+import * as pixiv from '../api'
+
+const router = useRouter()
+const keyword = ref('')
+const searchTarget = ref('partial_match_for_tags')
+const sort = ref('date_desc')
+const loading = ref(false)
+const accountLoading = ref(true)
+const hasActiveAccount = ref(false)
+const novels = ref([])
+const hasNext = ref(false)
+const nextOffset = ref(0)
+const searched = ref(false)
+const importingKey = ref('')
+
+const pixivUrl = id => `https://www.pixiv.net/novel/show.php?id=${Number(id)}`
+const stripHtml = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+
+async function loadAccounts() {
+  accountLoading.value = true
+  try {
+    const response = await pixiv.listAccounts()
+    hasActiveAccount.value = (response.data || []).some(item => item.status === 'ACTIVE' && (!item.cooldownUntil || new Date(item.cooldownUntil) < new Date()))
+  } finally { accountLoading.value = false }
+}
+
+async function search(offset) {
+  const query = keyword.value.trim()
+  if (!query) return ElMessage.warning('请输入关键词')
+  loading.value = true
+  try {
+    const response = await pixiv.searchNovels({ keyword: query, searchTarget: searchTarget.value, sort: sort.value, offset })
+    const result = response.data || {}
+    novels.value = result.novels || []
+    hasNext.value = Boolean(result.has_next ?? result.hasNext)
+    nextOffset.value = Number(result.next_offset ?? result.nextOffset ?? 0)
+    searched.value = true
+  } finally { loading.value = false }
+}
+
+function startSearch() { void search(0) }
+function loadNext() { void search(nextOffset.value) }
+
+async function startImport(novel, series) {
+  const label = series ? '整部系列' : '单篇小说'
+  try {
+    await ElMessageBox.confirm(`将“${novel.title}”作为${label}导入 Pixiv 小说书库？`, '确认导入', { type: 'info' })
+  } catch { return }
+  importingKey.value = `${series ? 's' : 'n'}${series ? novel.series_id : novel.novel_id}`
+  try {
+    const response = await pixiv.importNovel(novel.novel_id, series ? novel.series_id : null)
+    ElMessage.success(`已提交导入任务：${response.data?.workflowId || '处理中'}`)
+  } finally { importingKey.value = '' }
+}
+
+onMounted(() => { void loadAccounts() })
+</script>
+
+<style scoped>
+.pixiv-page { max-width: 1320px; margin: 0 auto; }
+.notice, .search-card { margin-bottom: 16px; }
+.search-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+.search-form :deep(.el-form-item) { margin-bottom: 0; }
+.search-form :deep(.el-input) { width: min(340px, 100%); }
+.search-form :deep(.el-select) { width: 170px; }
+.card-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.card-heading span, .secondary, .caption, .result-footer { color: var(--app-text-muted, #8492a8); font-size: 12px; }
+.novel-name a { color: var(--app-accent, #4169e1); text-decoration: none; font-weight: 600; }
+.novel-name a:hover { text-decoration: underline; }
+.secondary { margin-top: 5px; }
+.caption { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 7px 0 0; line-height: 1.5; }
+.tag-list, .row-actions, .result-footer { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.row-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.result-footer { justify-content: space-between; margin-top: 16px; }
+@media (max-width: 700px) { .search-form, .search-form :deep(.el-form-item), .search-form :deep(.el-input), .search-form :deep(.el-select) { width: 100%; } }
+</style>

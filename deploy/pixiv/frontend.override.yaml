@@ -1,0 +1,5 @@
+# Apply with the existing GalleryImport Compose file after building the Pixiv frontend image.
+# This keeps the production Compose checkout and its local changes intact.
+services:
+  frontend:
+    image: galleryimport-pixiv-frontend:latest

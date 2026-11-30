@@ -25,6 +25,24 @@ const routes = [
         meta: { title: '画廊列表' }
       },
       {
+        path: 'pixiv-search',
+        name: 'PixivSearch',
+        component: () => import('../features/pixiv/pages/PixivSearch.vue'),
+        meta: { title: 'Pixiv 小说检索' }
+      },
+      {
+        path: 'pixiv-library',
+        name: 'PixivLibrary',
+        component: () => import('../features/pixiv/pages/PixivLibrary.vue'),
+        meta: { title: 'Pixiv 小说入库' }
+      },
+      {
+        path: 'pixiv-accounts',
+        name: 'PixivAccounts',
+        component: () => import('../features/pixiv/pages/PixivAccounts.vue'),
+        meta: { title: 'Pixiv 账号池' }
+      },
+      {
         path: 'collections',
         name: 'Collections',
         component: () => import('../features/collections/pages/Collections.vue'),
