@@ -27,4 +27,12 @@ public interface PixivSubscriptionItemMapper {
     @Select("SELECT * FROM pixiv_subscription_items WHERE subscription_id=#{subscriptionId} " +
             "ORDER BY discovered_at DESC LIMIT 200")
     List<PixivSubscriptionItem> list(@Param("subscriptionId") long subscriptionId);
+
+    @Select("SELECT COUNT(*) FROM pixiv_subscription_items WHERE subscription_id=#{subscriptionId} " +
+            "AND status IN ('DISCOVERED','FAILED')")
+    int pendingCount(@Param("subscriptionId") long subscriptionId);
+
+    @Select("SELECT COUNT(*) FROM pixiv_subscription_items WHERE subscription_id=#{subscriptionId} " +
+            "AND status='IMPORTING'")
+    int importingCount(@Param("subscriptionId") long subscriptionId);
 }

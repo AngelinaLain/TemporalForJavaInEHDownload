@@ -124,8 +124,12 @@ public class PixivSubscriptionService {
                     || result.nextLastOrder().equals(lastOrder)) break;
             lastOrder = result.nextLastOrder();
         }
-        if (changed && firstNovel != null && Boolean.TRUE.equals(subscription.getAutoImport())
-                && (!first || "CURRENT".equals(subscription.getInitialMode())))
+        boolean includeCurrent = "CURRENT".equals(subscription.getInitialMode());
+        boolean discoveredNow = changed && (!first || includeCurrent);
+        boolean needsBackfill = includeCurrent && subscriptions.hasPending(subscription.getId())
+                && !subscriptions.isImporting(subscription.getId());
+        if (firstNovel != null && Boolean.TRUE.equals(subscription.getAutoImport())
+                && (discoveredNow || needsBackfill))
             startImport(subscription, firstNovel, subscription.getSeriesId());
     }
     private void startImport(PixivSubscription subscription, long novelId, Long seriesId) {

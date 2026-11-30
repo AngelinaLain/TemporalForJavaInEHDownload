@@ -26,6 +26,23 @@ class PixivEpubPackagerTest {
         } finally { Files.deleteIfExists(epub); }
     }
 
+    @Test
+    void seriesUsesFirstAvailableDescriptionAndAllChapterTags() throws Exception {
+        PixivCrawlActivity.Novel first = new PixivCrawlActivity.Novel(10, "Part one", "1", "Author",
+                List.of("one"), "", 99L, 1, "First chapter", null);
+        PixivCrawlActivity.Novel second = new PixivCrawlActivity.Novel(11, "Part two", "1", "Author",
+                List.of("two"), "Series summary", 99L, 2, "Second chapter", null);
+        assertEquals("Series summary", PixivBookMetadata.aggregate(List.of(first, second)).caption());
+        assertEquals(List.of("one", "two"), PixivBookMetadata.aggregate(List.of(first, second)).tags());
+        Path epub = new PixivEpubPackager().packageBook(List.of(first, second), "Series", null, null);
+        try (ZipFile zip = new ZipFile(epub.toFile())) {
+            String opf = content(zip, "OEBPS/content.opf");
+            assertTrue(opf.contains("<dc:description>Series summary</dc:description>"));
+            assertTrue(opf.contains("<dc:subject>one</dc:subject>"));
+            assertTrue(opf.contains("<dc:subject>two</dc:subject>"));
+        } finally { Files.deleteIfExists(epub); }
+    }
+
     private static String content(ZipFile zip, String name) throws Exception {
         try (var in = zip.getInputStream(zip.getEntry(name))) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

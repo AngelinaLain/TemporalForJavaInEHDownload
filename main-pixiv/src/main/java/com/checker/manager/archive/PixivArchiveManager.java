@@ -84,7 +84,7 @@ public class PixivArchiveManager {
                 writeSftp(temp, relativeDir, filename);
             }
             PixivKomgaManager.ScanResult book = komga.scanAndConfirm(target, relativeDir, filename,
-                    prefix, title, first, collectionName);
+                    prefix, title, PixivBookMetadata.aggregate(novels), collectionName);
             return new Result(relativeDir + "/" + filename, book.bookId(), book.collectionId());
         } catch (Exception e) {
             throw new IllegalStateException("Pixiv archive failed: " + e.getMessage(), e);
