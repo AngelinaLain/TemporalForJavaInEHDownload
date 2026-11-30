@@ -64,39 +64,46 @@ public class PixivKomgaManager {
         String seriesId = book.path("seriesId").asText("");
         if (seriesId.isBlank()) throw new IOException("Komga book has no Series ID");
         String komgaName = "[Pixiv] " + name;
-        HttpUrl listUrl = HttpUrl.get(base + "/api/v1/collections").newBuilder()
-                .addQueryParameter("search", komgaName).addQueryParameter("size", "100").build();
-        JsonNode page = mapper.readTree(execute(authorized(listUrl.toString()).get().build()));
-        for (JsonNode collection : page.path("content")) {
-            if (!komgaName.equals(collection.path("name").asText())) continue;
-            String id = collection.path("id").asText();
-            JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + id).get().build()));
-            LinkedHashSet<String> seriesIds = new LinkedHashSet<>();
-            for (JsonNode existing : details.path("seriesIds")) seriesIds.add(existing.asText());
-            if (seriesIds.add(seriesId)) {
-                byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", new ArrayList<>(seriesIds)));
-                execute(authorized(base + "/api/v1/collections/" + id)
-                        .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
-            }
-            return id;
-        }
-        byte[] body = mapper.writeValueAsBytes(Map.of("name", komgaName, "ordered", false,
-                "seriesIds", List.of(seriesId)));
-        byte[] createdBody = execute(authorized(base + "/api/v1/collections")
-                .post(RequestBody.create(body, MediaType.get("application/json"))).build());
-        JsonNode created = createdBody.length == 0 ? null : mapper.readTree(createdBody);
-        String id = created == null ? "" : created.path("id").asText("");
+        String id = findCollectionId(komgaName);
         if (id.isBlank()) {
-            JsonNode afterCreate = mapper.readTree(execute(authorized(listUrl.toString()).get().build()));
-            for (JsonNode collection : afterCreate.path("content")) {
-                if (komgaName.equals(collection.path("name").asText())) {
-                    id = collection.path("id").asText("");
-                    break;
-                }
+            byte[] body = mapper.writeValueAsBytes(Map.of("name", komgaName, "ordered", false,
+                    "seriesIds", List.of(seriesId)));
+            try {
+                byte[] createdBody = execute(authorized(base + "/api/v1/collections")
+                        .post(RequestBody.create(body, MediaType.get("application/json"))).build());
+                JsonNode created = createdBody.length == 0 ? null : mapper.readTree(createdBody);
+                id = created == null ? "" : created.path("id").asText("");
+            } catch (IOException createFailure) {
+                id = findCollectionId(komgaName);
+                if (id.isBlank()) throw createFailure;
             }
+            if (id.isBlank()) id = findCollectionId(komgaName);
         }
         if (id.isBlank()) throw new IOException("Komga did not return the new collection ID");
+        JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + id).get().build()));
+        LinkedHashSet<String> seriesIds = new LinkedHashSet<>();
+        for (JsonNode existing : details.path("seriesIds")) seriesIds.add(existing.asText());
+        if (seriesIds.add(seriesId)) {
+            byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", new ArrayList<>(seriesIds)));
+            execute(authorized(base + "/api/v1/collections/" + id)
+                    .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
+        }
         return id;
+    }
+
+    /** Komga's search parameter can omit an existing name containing punctuation; page and compare exactly. */
+    private String findCollectionId(String exactName) throws IOException {
+        for (int index = 0; index < 10; index++) {
+            HttpUrl url = HttpUrl.get(base + "/api/v1/collections").newBuilder()
+                    .addQueryParameter("size", "100").addQueryParameter("page", String.valueOf(index)).build();
+            JsonNode page = mapper.readTree(execute(authorized(url.toString()).get().build()));
+            JsonNode content = page.path("content");
+            if (!content.isArray()) throw new IOException("Invalid Komga collection list");
+            for (JsonNode collection : content)
+                if (exactName.equals(collection.path("name").asText())) return collection.path("id").asText("");
+            if (page.path("last").asBoolean(true)) return "";
+        }
+        throw new IOException("Komga collection list exceeds safe pagination limit");
     }
 
     public void renameCollection(String id, String name) throws IOException {
