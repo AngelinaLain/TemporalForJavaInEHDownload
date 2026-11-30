@@ -2,7 +2,7 @@ package com.checker.manager.archive;
 
 import com.checker.archive.ArchiveTargetConfig;
 import com.checker.manager.komga.PixivKomgaManager;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.hierynomus.msdtyp.AccessMask;
 import com.hierynomus.msfscc.FileAttributes;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;

@@ -1,7 +1,7 @@
 package com.checker.service.activity;
 
 import com.checker.manager.account.PixivAccountManager;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import io.temporal.activity.ActivityInterface;
 import io.temporal.activity.ActivityMethod;
 import java.util.List;
@@ -12,6 +12,7 @@ public interface PixivLocalActivity {
     @ActivityMethod void rateLimited(long accountId);
     @ActivityMethod void expired(long accountId);
     @ActivityMethod void fetching(long novelId);
+    @ActivityMethod int maxSeriesChapters();
     @ActivityMethod void saveNovel(PixivCrawlActivity.Novel novel, String seriesTitle);
     @ActivityMethod void packaging(List<PixivCrawlActivity.Novel> novels);
     @ActivityMethod com.checker.manager.archive.PixivArchiveManager.Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle);

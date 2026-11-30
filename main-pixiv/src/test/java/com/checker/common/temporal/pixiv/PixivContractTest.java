@@ -1,7 +1,8 @@
-package com.checker.temporal.pixiv;
+package com.checker.common.temporal.pixiv;
 
 import com.checker.manager.account.PixivTokenCipher;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.temporal.common.metadata.POJOActivityInterfaceMetadata;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,5 +27,12 @@ class PixivContractTest {
         assertNotEquals(first, second);
         assertEquals("token-value", cipher.decrypt(first));
         assertThrows(IllegalStateException.class, () -> cipher.decrypt(first.substring(1)));
+    }
+
+    @Test
+    void alertsUseExistingNotificationActivityType() {
+        var methods = POJOActivityInterfaceMetadata.newInstance(PixivAlertActivity.class).getMethodsMetadata();
+        assertEquals(1, methods.size());
+        assertEquals("SendEmailAlert", methods.get(0).getActivityTypeName());
     }
 }

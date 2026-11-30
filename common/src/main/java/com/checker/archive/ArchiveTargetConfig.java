@@ -11,4 +11,11 @@ public record ArchiveTargetConfig(String localMountPath, String remoteTargetDir,
             throw new IllegalArgumentException("File prefix pattern is required");
         }
     }
+
+    /** Guard exact book matching against crossing business-domain filename prefixes. */
+    public boolean accepts(String filename, String exactPrefix) {
+        return filename != null && exactPrefix != null
+                && exactPrefix.startsWith(filePrefixPattern)
+                && filename.startsWith(exactPrefix);
+    }
 }

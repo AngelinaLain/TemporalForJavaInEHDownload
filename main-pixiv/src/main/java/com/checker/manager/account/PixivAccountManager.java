@@ -37,9 +37,12 @@ public class PixivAccountManager {
         PixivAccount account = id == null ? new PixivAccount() : get(id);
         account.setAccountName(name.trim());
         account.setPriority(priority);
-        account.setStatus(enabled ? "ACTIVE" : "DISABLED");
-        account.setCooldownUntil(null);
-        if (token != null && !token.isBlank()) account.setEncryptedRefreshToken(cipher.encrypt(token.trim()));
+        boolean newToken = token != null && !token.isBlank();
+        if (newToken) account.setEncryptedRefreshToken(cipher.encrypt(token.trim()));
+        // Editing the label or priority must not revive a known expired credential.
+        if (!enabled) account.setStatus("DISABLED");
+        else if (newToken || id == null || "DISABLED".equals(account.getStatus())) account.setStatus("ACTIVE");
+        if (newToken) account.setCooldownUntil(null);
         if (account.getEncryptedRefreshToken() == null) throw new IllegalArgumentException("refresh token is required");
         if (id == null) mapper.insert(account); else mapper.updateById(account);
         return account;
@@ -59,7 +62,7 @@ public class PixivAccountManager {
         PixivAccount account = get(id);
         account.setPixivUserId(userId);
         account.setPixivUserName(userName);
-        account.setStatus("ACTIVE");
+        if (!"DISABLED".equals(account.getStatus())) account.setStatus("ACTIVE");
         account.setLastError(null);
         account.setCooldownUntil(null);
         mapper.updateById(account);

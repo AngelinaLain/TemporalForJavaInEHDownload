@@ -1,8 +1,8 @@
 package com.checker.service.workflow;
 
 import com.checker.service.activity.PixivLocalActivity;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
-import com.checker.temporal.pixiv.PixivTasks;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivTasks;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ActivityFailure;
@@ -29,7 +29,10 @@ public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
                 String type = failure.getCause() instanceof ApplicationFailure app ? app.getType() : "";
                 if ("RateLimitException".equals(type)) local.rateLimited(account.accountId());
                 else if ("TokenExpiredException".equals(type)) local.expired(account.accountId());
-                else throw failure;
+                else {
+                    if ("IpBlockedException".equals(type)) PixivIpAlert.notifyBlocked("检索");
+                    throw failure;
+                }
                 Workflow.sleep(Duration.ofSeconds(Math.min(120, 5L << attempt)));
             }
         }

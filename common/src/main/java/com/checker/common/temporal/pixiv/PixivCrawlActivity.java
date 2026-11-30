@@ -1,4 +1,4 @@
-package com.checker.temporal.pixiv;
+package com.checker.common.temporal.pixiv;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;

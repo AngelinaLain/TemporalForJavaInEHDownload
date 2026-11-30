@@ -1,9 +1,11 @@
 package com.checker.service.workflow;
 
-import com.checker.temporal.pixiv.PixivCrawlActivity;
-import com.checker.temporal.pixiv.PixivTasks;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivTasks;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
+import io.temporal.failure.ApplicationFailure;
 import io.temporal.spring.boot.WorkflowImpl;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
@@ -14,6 +16,12 @@ public class PixivVerifyWorkflowImpl implements PixivVerifyWorkflow {
             ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(2))
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
     @Override public PixivCrawlActivity.VerifyResult verify(String refreshToken) {
-        return crawl.verify(new PixivCrawlActivity.VerifyRequest(refreshToken));
+        try {
+            return crawl.verify(new PixivCrawlActivity.VerifyRequest(refreshToken));
+        } catch (ActivityFailure failure) {
+            if (failure.getCause() instanceof ApplicationFailure app
+                    && "IpBlockedException".equals(app.getType())) PixivIpAlert.notifyBlocked("账号验证");
+            throw failure;
+        }
     }
 }

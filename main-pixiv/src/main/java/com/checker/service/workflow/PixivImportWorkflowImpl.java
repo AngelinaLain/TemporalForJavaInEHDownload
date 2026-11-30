@@ -1,8 +1,8 @@
 package com.checker.service.workflow;
 
 import com.checker.service.activity.PixivLocalActivity;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
-import com.checker.temporal.pixiv.PixivTasks;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivTasks;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.failure.ActivityFailure;
@@ -44,6 +44,7 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                 if (novel == null || novel.content() == null) throw new IllegalStateException("Novel body is empty");
                 novels.add(novel);
             } else {
+                int chapterLimit = local.maxSeriesChapters();
                 Set<Long> seen = new HashSet<>();
                 Integer order = null;
                 do {
@@ -54,7 +55,7 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                     seriesTitle = page.seriesTitle();
                     for (PixivCrawlActivity.Chapter chapter : page.chapters()) {
                         if (!seen.add(chapter.novelId())) continue;
-                        if (seen.size() > 500) throw new IllegalStateException("Series chapter limit exceeded");
+                        if (seen.size() > chapterLimit) throw new IllegalStateException("Series chapter limit exceeded");
                         PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(
                                 new PixivCrawlActivity.NovelRequest(chapter.novelId(), token)));
                         if (novel == null || novel.content() == null) throw new IllegalStateException("Series chapter body is empty");
@@ -106,7 +107,10 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                 switch (type) {
                     case "RateLimitException" -> local.rateLimited(account.accountId());
                     case "TokenExpiredException" -> local.expired(account.accountId());
-                    case "IpBlockedException" -> throw failure;
+                    case "IpBlockedException" -> {
+                        PixivIpAlert.notifyBlocked("导入");
+                        throw failure;
+                    }
                     default -> throw failure;
                 }
                 Workflow.sleep(Duration.ofSeconds(Math.min(300, 5L << Math.min(attempt, 6))));
@@ -114,4 +118,5 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
         }
         throw ApplicationFailure.newNonRetryableFailure("No usable Pixiv account after retries", "AccountsExhausted");
     }
+
 }

@@ -3,7 +3,7 @@ package com.checker.manager.novel;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.checker.dao.PixivNovelMapper;
 import com.checker.model.dataobject.PixivNovel;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;

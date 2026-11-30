@@ -1,9 +1,9 @@
 <template>
   <div class="pixiv-page">
-    <PageHeading title="Pixiv 账号池" eyebrow="ACCOUNT POOL" description="维护抓取账号的 refresh token、优先级与状态。令牌仅在提交时传输，页面不会显示已保存的令牌。">
+    <PageHeading title="Pixiv 账号池" eyebrow="ACCOUNT POOL" description="通过 Pixiv 登录获取抓取授权，管理账号优先级与状态。此页面不接收账号密码或 refresh token。">
       <template #actions><el-button @click="load">刷新</el-button><el-button type="primary" @click="openCreate">添加账号</el-button></template>
     </PageHeading>
-    <el-alert class="notice" type="info" :closable="false" show-icon title="账号按优先级和最久未使用时间轮询；触发限流后自动冷却，失效令牌需重新填写。" />
+    <el-alert class="notice" type="info" :closable="false" show-icon title="账号按优先级和最久未使用时间轮询；令牌失效时重新打开 Pixiv 登录授权。" />
     <el-card shadow="never">
       <el-table :data="accounts" v-loading="loading" row-key="id" empty-text="尚未添加 Pixiv 账号">
         <el-table-column prop="accountName" label="备注" min-width="150" />
@@ -23,17 +23,23 @@
       <el-empty v-if="!loading && !accounts.length" description="添加账号后即可搜索 Pixiv 小说" />
     </el-card>
 
-    <el-dialog v-model="dialogOpen" :title="form.id ? '编辑 Pixiv 账号' : '添加 Pixiv 账号'" width="520px" destroy-on-close @closed="clearForm">
-      <el-form label-width="110px" @submit.prevent="save">
-        <el-form-item label="备注名称" required><el-input v-model="form.accountName" maxlength="128" placeholder="例如：主账号" /></el-form-item>
-        <el-form-item :label="form.id ? '更新令牌' : 'Refresh Token'" :required="!form.id || form.requiresToken">
-          <el-input v-model="form.refreshToken" type="password" show-password autocomplete="new-password" :placeholder="form.id ? '留空表示保留原令牌' : '粘贴 Pixiv refresh token'" />
-        </el-form-item>
-        <el-form-item v-if="form.id" label="令牌说明"><span class="hint">已有令牌不会回填；修改失效账号时请填写新令牌。</span></el-form-item>
+    <el-dialog v-model="dialogOpen" :title="form.id ? '管理 Pixiv 账号' : '添加 Pixiv 账号'" width="580px" destroy-on-close @closed="clearForm">
+      <el-form label-width="110px" @submit.prevent="form.id ? saveSettings() : startLogin()">
+        <el-form-item label="账号名称" required><el-input v-model="form.accountName" maxlength="128" placeholder="Pixiv ID、邮箱或便于识别的备注" /></el-form-item>
         <el-form-item label="优先级"><el-input-number v-model="form.priority" :min="0" :max="1000" /></el-form-item>
         <el-form-item label="参与轮询"><el-switch v-model="form.enabled" /></el-form-item>
       </el-form>
-      <template #footer><el-button @click="dialogOpen = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
+      <div class="oauth-flow">
+        <el-alert type="info" :closable="false" title="在 Pixiv 官方页面输入账号密码并完成验证码；本站只接收一次性授权码。" />
+        <div class="oauth-actions"><el-button :loading="startingLogin" @click="startLogin">{{ loginUrl ? '重新生成登录链接' : '获取 Pixiv 登录链接' }}</el-button>
+          <a v-if="loginUrl" :href="loginUrl" target="_blank" rel="noopener noreferrer" class="login-link">打开 Pixiv 登录 ↗</a></div>
+        <template v-if="loginUrl">
+          <p class="hint">在新页面按 F12 打开“网络”，开启“保留日志”。登录后找到 callback 或 pixiv:// 请求，复制其中的 code 参数或完整地址。授权码通常很快过期，请立即提交。</p>
+          <el-input v-model="authorizationCode" type="textarea" :rows="2" maxlength="2048" placeholder="粘贴一次性授权码或回调地址" />
+          <el-button type="primary" :loading="finishingLogin" :disabled="!authorizationCode.trim()" @click="finishLogin">完成授权并保存账号</el-button>
+        </template>
+      </div>
+      <template #footer><el-button @click="dialogOpen = false">关闭</el-button><el-button v-if="form.id" type="primary" :loading="saving" @click="saveSettings">保存账号设置</el-button></template>
     </el-dialog>
   </div>
 </template>
@@ -47,9 +53,14 @@ import * as pixiv from '../api'
 const accounts = ref([])
 const loading = ref(false)
 const saving = ref(false)
+const startingLogin = ref(false)
+const finishingLogin = ref(false)
 const verifyingId = ref(null)
 const dialogOpen = ref(false)
-const initial = () => ({ id: null, accountName: '', refreshToken: '', priority: 10, enabled: true, requiresToken: false })
+const loginUrl = ref('')
+const loginState = ref('')
+const authorizationCode = ref('')
+const initial = () => ({ id: null, accountName: '', priority: 10, enabled: true, originalStatus: '' })
 const form = reactive(initial())
 
 const statusMeta = (status, cooldownUntil) => status === 'RATE_LIMITED' && cooldownUntil && new Date(cooldownUntil) < new Date()
@@ -64,29 +75,59 @@ async function load() {
   try { accounts.value = (await pixiv.listAccounts()).data || [] }
   finally { loading.value = false }
 }
-function clearForm() { Object.assign(form, initial()) }
+function clearForm() { Object.assign(form, initial()); loginUrl.value = ''; loginState.value = ''; authorizationCode.value = '' }
 function openCreate() { clearForm(); dialogOpen.value = true }
 function openEdit(row) {
+  clearForm()
   Object.assign(form, initial(), { id: row.id, accountName: row.accountName, priority: row.priority,
-    enabled: row.status !== 'DISABLED', requiresToken: row.status === 'EXPIRED' })
+    enabled: row.status !== 'DISABLED', originalStatus: row.status })
   dialogOpen.value = true
 }
 
-async function save() {
+async function saveSettings() {
   if (saving.value) return
   if (!form.accountName.trim()) return ElMessage.warning('请输入备注名称')
-  if ((!form.id || form.requiresToken) && !form.refreshToken.trim()) return ElMessage.warning('请输入 refresh token')
-  const payload = { accountName: form.accountName.trim(), refreshToken: form.refreshToken.trim() || null,
-    priority: form.priority, enabled: form.enabled }
+  if (form.originalStatus === 'EXPIRED' && form.enabled) return ElMessage.warning('令牌已失效，请先重新授权')
+  const payload = { accountName: form.accountName.trim(), refreshToken: null, priority: form.priority, enabled: form.enabled }
   saving.value = true
   try {
-    if (form.id) await pixiv.updateAccount(form.id, payload)
-    else await pixiv.createAccount(payload)
+    await pixiv.updateAccount(form.id, payload)
     dialogOpen.value = false
     clearForm()
     ElMessage.success('账号已保存')
     await load()
   } finally { saving.value = false }
+}
+
+async function startLogin() {
+  if (!form.accountName.trim()) return ElMessage.warning('请输入账号名称')
+  startingLogin.value = true
+  loginUrl.value = ''
+  loginState.value = ''
+  authorizationCode.value = ''
+  try {
+    const result = (await pixiv.startAccountLogin({ accountName: form.accountName.trim(), priority: form.priority,
+      enabled: form.enabled, accountId: form.id })).data
+    loginState.value = result.state
+    loginUrl.value = result.loginUrl
+  } finally { startingLogin.value = false }
+}
+
+async function finishLogin() {
+  if (!loginState.value || !authorizationCode.value.trim()) return
+  finishingLogin.value = true
+  try {
+    await pixiv.completeAccountLogin({ state: loginState.value, authorizationCode: authorizationCode.value.trim() })
+    dialogOpen.value = false
+    clearForm()
+    ElMessage.success('Pixiv 账号授权成功')
+    await load()
+  } finally {
+    finishingLogin.value = false
+    authorizationCode.value = ''
+    loginState.value = ''
+    loginUrl.value = ''
+  }
 }
 
 async function verify(row) {
@@ -115,4 +156,8 @@ onMounted(() => { void load() })
 .actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .actions :deep(.el-button + .el-button) { margin-left: 0; }
 .hint { color: var(--app-text-muted, #8492a8); font-size: 12px; line-height: 1.6; }
+.oauth-flow { display: grid; gap: 12px; border-top: 1px solid var(--app-border, #e7eaf0); padding-top: 18px; }
+.oauth-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.login-link { color: var(--app-accent, #4169e1); text-decoration: none; }
+.login-link:hover { text-decoration: underline; }
 </style>

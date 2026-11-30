@@ -1,4 +1,4 @@
-package com.checker.temporal.pixiv;
+package com.checker.common.temporal.pixiv;
 
 public final class PixivTasks {
     public static final String CRAWL_QUEUE = "pixiv-crawl-queue";

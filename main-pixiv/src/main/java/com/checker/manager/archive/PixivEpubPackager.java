@@ -1,6 +1,6 @@
 package com.checker.manager.archive;
 
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -45,13 +45,10 @@ public class PixivEpubPackager {
             List<Page> pages = new ArrayList<>();
             int counter = 0;
             for (PixivCrawlActivity.Novel novel : novels) {
-                String[] parts = novel.content().split("\\[newpage\\]", -1);
-                for (int i = 0; i < parts.length; i++) {
-                    String heading = parts.length == 1 ? novel.title() : novel.title() + " · " + (i + 1);
-                    String filename = String.format("chapter-%04d.xhtml", ++counter);
-                    pages.add(new Page(filename, heading));
-                    put(zip, "OEBPS/" + filename, xhtml(heading, parts[i]));
-                }
+                String heading = novel.title();
+                String filename = String.format("chapter-%04d.xhtml", ++counter);
+                pages.add(new Page(filename, heading));
+                put(zip, "OEBPS/" + filename, xhtml(heading, novel.content()));
             }
             String coverName = null;
             if (cover != null && cover.length > 0 && ("image/jpeg".equals(coverType) || "image/png".equals(coverType))) {
@@ -71,19 +68,26 @@ public class PixivEpubPackager {
 
     private String xhtml(String title, String body) {
         StringBuilder paragraphs = new StringBuilder();
-        String replaced = body.replace("\r\n", "\n").replace('\r', '\n');
-        Matcher marker = CHAPTER.matcher(replaced);
-        int start = 0;
-        while (marker.find()) {
-            appendText(paragraphs, replaced.substring(start, marker.start()));
-            paragraphs.append("<h2>").append(escape(marker.group(1))).append("</h2>");
-            start = marker.end();
+        String[] sections = body.replace("\r\n", "\n").replace('\r', '\n').split("\\[newpage\\]", -1);
+        for (int i = 0; i < sections.length; i++) {
+            if (i > 0) paragraphs.append("<div class=\"pixiv-page-break\" style=\"page-break-before:always\"></div>");
+            appendSection(paragraphs, sections[i]);
         }
-        appendText(paragraphs, replaced.substring(start));
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
                 "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n" +
                 "<html xmlns=\"" + XHTML + "\"><head><title>" + escape(title) +
                 "</title></head><body><h1>" + escape(title) + "</h1>" + paragraphs + "</body></html>";
+    }
+
+    private void appendSection(StringBuilder paragraphs, String section) {
+        Matcher marker = CHAPTER.matcher(section);
+        int start = 0;
+        while (marker.find()) {
+            appendText(paragraphs, section.substring(start, marker.start()));
+            paragraphs.append("<h2>").append(escape(marker.group(1))).append("</h2>");
+            start = marker.end();
+        }
+        appendText(paragraphs, section.substring(start));
     }
 
     private void appendText(StringBuilder out, String text) {

@@ -1,7 +1,7 @@
 package com.checker.manager.komga;
 
 import com.checker.archive.ArchiveTargetConfig;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.HttpUrl;
@@ -41,7 +41,7 @@ public class PixivKomgaManager {
                 .post(RequestBody.create(new byte[0])).build();
         execute(scan);
         for (int attempt = 0; attempt < 40; attempt++) {
-            String bookId = findExact(target.komgaLibraryId(), relativeDir, filename, prefix, title);
+            String bookId = findExact(target, relativeDir, filename, prefix, title);
             if (bookId != null) {
                 updateMetadata(bookId, title, novel);
                 return bookId;
@@ -51,7 +51,10 @@ public class PixivKomgaManager {
         throw new IOException("Komga did not index the Pixiv EPUB within 10 minutes");
     }
 
-    private String findExact(String libraryId, String relativeDir, String filename, String prefix, String title) throws IOException {
+    private String findExact(ArchiveTargetConfig target, String relativeDir, String filename,
+                             String prefix, String title) throws IOException {
+        if (!target.accepts(filename, prefix)) throw new IllegalArgumentException("Unexpected archive filename prefix");
+        String libraryId = target.komgaLibraryId();
         String found = null;
         for (String term : List.of(prefix, title)) {
             for (int index = 0; index < 10; index++) {
@@ -67,7 +70,7 @@ public class PixivKomgaManager {
                     if (!libraryId.equals(book.path("libraryId").asText()) || book.path("deleted").asBoolean()) continue;
                     String physical = physicalPath(book.path("url").asText(""));
                     String expected = "/" + relativeDir.replace('\\', '/') + "/" + filename;
-                    if (physical == null || !physical.endsWith(expected) || !filename.startsWith(prefix)) continue;
+                    if (physical == null || !physical.endsWith(expected)) continue;
                     if (found != null && !found.equals(book.path("id").asText())) throw new IOException("Ambiguous Komga book match");
                     found = book.path("id").asText();
                 }

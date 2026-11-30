@@ -1,6 +1,6 @@
 package com.checker.manager.archive;
 
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,9 +19,10 @@ class PixivEpubPackagerTest {
             assertEquals("mimetype", zip.entries().nextElement().getName());
             assertEquals("application/epub+zip", content(zip, "mimetype"));
             assertTrue(content(zip, "OEBPS/content.opf").contains("<dc:title>A &amp; B</dc:title>"));
-            assertTrue(content(zip, "OEBPS/toc.ncx").contains("chapter-0002.xhtml"));
+            assertFalse(content(zip, "OEBPS/toc.ncx").contains("chapter-0002.xhtml"));
             assertTrue(content(zip, "OEBPS/chapter-0001.xhtml").contains("<h2>Part &lt;2&gt;</h2>"));
-            assertTrue(content(zip, "OEBPS/chapter-0002.xhtml").contains("<p>Second</p>"));
+            assertTrue(content(zip, "OEBPS/chapter-0001.xhtml").contains("page-break-before:always"));
+            assertTrue(content(zip, "OEBPS/chapter-0001.xhtml").contains("<p>Second</p>"));
         } finally { Files.deleteIfExists(epub); }
     }
 

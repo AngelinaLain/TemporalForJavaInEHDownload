@@ -3,7 +3,7 @@ package com.checker.web;
 import com.checker.model.dataobject.PixivNovel;
 import com.checker.service.PixivNovelService;
 import com.checker.shared.Result;
-import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;

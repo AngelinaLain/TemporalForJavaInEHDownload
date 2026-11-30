@@ -1,7 +1,7 @@
 name: Build Pixiv Worker
 on:
   push:
-    branches: [codex/pixiv-novels-multi-library, refactor/alibaba-layering]
+    branches: [main, codex/pixiv-novels-multi-library, refactor/alibaba-layering]
     paths:
       - scraper-worker/pixiv-python/**
       - .github/workflows/build-pixiv-worker.yml
