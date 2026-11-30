@@ -174,7 +174,12 @@ public class PixivKomgaManager {
 
     private byte[] execute(Request request) throws IOException {
         try (Response response = http.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new IOException("Komga HTTP " + response.code());
+            if (!response.isSuccessful()) {
+                String detail = response.body() == null ? "" : response.body().string();
+                if (detail.length() > 300) detail = detail.substring(0, 300);
+                throw new IOException("Komga " + request.method() + " " + request.url().encodedPath() +
+                        " HTTP " + response.code() + (detail.isBlank() ? "" : ": " + detail));
+            }
             return response.body() == null ? new byte[0] : response.body().bytes();
         }
     }
