@@ -78,6 +78,13 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(3, result["series_order"])
         self.assertEqual("https://i.pximg.net/a.jpg", result["cover_url"])
 
+    def test_lookup_novel_by_id_only_returns_metadata(self):
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
+            result = worker.lookup_pixiv_novel({"novel_id": 29769317, "refresh_token": "one"})
+        self.assertEqual(29769317, result["novel_id"])
+        self.assertIsNone(result["content"])
+        self.assertEqual("Chapter A", result["title"])
+
     def test_multi_tag_and_author_filters(self):
         with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
             matching = worker.search_pixiv_novels({"keyword": "A", "tags": ["tag"],

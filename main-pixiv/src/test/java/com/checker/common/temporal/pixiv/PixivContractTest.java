@@ -18,6 +18,8 @@ class PixivContractTest {
         var result = mapper.readValue("{\"has_next\":true,\"next_offset\":30,\"novels\":[]}",
                 PixivCrawlActivity.SearchResult.class);
         assertEquals(30, result.nextOffset());
+        var activities = POJOActivityInterfaceMetadata.newInstance(PixivCrawlActivity.class).getMethodsMetadata();
+        assertTrue(activities.stream().anyMatch(method -> PixivTasks.LOOKUP_NOVEL.equals(method.getActivityTypeName())));
     }
 
     @Test

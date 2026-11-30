@@ -229,6 +229,20 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+@activity.defn(name="lookup_pixiv_novel")
+def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
+    """Resolve an exact novel ID using metadata only; never fetch the body for a search screen."""
+    token = request.get("refresh_token", "")
+    api, _, _ = clients.get(token)
+    novel_id = int(request["novel_id"])
+    detail_response = call(api, "novel_detail", novel_id, refresh_token=token)
+    detail = field(detail_response, "novel", detail_response)
+    if integer(field(detail, "id")) != novel_id or not field(detail, "title"):
+        raise ApplicationError("Pixiv novel detail is incomplete", type="InvalidNovelMetadataException",
+                               non_retryable=True)
+    return metadata(detail)
+
+
 async def main() -> None:
     address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
     master_key = os.getenv("AI_CONFIG_MASTER_KEY", "")
@@ -238,7 +252,7 @@ async def main() -> None:
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,
-                                    fetch_pixiv_series, fetch_pixiv_novel],
+                                    fetch_pixiv_series, fetch_pixiv_novel, lookup_pixiv_novel],
                         activity_executor=executor,
                         max_concurrent_activities=MAX_CONCURRENT,
                         max_task_queue_activities_per_second=RATE_LIMIT,

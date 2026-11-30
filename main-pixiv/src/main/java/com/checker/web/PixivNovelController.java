@@ -21,6 +21,13 @@ public class PixivNovelController {
         PixivNovel novel = service.get(id);
         return novel == null ? Result.error(404, "Novel not found") : Result.success(novel);
     }
+    @GetMapping("/lookup/novel/{id}") public Result<PixivCrawlActivity.Novel> lookupNovel(@PathVariable long id) {
+        return Result.success(service.lookupNovel(id));
+    }
+    @GetMapping("/lookup/series/{id}") public Result<PixivCrawlActivity.SeriesResult> lookupSeries(
+            @PathVariable long id, @RequestParam(required = false) Integer lastOrder) {
+        return Result.success(service.lookupSeries(id, lastOrder));
+    }
     @GetMapping("/search") public Result<PixivCrawlActivity.SearchResult> search(
             @RequestParam String keyword, @RequestParam(defaultValue = "partial_match_for_tags") String searchTarget,
             @RequestParam(defaultValue = "date_desc") String sort, @RequestParam(defaultValue = "0") int offset) {

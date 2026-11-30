@@ -5,6 +5,8 @@ import com.checker.manager.collection.PixivCollectionManager;
 import com.checker.model.dataobject.PixivNovel;
 import com.checker.service.workflow.PixivImportWorkflow;
 import com.checker.service.workflow.PixivLookupWorkflow;
+import com.checker.service.workflow.PixivNovelLookupWorkflow;
+import com.checker.service.workflow.PixivSeriesLookupWorkflow;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.checker.common.temporal.pixiv.PixivTasks;
 import com.checker.model.dto.PixivSearchFilterRequest;
@@ -25,6 +27,19 @@ public class PixivNovelService {
     }
     public List<PixivNovel> list(int limit) { return novels.list(limit); }
     public PixivNovel get(long id) { return novels.get(id); }
+    public PixivCrawlActivity.Novel lookupNovel(long novelId) {
+        if (novelId <= 0) throw new IllegalArgumentException("Invalid Pixiv novel ID");
+        PixivNovelLookupWorkflow workflow = workflows.newWorkflowStub(PixivNovelLookupWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(PixivTasks.JAVA_QUEUE).build());
+        return workflow.lookup(novelId);
+    }
+    public PixivCrawlActivity.SeriesResult lookupSeries(long seriesId, Integer lastOrder) {
+        if (seriesId <= 0 || (lastOrder != null && lastOrder < 0))
+            throw new IllegalArgumentException("Invalid Pixiv series ID or cursor");
+        PixivSeriesLookupWorkflow workflow = workflows.newWorkflowStub(PixivSeriesLookupWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(PixivTasks.JAVA_QUEUE).build());
+        return workflow.series(seriesId, lastOrder);
+    }
     public PixivCrawlActivity.SearchResult search(PixivSearchFilterRequest filter) {
         String keyword = filter.keyword() == null ? "" : filter.keyword().trim();
         List<String> tags = filter.tags() == null ? List.of() : filter.tags().stream()

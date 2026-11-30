@@ -10,6 +10,10 @@ export const startAccountLogin = payload => api.post(`${root}/accounts/oauth/sta
 export const completeAccountLogin = payload => api.post(`${root}/accounts/oauth/complete`, payload, { timeout: 45000 })
 
 export const searchNovels = filters => api.post(`${root}/novels/search`, filters, { timeout: 180000 })
+export const lookupNovel = id => api.get(`${root}/novels/lookup/novel/${id}`, { timeout: 180000 })
+export const lookupSeries = (id, lastOrder) => api.get(`${root}/novels/lookup/series/${id}`, {
+  params: lastOrder == null ? undefined : { lastOrder }, timeout: 180000
+})
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
 export const importNovel = (novelId, seriesId, collectionId) => api.post(`${root}/novels/${novelId}/import`, null, {
   params: { ...(seriesId ? { seriesId } : {}), ...(collectionId ? { collectionId } : {}) }

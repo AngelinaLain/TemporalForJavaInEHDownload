@@ -8,6 +8,12 @@
       title="当前没有可用的 Pixiv 账号。请先完成账号授权，再开始检索。" />
 
     <el-card shadow="never" class="search-card">
+      <el-form class="search-form direct-form" @submit.prevent="lookupDirect">
+        <el-form-item label="按 ID 查找"><el-radio-group v-model="directType"><el-radio-button value="novel">单篇 ID</el-radio-button><el-radio-button value="series">系列 ID</el-radio-button></el-radio-group></el-form-item>
+        <el-form-item><el-input v-model="directId" clearable inputmode="numeric" placeholder="输入 Pixiv 小说或系列 ID" /></el-form-item>
+        <el-form-item><el-button type="primary" native-type="submit" :loading="loading" :disabled="!hasActiveAccount">精确查找</el-button></el-form-item>
+      </el-form>
+      <el-divider content-position="left">或按条件检索</el-divider>
       <el-form class="search-form" @submit.prevent="startSearch">
         <el-form-item label="关键词"><el-input v-model="keyword" maxlength="200" clearable placeholder="输入标题、正文关键词或标签" /></el-form-item>
         <el-form-item label="标签（多选）"><el-select v-model="tags" multiple filterable allow-create default-first-option clearable placeholder="输入标签后按回车" class="tag-filter"><el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" /></el-select></el-form-item>
@@ -28,7 +34,8 @@
     </el-card>
 
     <el-card shadow="never" class="results-card">
-      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span><el-button size="small" :disabled="!selected.length" @click="importSelected">导入选中 {{ selected.length }} 篇</el-button><el-button size="small" type="primary" :disabled="!searched" @click="subscribe">订阅此检索</el-button></div></template>
+      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span><el-button size="small" :disabled="!selected.length" @click="importSelected">导入选中 {{ selected.length }} 篇</el-button><el-button v-if="resultMode === 'series'" size="small" type="primary" :disabled="!firstChapterId" @click="importWholeSeries">导入整部系列</el-button><el-button v-if="resultMode === 'series'" size="small" @click="subscribeSeries">订阅此系列</el-button><el-button v-if="resultMode === 'filtered'" size="small" type="primary" @click="subscribe">订阅此检索</el-button></div></template>
+      <el-alert v-if="resultMode === 'series'" class="series-summary" type="info" :closable="false" :title="`${seriesTitle || `系列 #${currentSeriesId}`} · 共 ${seriesTotal} 章`" />
       <el-table :data="novels" v-loading="loading" row-key="novel_id" empty-text="输入关键词、标签或作者 ID 开始检索" @selection-change="selected = $event">
         <el-table-column type="selection" width="44" />
         <el-table-column label="小说" min-width="300">
@@ -49,7 +56,7 @@
           </div></template>
         </el-table-column>
       </el-table>
-      <div v-if="searched" class="result-footer"><span>本页 {{ novels.length }} 部小说</span><el-button v-if="hasNext" :loading="loading" @click="loadNext">下一页</el-button></div>
+      <div v-if="searched" class="result-footer"><span>{{ resultMode === 'series' ? `已显示 ${novels.length} 章` : `本页 ${novels.length} 部小说` }}</span><el-button v-if="hasNext" :loading="loading" @click="loadNext">{{ resultMode === 'series' ? '更多章节' : '下一页' }}</el-button></div>
     </el-card>
   </div>
 </template>
@@ -63,6 +70,8 @@ import * as pixiv from '../api'
 
 const router = useRouter()
 const keyword = ref('')
+const directType = ref('novel'), directId = ref(''), resultMode = ref('')
+const currentSeriesId = ref(null), seriesTitle = ref(''), seriesTotal = ref(0), firstChapterId = ref(null), nextLastOrder = ref(null)
 const tags = ref([])
 const authorId = ref('')
 const authorName = ref('')
@@ -104,11 +113,51 @@ async function search(offset) {
     hasNext.value = Boolean(result.has_next ?? result.hasNext)
     nextOffset.value = Number(result.next_offset ?? result.nextOffset ?? 0)
     searched.value = true
+    resultMode.value = 'filtered'
   } finally { loading.value = false }
 }
 
 function startSearch() { void search(0) }
-function loadNext() { void search(nextOffset.value) }
+function loadNext() { if (resultMode.value === 'series') void lookupSeriesPage(nextLastOrder.value); else void search(nextOffset.value) }
+
+async function lookupDirect() {
+  const id = directId.value.trim()
+  if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return ElMessage.warning('请输入有效的 Pixiv ID')
+  loading.value = true
+  try {
+    if (directType.value === 'novel') {
+      const novel = (await pixiv.lookupNovel(id)).data
+      novels.value = novel ? [novel] : []
+      resultMode.value = 'novel'; hasNext.value = false; searched.value = true
+    } else {
+      currentSeriesId.value = Number(id)
+      await lookupSeriesPage(null)
+    }
+  } finally { loading.value = false }
+}
+async function lookupSeriesPage(cursor) {
+  loading.value = true
+  try {
+    const result = (await pixiv.lookupSeries(currentSeriesId.value, cursor)).data || {}
+    const chapters = (result.chapters || []).map(chapter => ({ ...chapter, series_id: currentSeriesId.value, tags: [] }))
+    if (cursor == null) { novels.value = chapters; firstChapterId.value = chapters[0]?.novel_id || null }
+    else { const seen = new Set(novels.value.map(item => item.novel_id)); novels.value = [...novels.value, ...chapters.filter(item => !seen.has(item.novel_id))] }
+    seriesTitle.value = result.series_title ?? result.seriesTitle ?? ''
+    seriesTotal.value = result.total_novels ?? result.totalNovels ?? chapters.length
+    hasNext.value = Boolean(result.has_next ?? result.hasNext)
+    nextLastOrder.value = result.next_last_order ?? result.nextLastOrder ?? null
+    resultMode.value = 'series'; searched.value = true
+  } finally { loading.value = false }
+}
+function importWholeSeries() {
+  if (!firstChapterId.value) return
+  void startImport({ novel_id: firstChapterId.value, series_id: currentSeriesId.value, title: seriesTitle.value }, true)
+}
+function subscribeSeries() {
+  sessionStorage.setItem('pixiv-subscription-draft', JSON.stringify({ name: seriesTitle.value || `系列 #${currentSeriesId.value}`,
+    scope: 'SERIES', seriesId: currentSeriesId.value, seriesTitle: seriesTitle.value, collectionId: collectionId.value }))
+  router.push({ path: '/pixiv-subscriptions', query: { create: '1' } })
+}
 
 async function startImport(novel, series) {
   const label = series ? '整部系列' : '单篇小说'
@@ -144,6 +193,8 @@ onMounted(async () => { await loadAccounts(); collections.value = (await pixiv.l
 .search-form :deep(.el-input) { width: min(340px, 100%); }
 .search-form :deep(.el-select) { width: 170px; }
 .search-form :deep(.tag-filter) { width: min(340px, 100%); }
+.direct-form { align-items: center; }
+.series-summary { margin-bottom: 12px; }
 .card-heading { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .card-heading span, .secondary, .caption, .result-footer { color: var(--app-text-muted, #8492a8); font-size: 12px; }
 .novel-name a { color: var(--app-accent, #4169e1); text-decoration: none; font-weight: 600; }

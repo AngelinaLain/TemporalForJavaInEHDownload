@@ -18,6 +18,8 @@ public interface PixivCrawlActivity {
     SeriesResult fetchSeries(SeriesRequest request);
     @ActivityMethod(name = PixivTasks.FETCH_NOVEL)
     Novel fetchNovel(NovelRequest request);
+    @ActivityMethod(name = PixivTasks.LOOKUP_NOVEL)
+    Novel lookupNovel(NovelRequest request);
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record VerifyRequest(String refreshToken) { }

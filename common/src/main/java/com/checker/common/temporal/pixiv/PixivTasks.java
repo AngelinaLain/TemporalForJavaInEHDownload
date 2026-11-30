@@ -7,5 +7,6 @@ public final class PixivTasks {
     public static final String SEARCH_NOVELS = "search_pixiv_novels";
     public static final String FETCH_SERIES = "fetch_pixiv_series";
     public static final String FETCH_NOVEL = "fetch_pixiv_novel";
+    public static final String LOOKUP_NOVEL = "lookup_pixiv_novel";
     private PixivTasks() { }
 }
