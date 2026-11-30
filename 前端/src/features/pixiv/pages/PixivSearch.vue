@@ -76,7 +76,8 @@ async function loadAccounts() {
   accountLoading.value = true
   try {
     const response = await pixiv.listAccounts()
-    hasActiveAccount.value = (response.data || []).some(item => item.status === 'ACTIVE' && (!item.cooldownUntil || new Date(item.cooldownUntil) < new Date()))
+    hasActiveAccount.value = (response.data || []).some(item =>
+      ['ACTIVE', 'RATE_LIMITED'].includes(item.status) && (!item.cooldownUntil || new Date(item.cooldownUntil) < new Date()))
   } finally { accountLoading.value = false }
 }
 

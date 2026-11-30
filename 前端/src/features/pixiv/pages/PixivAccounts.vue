@@ -8,11 +8,12 @@
       <el-table :data="accounts" v-loading="loading" row-key="id" empty-text="尚未添加 Pixiv 账号">
         <el-table-column prop="accountName" label="备注" min-width="150" />
         <el-table-column label="Pixiv 用户" min-width="160"><template #default="{ row }">{{ row.pixivUserName || row.pixivUserId || '尚未验证' }}</template></el-table-column>
-        <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="statusMeta(row.status).type">{{ statusMeta(row.status).label }}</el-tag></template></el-table-column>
+        <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="statusMeta(row.status, row.cooldownUntil).type">{{ statusMeta(row.status, row.cooldownUntil).label }}</el-tag></template></el-table-column>
         <el-table-column prop="priority" label="优先级" width="90" />
         <el-table-column prop="totalRequests" label="请求数" width="95" />
         <el-table-column label="冷却截止" min-width="150"><template #default="{ row }">{{ formatDate(row.cooldownUntil) }}</template></el-table-column>
         <el-table-column label="最近使用" min-width="150"><template #default="{ row }">{{ formatDate(row.lastUsedAt) }}</template></el-table-column>
+        <el-table-column prop="lastError" label="最近错误" min-width="160" show-overflow-tooltip />
         <el-table-column label="操作" width="220" fixed="right"><template #default="{ row }"><div class="actions">
           <el-button size="small" :loading="verifyingId === row.id" :disabled="verifyingId !== null" @click="verify(row)">测试连通性</el-button>
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
@@ -51,7 +52,8 @@ const dialogOpen = ref(false)
 const initial = () => ({ id: null, accountName: '', refreshToken: '', priority: 10, enabled: true, requiresToken: false })
 const form = reactive(initial())
 
-const statusMeta = status => ({
+const statusMeta = (status, cooldownUntil) => status === 'RATE_LIMITED' && cooldownUntil && new Date(cooldownUntil) < new Date()
+  ? { label: '冷却结束', type: 'success' } : ({
   ACTIVE: { label: '可用', type: 'success' }, RATE_LIMITED: { label: '冷却中', type: 'warning' },
   EXPIRED: { label: '令牌失效', type: 'danger' }, DISABLED: { label: '已停用', type: 'info' }
 }[status] || { label: status || '未知', type: 'info' })
