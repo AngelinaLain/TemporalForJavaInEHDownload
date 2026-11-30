@@ -27,6 +27,15 @@ class FakeApi:
                     tags=[Obj(name="tag")], caption="summary")
         return Obj(novels=[novel], next_url="https://example.test/?offset=30")
 
+    def novel_detail(self, novel_id):
+        novel = Obj(id=novel_id, title="Chapter A", user=Obj(id=7, name="author"),
+                    series=Obj(id=55), image_urls=Obj(large="https://i.pximg.net/a.jpg"),
+                    tags=[Obj(name="tag")], caption="summary")
+        return Obj(novel=novel)
+
+    def webview_novel(self, novel_id):
+        return Obj(text="A real body", series_navigation=Obj(content_order=3), cover_url=None)
+
 
 class WorkerTest(unittest.TestCase):
     def test_clients_are_cached_per_token_and_proxy_is_only_on_api(self):
@@ -53,6 +62,15 @@ class WorkerTest(unittest.TestCase):
                                             proxy_user="user@lan", proxy_password="p:a#s")
         api, _, _ = manager.get("one")
         self.assertEqual("http://user%40lan:p%3Aa%23s@10.10.10.32:7893", api.kwargs["proxies"]["https"])
+
+    def test_fetch_novel_unwraps_pixivpy3_detail_response(self):
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
+            result = worker.fetch_pixiv_novel({"novel_id": 29769317, "refresh_token": "one"})
+        self.assertEqual(29769317, result["novel_id"])
+        self.assertEqual("Chapter A", result["title"])
+        self.assertEqual("A real body", result["content"])
+        self.assertEqual(3, result["series_order"])
+        self.assertEqual("https://i.pximg.net/a.jpg", result["cover_url"])
 
     def test_403_is_ip_block_even_during_auth(self):
         failure = worker.classify(Exception("auth failed! check refresh_token. HTTP 403"))

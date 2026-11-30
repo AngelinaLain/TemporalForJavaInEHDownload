@@ -179,7 +179,12 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     token = request.get("refresh_token", "")
     api, _, _ = clients.get(token)
     novel_id = int(request["novel_id"])
-    detail = call(api, "novel_detail", novel_id, refresh_token=token)
+    detail_response = call(api, "novel_detail", novel_id, refresh_token=token)
+    # pixivpy3 3.x returns {"novel": ...}; newer releases may return the model itself.
+    detail = field(detail_response, "novel", detail_response)
+    if integer(field(detail, "id")) != novel_id or not field(detail, "title"):
+        raise ApplicationError("Pixiv novel detail is incomplete", type="InvalidNovelMetadataException",
+                               non_retryable=True)
     webview = call(api, "webview_novel", novel_id, refresh_token=token)
     content = field(webview, "text")
     if not isinstance(content, str) or not content:
@@ -187,7 +192,7 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     navigation = field(webview, "series_navigation")
     order = integer(field(navigation, "content_order"), integer(field(detail, "series_order")))
     result = metadata(detail, content=content, order=order)
-    result["cover_url"] = field(webview, "cover_url", result["cover_url"])
+    result["cover_url"] = field(webview, "cover_url") or result["cover_url"]
     return result
 
 
