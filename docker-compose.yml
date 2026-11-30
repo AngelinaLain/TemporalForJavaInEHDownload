@@ -93,6 +93,24 @@ services:
     networks:
       - eh-net
 
+  main-pixiv:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: main-pixiv
+        SERVICE_PORT: 8003
+    container_name: eh-main-pixiv
+    restart: unless-stopped
+    ports:
+      - "8003:8003"
+    env_file:
+      - .env
+    volumes:
+      - download-cache:/data/download-cache
+    networks:
+      - eh-net
+
   frontend:
     build:
       context: ./前端

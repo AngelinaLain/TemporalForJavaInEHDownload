@@ -1,0 +1,24 @@
+package com.checker.service.activity;
+
+import com.checker.manager.account.PixivAccountManager;
+import com.checker.temporal.pixiv.PixivCrawlActivity;
+import io.temporal.activity.ActivityInterface;
+import io.temporal.activity.ActivityMethod;
+import java.util.List;
+
+@ActivityInterface
+public interface PixivLocalActivity {
+    @ActivityMethod Selection selectAccount();
+    @ActivityMethod void rateLimited(long accountId);
+    @ActivityMethod void expired(long accountId);
+    @ActivityMethod void fetching(long novelId);
+    @ActivityMethod void saveNovel(PixivCrawlActivity.Novel novel, String seriesTitle);
+    @ActivityMethod void packaging(List<PixivCrawlActivity.Novel> novels);
+    @ActivityMethod com.checker.manager.archive.PixivArchiveManager.Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle);
+    @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId);
+    @ActivityMethod void failed(long novelId, String message);
+
+    record Selection(long accountId, String refreshToken) {
+        public Selection(PixivAccountManager.Selection source) { this(source.accountId(), source.refreshToken()); }
+    }
+}

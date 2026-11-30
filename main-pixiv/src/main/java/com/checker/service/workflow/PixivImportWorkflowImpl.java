@@ -1,0 +1,114 @@
+package com.checker.service.workflow;
+
+import com.checker.service.activity.PixivLocalActivity;
+import com.checker.temporal.pixiv.PixivCrawlActivity;
+import com.checker.temporal.pixiv.PixivTasks;
+import io.temporal.activity.ActivityOptions;
+import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
+import io.temporal.failure.ApplicationFailure;
+import io.temporal.spring.boot.WorkflowImpl;
+import io.temporal.workflow.Workflow;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+
+/** Keeps crawl requests serialized by the Python queue, and switches accounts only between activities. */
+@WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
+public class PixivImportWorkflowImpl implements PixivImportWorkflow {
+    private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
+            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE)
+                    .setStartToCloseTimeout(Duration.ofMinutes(3))
+                    // Account change is a workflow decision; do not retry the same token in an activity.
+                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
+    private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,
+            ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofMinutes(5))
+                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
+    private final PixivLocalActivity archive = Workflow.newActivityStub(PixivLocalActivity.class,
+            ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofMinutes(30))
+                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
+
+    @Override
+    public String importNovel(long novelId, Long seriesId) {
+        if (novelId <= 0) throw ApplicationFailure.newNonRetryableFailure("Invalid novel ID", "InvalidRequest");
+        local.fetching(novelId);
+        List<PixivCrawlActivity.Novel> novels = new ArrayList<>();
+        try {
+            String seriesTitle = null;
+            if (seriesId == null) {
+                PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(new PixivCrawlActivity.NovelRequest(novelId, token)));
+                if (novel == null || novel.content() == null) throw new IllegalStateException("Novel body is empty");
+                novels.add(novel);
+            } else {
+                Set<Long> seen = new HashSet<>();
+                Integer order = null;
+                do {
+                    Integer cursor = order;
+                    PixivCrawlActivity.SeriesResult page = withAccount(token ->
+                            crawl.fetchSeries(new PixivCrawlActivity.SeriesRequest(seriesId, cursor, token)));
+                    if (page == null || page.chapters() == null) throw new IllegalStateException("Empty series page");
+                    seriesTitle = page.seriesTitle();
+                    for (PixivCrawlActivity.Chapter chapter : page.chapters()) {
+                        if (!seen.add(chapter.novelId())) continue;
+                        if (seen.size() > 500) throw new IllegalStateException("Series chapter limit exceeded");
+                        PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(
+                                new PixivCrawlActivity.NovelRequest(chapter.novelId(), token)));
+                        if (novel == null || novel.content() == null) throw new IllegalStateException("Series chapter body is empty");
+                        novels.add(novel);
+                        local.saveNovel(novel, seriesTitle);
+                    }
+                    if (!page.hasNext()) break;
+                    if (page.nextLastOrder() == null || page.nextLastOrder().equals(order)) {
+                        throw new IllegalStateException("Series pagination did not advance");
+                    }
+                    order = page.nextLastOrder();
+                } while (true);
+                novels.sort(Comparator.comparing(PixivCrawlActivity.Novel::seriesOrder,
+                        Comparator.nullsLast(Comparator.naturalOrder())));
+            }
+            if (novels.isEmpty()) throw new IllegalStateException("No chapters found");
+            for (PixivCrawlActivity.Novel novel : novels) local.saveNovel(novel, seriesTitle);
+            local.packaging(novels);
+            com.checker.manager.archive.PixivArchiveManager.Result result = archive.archive(novels, seriesTitle);
+            local.imported(novels, result.path(), result.bookId());
+            return result.path();
+        } catch (RuntimeException e) {
+            String message = e instanceof ActivityFailure ? "Pixiv activity failed" :
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            local.failed(novelId, message);
+            for (PixivCrawlActivity.Novel novel : novels) if (novel.novelId() != novelId) local.failed(novel.novelId(), message);
+            throw e;
+        }
+    }
+
+    private <T> T withAccount(Function<String, T> request) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            PixivLocalActivity.Selection account;
+            try {
+                account = local.selectAccount();
+            } catch (ActivityFailure unavailable) {
+                if (!(unavailable.getCause() instanceof ApplicationFailure failure) ||
+                        !failure.getType().endsWith("NoAvailablePixivAccountException")) throw unavailable;
+                Workflow.sleep(Duration.ofMinutes(5));
+                continue;
+            }
+            try {
+                return request.apply(account.refreshToken());
+            } catch (ActivityFailure failure) {
+                String type = failure.getCause() instanceof ApplicationFailure app ? app.getType() : "";
+                switch (type) {
+                    case "RateLimitException" -> local.rateLimited(account.accountId());
+                    case "TokenExpiredException" -> local.expired(account.accountId());
+                    case "IpBlockedException" -> throw failure;
+                    default -> throw failure;
+                }
+                Workflow.sleep(Duration.ofSeconds(Math.min(300, 5L << Math.min(attempt, 6))));
+            }
+        }
+        throw ApplicationFailure.newNonRetryableFailure("No usable Pixiv account after retries", "AccountsExhausted");
+    }
+}

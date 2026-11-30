@@ -1,0 +1,8 @@
+# Nacos Data ID: main-pixiv.yaml, Group: DEFAULT_GROUP.
+# Keep secrets in the deployment environment; application.yaml supplies the ${...} bindings.
+pixiv:
+  archive:
+    mount-path: ${PIXIV_ARCHIVE_MOUNT_PATH:}
+    remote-target-dir: ${PIXIV_SYNOLOGY_TARGET_DIR:}
+    komga-library-id: ${PIXIV_KOMGA_LIBRARY_ID:}
+    series-strategy: ${PIXIV_KOMGA_SERIES_STRATEGY:BY_AUTHOR_OR_SERIES}

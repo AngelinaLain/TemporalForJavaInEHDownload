@@ -1,0 +1,78 @@
+server:
+  port: 8003
+spring:
+  config:
+    import: "optional:file:.env[.properties],optional:file:../.env[.properties],optional:nacos:main-pixiv.yaml"
+  application:
+    name: main-pixiv
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        file-extension: yaml
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:eh_automation}?serverTimezone=UTC
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DB:0}
+      password: ${REDIS_PASSWORD:}
+  flyway:
+    enabled: true
+    table: pixiv_flyway_schema_history
+  temporal:
+    connection:
+      target: ${TEMPORAL_HOST:localhost}:${TEMPORAL_PORT:7233}
+    namespace: ${TEMPORAL_NAMESPACE:default}
+    workers-auto-discovery:
+      packages:
+        - com.checker.service
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+pixiv:
+  archive:
+    mount-path: ${PIXIV_ARCHIVE_MOUNT_PATH:}
+    remote-target-dir: ${PIXIV_SYNOLOGY_TARGET_DIR:}
+    komga-library-id: ${PIXIV_KOMGA_LIBRARY_ID:}
+    series-strategy: ${PIXIV_KOMGA_SERIES_STRATEGY:BY_AUTHOR_OR_SERIES}
+  smb:
+    host: ${SMB_HOST:}
+    share: ${SMB_SHARE:}
+    username: ${SMB_USERNAME:}
+    password: ${SMB_PASSWORD:}
+    domain: ${SMB_DOMAIN:}
+  sftp:
+    host: ${PIXIV_SFTP_HOST:}
+    port: ${PIXIV_SFTP_PORT:22}
+    username: ${PIXIV_SFTP_USERNAME:}
+    password: ${PIXIV_SFTP_PASSWORD:}
+    known-hosts: ${PIXIV_SFTP_KNOWN_HOSTS:}
+  komga:
+    url: ${KOMGA_URL:}
+    api-key: ${KOMGA_API_KEY:}
+  cover-proxy: ${PIXIV_PROXY:}
+  max-series-chapters: ${PIXIV_MAX_SERIES_CHAPTERS:500}
+security:
+  jwt:
+    secret: ${JWT_SECRET:}
+  admin:
+    username: ${ADMIN_USERNAME:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:8002,http://127.0.0.1:8002}
+ai:
+  config:
+    master-key: ${AI_CONFIG_MASTER_KEY:}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

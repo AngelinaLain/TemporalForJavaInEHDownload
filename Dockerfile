@@ -13,12 +13,14 @@ COPY common/pom.xml common/pom.xml
 COPY main-service/pom.xml main-service/pom.xml
 COPY scraper-worker/pom.xml scraper-worker/pom.xml
 COPY ai-service/pom.xml ai-service/pom.xml
+COPY main-pixiv/pom.xml main-pixiv/pom.xml
 RUN mvn -B -s /build/settings.xml -pl "$MODULE" -am dependency:go-offline
 
 COPY common/src common/src
 COPY main-service/src main-service/src
 COPY scraper-worker/src scraper-worker/src
 COPY ai-service/src ai-service/src
+COPY main-pixiv/src main-pixiv/src
 RUN mvn -B -s /build/settings.xml -pl "$MODULE" -am package -DskipTests
 
 # ── 阶段 2：仅复制对应服务的可执行 JAR ──

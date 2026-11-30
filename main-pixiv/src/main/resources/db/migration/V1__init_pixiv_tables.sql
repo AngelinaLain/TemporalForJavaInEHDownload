@@ -1,0 +1,42 @@
+CREATE TABLE pixiv_accounts (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    account_name VARCHAR(128) NOT NULL,
+    pixiv_user_id VARCHAR(64),
+    pixiv_user_name VARCHAR(255),
+    encrypted_refresh_token TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+    cooldown_until DATETIME(3),
+    priority INT NOT NULL DEFAULT 10,
+    total_requests BIGINT NOT NULL DEFAULT 0,
+    last_used_at DATETIME(3),
+    last_error VARCHAR(512),
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    CONSTRAINT chk_pixiv_account_status CHECK (status IN ('ACTIVE','RATE_LIMITED','EXPIRED','DISABLED')),
+    INDEX idx_pixiv_account_pick (status, priority, last_used_at, cooldown_until)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE pixiv_novels (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    novel_id BIGINT NOT NULL,
+    series_id BIGINT,
+    series_title VARCHAR(512),
+    series_order INT,
+    title VARCHAR(512) NOT NULL,
+    author_id VARCHAR(64),
+    author_name VARCHAR(255),
+    caption TEXT,
+    tags JSON,
+    text_length INT,
+    cover_url VARCHAR(2048),
+    status VARCHAR(24) NOT NULL DEFAULT 'DISCOVERED',
+    archive_path VARCHAR(2048),
+    komga_book_id VARCHAR(128),
+    last_error TEXT,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    CONSTRAINT chk_pixiv_novel_status CHECK (status IN ('DISCOVERED','FETCHING','PACKAGING','WAITING_KOMGA','IMPORTED','FAILED')),
+    UNIQUE KEY uk_pixiv_novel_id (novel_id),
+    INDEX idx_pixiv_series (series_id, series_order),
+    INDEX idx_pixiv_status (status, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
