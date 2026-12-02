@@ -1,14 +1,45 @@
 package com.checker.manager.komga;
 
+import com.checker.archive.ArchiveTargetConfig;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PixivKomgaManagerTest {
+    @Test
+    void findsIndexedBookByPathWhenKomgaTextSearchMissesIt() throws Exception {
+        AtomicInteger unfiltered = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/libraries/lib/scan", exchange -> reply(exchange, 200, "{}"));
+        server.createContext("/api/v1/books/list", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (body.contains("fullTextSearch")) reply(exchange, 200, "{\"content\":[],\"last\":true}");
+            else {
+                unfiltered.incrementAndGet();
+                reply(exchange, 200, "{\"content\":[{\"id\":\"book1\",\"libraryId\":\"lib\",\"url\":\"/pixiv_fiction/Collections/Series/Author/[pixiv-42] Novel.epub\"}],\"last\":true}");
+            }
+        });
+        server.createContext("/api/v1/books/book1/metadata", exchange -> reply(exchange, 200, "{}"));
+        server.start();
+        try {
+            var manager = new PixivKomgaManager("http://127.0.0.1:" + server.getAddress().getPort(),
+                    "test-key", new ObjectMapper());
+            var target = new ArchiveTargetConfig("/data/archive-pixiv", "", "lib", "[pixiv-");
+            var novel = new PixivCrawlActivity.Novel(42, "Novel", "1", "Author", List.of(), "", null, null,
+                    "Body", null);
+            var result = manager.scanAndConfirm(target, "Collections/Series/Author", "[pixiv-42] Novel.epub",
+                    "[pixiv-42]", "Novel", novel, null);
+            assertEquals("book1", result.bookId());
+            assertEquals(1, unfiltered.get());
+        } finally { server.stop(0); }
+    }
+
     @Test
     void reusesExistingCollectionEvenWhenKomgaNameSearchWouldMissIt() throws Exception {
         AtomicInteger creates = new AtomicInteger();

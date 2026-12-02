@@ -168,12 +168,17 @@ public class PixivKomgaManager {
         if (!target.accepts(filename, prefix)) throw new IllegalArgumentException("Unexpected archive filename prefix");
         String libraryId = target.komgaLibraryId();
         String found = null;
-        for (String term : List.of(prefix, title)) {
-            for (int index = 0; index < 10; index++) {
+        for (String term : List.of(prefix, title, "")) {
+            if (term.isEmpty() && found != null) break;
+            int pageLimit = term.isEmpty() ? 50 : 10;
+            for (int index = 0; index < pageLimit; index++) {
                 HttpUrl url = HttpUrl.get(base + "/api/v1/books/list").newBuilder()
-                        .addQueryParameter("size", "50").addQueryParameter("page", String.valueOf(index)).build();
-                byte[] json = mapper.writeValueAsBytes(Map.of("fullTextSearch", term,
-                        "condition", Map.of("libraryId", Map.of("operator", "is", "value", libraryId))));
+                        .addQueryParameter("size", term.isEmpty() ? "100" : "50")
+                        .addQueryParameter("page", String.valueOf(index)).build();
+                Map<String, Object> filter = new LinkedHashMap<>();
+                if (!term.isEmpty()) filter.put("fullTextSearch", term);
+                filter.put("condition", Map.of("libraryId", Map.of("operator", "is", "value", libraryId)));
+                byte[] json = mapper.writeValueAsBytes(filter);
                 Request request = authorized(url.toString()).post(RequestBody.create(json, MediaType.get("application/json"))).build();
                 JsonNode page = mapper.readTree(execute(request));
                 JsonNode content = page.path("content");
@@ -186,8 +191,9 @@ public class PixivKomgaManager {
                     if (found != null && !found.equals(book.path("id").asText())) throw new IOException("Ambiguous Komga book match");
                     found = book.path("id").asText();
                 }
+                if (term.isEmpty() && found != null) return found;
                 if (page.path("last").asBoolean(true)) break;
-                if (index == 9) throw new IOException("Komga search result exceeds safe pagination limit");
+                if (index == pageLimit - 1) throw new IOException("Komga search result exceeds safe pagination limit");
             }
         }
         return found;
