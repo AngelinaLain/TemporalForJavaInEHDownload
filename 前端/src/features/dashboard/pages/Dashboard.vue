@@ -167,6 +167,25 @@
       </article>
     </section>
 
+    <section class="novel-grid" aria-label="Pixiv 小说概览">
+      <article class="panel novel-overview-panel">
+        <header class="panel-heading"><div><h2>Pixiv 小说概览</h2><p>全部小说记录的当前入库状态，不受上方画廊筛选影响</p></div><button class="text-button" @click="router.push('/pixiv-library')">入库详情<el-icon><ArrowRight /></el-icon></button></header>
+        <div v-if="novelError" class="service-error">{{ novelError }}</div>
+        <div class="novel-metrics">
+          <button v-for="metric in novelMetrics" :key="metric.label" :disabled="!novelLoaded || !metric.count" @click="router.push(metric.path)"><span>{{ metric.label }}</span><strong>{{ novelLoaded ? formatCount(metric.count) : '—' }}</strong><small>{{ metric.note }}</small></button>
+        </div>
+        <div class="novel-status-list">
+          <div v-for="row in novelStatusRows" :key="row.label" class="novel-status-row"><span>{{ row.label }}</span><div class="novel-status-track"><i :style="{ width: novelRate(row.value) + '%', background: row.color }" /></div><strong>{{ novelLoaded ? formatCount(row.value) : '—' }}</strong></div>
+        </div>
+        <footer class="panel-footer">已归合集 {{ novelLoaded ? formatCount(novel.assigned) : '—' }} 部 · 小说合集 {{ novelLoaded ? formatCount(novel.collections) : '—' }} 个 · 启用订阅 {{ novelLoaded ? formatCount(novel.activeSubscriptions) : '—' }} / {{ novelLoaded ? formatCount(novel.subscriptions) : '—' }} 个</footer>
+      </article>
+      <article class="panel novel-recent-panel">
+        <header class="panel-heading"><div><h2>最近更新的小说</h2><p>按小说记录更新时间排序</p></div><button class="text-button" @click="router.push('/pixiv-gallery')">已入库列表<el-icon><ArrowRight /></el-icon></button></header>
+        <div v-if="novel.recent?.length" class="novel-recent-list"><div v-for="row in novel.recent" :key="row.novelId" class="novel-recent-row"><div><strong :title="row.title">{{ row.title || `Pixiv #${row.novelId}` }}</strong><span>{{ row.authorName || '未知作者' }} · #{{ row.novelId }}</span></div><div class="novel-recent-meta"><span :class="['novel-badge', row.status?.toLowerCase()]">{{ novelStatusLabel(row.status) }}</span><small>{{ formatNovelDate(row.updatedAt) }}</small></div></div></div>
+        <div v-else class="novel-empty">{{ novelLoaded ? '暂无小说记录' : '正在读取小说信息' }}</div>
+      </article>
+    </section>
+
     <section class="operations-grid">
       <article class="panel downloads-panel">
         <header class="panel-heading"><div><h2>实时下载</h2><p>当前全局运行任务，不受上方内容范围限制</p></div><span class="live-badge"><i />{{ downloadLoaded ? downloads.length + ' 个进行中' : '等待运行状态' }}</span></header>
@@ -228,7 +247,10 @@ const charts = new Map()
 const rss = ref({ overview: {}, funnel: [], placement: [], subscriptions: [], daily: [] })
 const rssLoaded = ref(false)
 const rssError = ref('')
-let analyticsController, serviceController, collectionController, rssController, resizeObserver, refreshTimer, servicesBusy = false, disposed = false
+const novel = ref({ recent: [] })
+const novelLoaded = ref(false)
+const novelError = ref('')
+let analyticsController, serviceController, collectionController, rssController, novelController, resizeObserver, refreshTimer, servicesBusy = false, disposed = false
 
 const overview = computed(() => analytics.value.overview || {})
 const total = computed(() => Number(overview.value.total || 0))
@@ -248,6 +270,18 @@ const rssMetric = ref('funnel')
 const rssPlacementTotal = computed(() => rssPlacement.value.reduce((sum, row) => sum + Number(row.value || 0), 0))
 const rssChartEmpty = computed(() => rssLoaded.value && (rssMetric.value === 'trend' ? !rssDaily.value.length : !rssFunnel.value.length))
 const rssEmptyText = computed(() => rssMetric.value === 'trend' ? '暂无趋势数据' : '暂无 RSS 订阅数据')
+const novelMetrics = computed(() => [
+  { label: '小说记录', count: novel.value.total, note: '全部记录', path: '/pixiv-library' },
+  { label: '已入库', count: novel.value.imported, note: '查看画廊列表', path: '/pixiv-gallery' },
+  { label: '入库中', count: novel.value.inProgress, note: '查看入库状态', path: '/pixiv-library' },
+  { label: '入库失败', count: novel.value.failed, note: '查看失败详情', path: '/pixiv-library' }
+])
+const novelStatusRows = computed(() => [
+  { label: '已入库', value: novel.value.imported, color: '#61b49a' },
+  { label: '入库中', value: novel.value.inProgress, color: '#7397e3' },
+  { label: '失败', value: novel.value.failed, color: '#da8277' },
+  { label: '待处理', value: novel.value.discovered, color: '#bdadca' }
+])
 const timelineTotal = computed(() => timeline.value.reduce((sum, row) => sum + Number(row.value || 0), 0))
 const timelineSizeGb = computed(() => timeline.value.reduce((sum, row) => sum + Number(row.size_mb || 0), 0) / 1024)
 const grainLabel = computed(() => ({ day: '按日', week: '按周', month: '按月' })[applied.grain] || '按日')
@@ -280,6 +314,9 @@ function formatCount(value, digits = 0) { return new Intl.NumberFormat('zh-CN', 
 function percent(value) { return total.value ? (Number(value || 0) / total.value * 100).toFixed(1) : '0.0' }
 // RSS 的比率由后端返回 0–1，展示时统一换算成百分比。
 function rssRate(value) { return (Number(value || 0) * 100).toFixed(1) }
+function novelRate(value) { return novel.value.total ? Math.min(100, Number(value || 0) / novel.value.total * 100) : 0 }
+function novelStatusLabel(status) { return ({ IMPORTED: '已入库', FETCHING: '抓取中', PACKAGING: '打包中', WAITING_KOMGA: '等待 Komga', FAILED: '失败', DISCOVERED: '待处理' })[status] || status || '未知' }
+function formatNovelDate(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date) }
 function formatBytes(value) {
   const bytes = Number(value) || 0
   if (bytes < 1024) return bytes + ' B'
@@ -386,9 +423,24 @@ async function loadRss() {
     if (request === rssController && failure.code !== 'ERR_CANCELED' && !disposed) rssError.value = 'RSS 统计暂时不可用，稍后自动重试。'
   }
 }
-function refresh() { void loadAnalytics({ ...applied }); void loadServices(); void loadRss() }
+async function loadNovels() {
+  if (disposed) return
+  novelController?.abort()
+  const request = new AbortController()
+  novelController = request
+  try {
+    const response = await api.get('/pixiv/dashboard', { signal: request.signal, silent: true })
+    if (request !== novelController || disposed) return
+    novel.value = response.data || { recent: [] }
+    novelLoaded.value = true
+    novelError.value = ''
+  } catch (failure) {
+    if (request === novelController && failure.code !== 'ERR_CANCELED' && !disposed) novelError.value = 'Pixiv 小说统计暂时不可用，稍后自动重试。'
+  }
+}
+function refresh() { void loadAnalytics({ ...applied }); void loadServices(); void loadRss(); void loadNovels() }
 // 页面重新可见时按用户开关更新数据，后台隐藏期间不主动刷新统计。
-function onVisibilityChange() { if (!document.hidden && autoRefresh.value) { void loadAnalytics({ ...applied }, true); void loadServices(); void loadRss() } }
+function onVisibilityChange() { if (!document.hidden && autoRefresh.value) { void loadAnalytics({ ...applied }, true); void loadServices(); void loadRss(); void loadNovels() } }
 // 切换浏览器全屏，并在浏览器拒绝时保留现有分析范围。
 async function toggleFullscreen() {
   displayHint.value = ''
@@ -469,7 +521,8 @@ onMounted(() => {
   void loadAnalytics({ ...defaults })
   void loadServices()
   void loadRss()
-  refreshTimer = setInterval(() => { if (autoRefresh.value && !document.hidden) { void loadAnalytics({ ...applied }, true); void loadServices(); void loadRss() } }, 30000)
+  void loadNovels()
+  refreshTimer = setInterval(() => { if (autoRefresh.value && !document.hidden) { void loadAnalytics({ ...applied }, true); void loadServices(); void loadRss(); void loadNovels() } }, 30000)
   document.addEventListener('visibilitychange', onVisibilityChange)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   window.addEventListener('app-font-scale-change', onFontScaleChange)
@@ -481,6 +534,7 @@ onUnmounted(() => {
   serviceController?.abort()
   collectionController?.abort()
   rssController?.abort()
+  novelController?.abort()
   resizeObserver?.disconnect()
   document.removeEventListener('visibilitychange', onVisibilityChange)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
@@ -551,11 +605,12 @@ input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
 .metric-bottom small { font-size: calc(10px * var(--app-font-scale, 1)); color: #8c9bb2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metric-bottom .el-icon { font-size: calc(9px * var(--app-font-scale, 1)); }
 .measurement-note { margin: 11px 2px 18px; color: #a3adbd; font-size: calc(10px * var(--app-font-scale, 1)); line-height: 1.7; }
-.primary-grid, .secondary-grid, .three-grid, .rss-grid, .operations-grid { display: grid; gap: 16px; margin-bottom: 16px; align-items: stretch; }
+.primary-grid, .secondary-grid, .three-grid, .rss-grid, .novel-grid, .operations-grid { display: grid; gap: 16px; margin-bottom: 16px; align-items: stretch; }
 .primary-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .secondary-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
 .three-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rss-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.novel-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
 .operations-grid { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
 .panel { background: #fff; border: 1px solid #e1e7f0; border-radius: 11px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 19px 20px 15px; }
@@ -617,6 +672,29 @@ input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
 .rss-metrics small { font-size: calc(9px * var(--app-font-scale, 1)); color: #9aa8bc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rss-chart { height: 255px; }
 .rss-table { height: 255px; box-sizing: border-box; }
+.novel-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; padding: 0 20px 18px; }
+.novel-metrics button { border: 1px solid #edf1f7; border-radius: 8px; background: #f7f9fd; padding: 12px; text-align: left; min-width: 0; }
+.novel-metrics button:hover:not(:disabled) { border-color: #c4d4f3; background: #f1f5ff; }
+.novel-metrics span, .novel-metrics small { display: block; color: #8c9aaf; font-size: calc(10px * var(--app-font-scale, 1)); }
+.novel-metrics strong { display: block; color: #405472; font-size: calc(21px * var(--app-font-scale, 1)); font-weight: 600; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.novel-metrics small { font-size: calc(9px * var(--app-font-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.novel-status-list { display: grid; gap: 12px; padding: 0 20px 21px; }
+.novel-status-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) 42px; align-items: center; gap: 10px; color: #8493a9; font-size: calc(10px * var(--app-font-scale, 1)); }
+.novel-status-row strong { text-align: right; color: #657896; font-weight: 600; font-variant-numeric: tabular-nums; }
+.novel-status-track { height: 7px; border-radius: 6px; background: #edf1f7; overflow: hidden; }
+.novel-status-track i { display: block; height: 100%; border-radius: inherit; }
+.novel-recent-list { padding: 0 20px 8px; }
+.novel-recent-row { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #f1f4f8; padding: 11px 0; min-width: 0; }
+.novel-recent-row > div:first-child { min-width: 0; }
+.novel-recent-row strong, .novel-recent-row span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.novel-recent-row strong { color: #576a86; font-size: calc(11px * var(--app-font-scale, 1)); font-weight: 600; }
+.novel-recent-row span { color: #a0aec1; font-size: calc(9px * var(--app-font-scale, 1)); margin-top: 5px; }
+.novel-recent-meta { flex-shrink: 0; text-align: right; }
+.novel-recent-meta .novel-badge { display: inline-block; color: #7294d2; background: #eef4ff; border-radius: 4px; padding: 3px 6px; margin: 0; }
+.novel-recent-meta .novel-badge.imported { color: #68a18a; background: #eef8f2; }
+.novel-recent-meta .novel-badge.failed { color: #c17c71; background: #fff0ed; }
+.novel-recent-meta small { display: block; color: #aab6c7; font-size: calc(9px * var(--app-font-scale, 1)); margin-top: 5px; }
+.novel-empty { flex: 1; min-height: 165px; display: grid; place-items: center; color: #a9b5c7; font-size: calc(11px * var(--app-font-scale, 1)); }
 .rss-name { display: inline-block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .rss-table td em { margin-left: 6px; font-style: normal; color: #aab4c4; font-size: calc(9px * var(--app-font-scale, 1)); }
 .table-link { border: 0; background: transparent; padding: 0; color: #7e90ae; display: inline-flex; align-items: center; gap: 7px; font-size: calc(10px * var(--app-font-scale, 1)); }
@@ -658,7 +736,7 @@ input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
 .spinning { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 1550px) { .metric-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } .filter-fields { gap: 10px; } .filter-fields > label { min-width: 125px; } }
-@media (max-width: 1050px) { .primary-grid, .secondary-grid, .rss-grid, .operations-grid { grid-template-columns: 1fr; } .three-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quality-panel { grid-column: 1 / -1; } .quality-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 25px; } .rss-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } h1 > span { display: none; } .scope-actions { gap: 10px; } .graph-link { display: none; } }
+@media (max-width: 1050px) { .primary-grid, .secondary-grid, .rss-grid, .novel-grid, .operations-grid { grid-template-columns: 1fr; } .three-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quality-panel { grid-column: 1 / -1; } .quality-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 25px; } .rss-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .novel-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } h1 > span { display: none; } .scope-actions { gap: 10px; } .graph-link { display: none; } }
 @media (max-width: 700px) { .page-heading { align-items: flex-start; } h1 { font-size: calc(23px * var(--app-font-scale, 1)); } .heading-actions { gap: 5px; } .update-time { display: none; } .heading-actions .button { padding: 9px 10px; font-size: calc(11px * var(--app-font-scale, 1)); } .filter-panel { padding: 13px; } .filter-topline { flex-wrap: wrap; gap: 11px; } .filter-title { width: 100%; } .time-presets { gap: 1px; } .time-presets button { padding: 6px 8px; font-size: calc(10px * var(--app-font-scale, 1)); } .auto-refresh { font-size: calc(9px * var(--app-font-scale, 1)); } .filter-fields > label { min-width: 115px; } .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; } .metric-card { padding: 13px 12px; } .metric-card > strong { font-size: calc(22px * var(--app-font-scale, 1)); } .scope-bar { align-items: flex-start; flex-wrap: wrap; } .scope-actions { margin-left: 0; } .three-grid { grid-template-columns: 1fr; } .quality-panel { grid-column: auto; } .quality-list { display: block; } .rss-metrics { grid-template-columns: 1fr; } .trend-summary { flex-wrap: wrap; gap: 5px; } .panel-heading { padding: 17px 16px 14px; } .panel-heading h2 { font-size: calc(12px * var(--app-font-scale, 1)); } .panel-heading p { font-size: calc(9px * var(--app-font-scale, 1)); } .trend-summary { padding-left: 17px; } .filter-fields .collection-filter { max-width: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } .spinning { animation-duration: 2s; } }
 </style>
