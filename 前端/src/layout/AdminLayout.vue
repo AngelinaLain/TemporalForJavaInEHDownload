@@ -7,13 +7,21 @@
         <span v-if="!collapsed" class="brand-copy"><strong>Gallery Import</strong><small>你的画廊工作台</small></span>
       </a>
       <div class="navigation-scroll">
-        <el-menu :default-active="route.path" router :collapse="collapsed" :collapse-transition="false" @select="mobileOpen = false">
-          <el-menu-item-group v-for="group in navigation" :key="group.label">
-            <template #title><span v-if="!collapsed">{{ group.label }}</span></template>
-            <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
-              <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
-            </el-menu-item>
-          </el-menu-item-group>
+        <el-menu :default-active="route.path" :default-openeds="isPixivRoute ? ['pixiv'] : []" router :collapse="collapsed" :collapse-transition="false" @select="mobileOpen = false">
+          <template v-for="entry in navigation" :key="entry.label">
+            <el-menu-item-group v-if="entry.items">
+              <template #title><span v-if="!collapsed">{{ entry.label }}</span></template>
+              <el-menu-item v-for="item in entry.items" :key="item.path" :index="item.path">
+                <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
+              </el-menu-item>
+            </el-menu-item-group>
+            <el-sub-menu v-else :index="entry.index" :class="{ 'pixiv-active': isPixivRoute }">
+              <template #title><el-icon><component :is="entry.icon" /></el-icon><span>{{ entry.label }}</span></template>
+              <el-menu-item v-for="item in entry.children" :key="item.path" :index="item.path">
+                <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
+              </el-menu-item>
+            </el-sub-menu>
+          </template>
         </el-menu>
       </div>
       <button class="sidebar-settings" :title="collapsed ? '显示设置' : ''" @click="openPreferences('appearance')"><el-icon><Setting /></el-icon><span v-if="!collapsed">显示与账户设置</span></button>
@@ -50,13 +58,23 @@ const route = useRoute(), router = useRouter(), preferences = useUiPreferences()
 const isCollapse = ref(false), isMobile = ref(false), mobileOpen = ref(false), loggingOut = ref(false)
 const preferencesVisible = ref(false), preferencesTab = ref('appearance')
 const collapsed = computed(() => !isMobile.value && isCollapse.value)
+const isPixivRoute = computed(() => route.path.startsWith('/pixiv-'))
 const currentPreset = computed(() => FONT_PRESETS.find(preset => preset.value === preferences.fontScale) || FONT_PRESETS[1])
 const username = (() => { try { return localStorage.getItem('username') || '管理员' } catch { return '管理员' } })()
 const item = (path, label, icon) => ({ path, label, icon: markRaw(icon) })
+const pixivNavigation = [
+  item('/pixiv-search', '小说检索', Search),
+  item('/pixiv-gallery', '画廊列表', List),
+  item('/pixiv-collections', '小说合集', Collection),
+  item('/pixiv-library', '小说入库', Reading),
+  item('/pixiv-subscriptions', '小说订阅', Connection),
+  item('/pixiv-accounts', '账号池', User)
+]
 const navigation = [
-  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/galleries', '画廊列表', List), item('/collections', '画廊合集', Collection), item('/pixiv-search', 'Pixiv 小说检索', Search), item('/pixiv-gallery', 'Pixiv 画廊列表', List), item('/pixiv-collections', 'Pixiv 小说合集', Collection), item('/tag-network', '关系图谱', Share)] },
-  { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh), item('/pixiv-library', 'Pixiv 小说入库', Reading)] },
-  { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/rss-subscriptions', '画廊 RSS 订阅', Connection), item('/pixiv-subscriptions', 'Pixiv 小说订阅', Connection), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting), item('/pixiv-accounts', 'Pixiv 账号池', User)] }
+  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/galleries', '画廊列表', List), item('/collections', '画廊合集', Collection), item('/tag-network', '关系图谱', Share)] },
+  { label: 'Pixiv 小说', index: 'pixiv', icon: markRaw(Reading), children: pixivNavigation },
+  { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
+  { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/rss-subscriptions', '画廊 RSS 订阅', Connection), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
 ]
 let mediaQuery
 // 根据屏幕宽度切换侧栏模式，并收起可能残留的移动端抽屉。
@@ -106,9 +124,17 @@ onUnmounted(() => { mediaQuery?.removeEventListener('change', checkScreen); wind
 .sidebar :deep(.el-menu-item:hover) { background: #f6f8fc; }
 .sidebar :deep(.el-menu-item.is-active) { color: #4169e1; background: #eff4ff; font-weight: 600; }
 .sidebar :deep(.el-menu-item.is-active .el-icon) { color: #6486e3; }
+.sidebar :deep(.el-sub-menu__title) { min-height: 41px; height: auto; padding-top: 10px; padding-bottom: 10px; border-radius: 7px; margin-bottom: 4px; line-height: 1.6; color: #73839d; font-size: calc(12px * var(--app-font-scale)); }
+.sidebar :deep(.el-sub-menu__title .el-icon) { color: #97a6bc; font-size: calc(16px * var(--app-font-scale)); width: 19px; margin-right: 10px; }
+.sidebar :deep(.el-sub-menu__title:hover) { background: #f6f8fc; }
+.sidebar :deep(.pixiv-active > .el-sub-menu__title) { color: #4169e1; font-weight: 600; }
+.sidebar :deep(.pixiv-active > .el-sub-menu__title .el-icon) { color: #6486e3; }
+.sidebar :deep(.el-sub-menu .el-menu-item) { min-width: 0; padding-left: 34px !important; }
 .sidebar :deep(.el-menu--collapse) { width: 45px; }
 .sidebar :deep(.el-menu--collapse .el-menu-item) { justify-content: center; padding-left: 0 !important; padding-right: 0 !important; }
 .sidebar :deep(.el-menu--collapse .el-menu-item .el-icon) { margin-right: 0; }
+.sidebar :deep(.el-menu--collapse .el-sub-menu__title) { justify-content: center; padding-left: 0 !important; padding-right: 0 !important; }
+.sidebar :deep(.el-menu--collapse .el-sub-menu__title .el-icon) { margin-right: 0; }
 .sidebar :deep(.el-menu--collapse .el-menu-item-group__title) { padding: 10px 0; }
 .sidebar-settings { display: flex; align-items: center; gap: 10px; padding: 17px 22px; border: 0; border-top: 1px solid #edf1f6; background: #fff; color: #8e9db3; cursor: pointer; font-size: calc(11px * var(--app-font-scale)); line-height: 1.6; white-space: nowrap; }
 .sidebar-settings .el-icon { font-size: calc(16px * var(--app-font-scale)); flex-shrink: 0; }
