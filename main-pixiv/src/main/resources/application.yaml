@@ -60,6 +60,7 @@ pixiv:
     known-hosts: ${PIXIV_SFTP_KNOWN_HOSTS:}
   komga:
     url: ${KOMGA_URL:}
+    public-url: ${KOMGA_PUBLIC_URL:}
     api-key: ${KOMGA_API_KEY:}
   cover-proxy: ${PIXIV_PROXY:}
   cover-proxy-username: ${PIXIV_PROXY_USERNAME:${PROXY_USERNAME:}}

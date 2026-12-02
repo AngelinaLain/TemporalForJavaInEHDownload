@@ -19,6 +19,7 @@ final class PixivBookMetadata {
                 if (tag != null && !tag.isBlank()) tags.add(tag);
         }
         return new PixivCrawlActivity.Novel(first.novelId(), first.title(), first.authorId(), first.authorName(),
-                List.copyOf(tags), caption, first.seriesId(), first.seriesOrder(), first.content(), first.coverUrl());
+                List.copyOf(tags), caption, first.seriesId(), first.seriesOrder(), first.content(), first.coverUrl(),
+                first.embeddedImages());
     }
 }

@@ -7,6 +7,7 @@ import dataclasses
 import hashlib
 import os
 import re
+import requests
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -130,7 +131,47 @@ def metadata(novel: Any, content: str | None = None, order: int | None = None) -
         "series_order": order if order is not None else integer(field(novel, "series_order")),
         "content": content,
         "cover_url": field(images, "large"),
+        "embedded_images": {},
     }
+
+
+IMAGE_MARKER = re.compile(r"\[(uploadedimage|pixivimage):(\d+)(?:-(\d+))?\]")
+
+
+def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: str) -> dict[str, str]:
+    """Resolve only markers used by this chapter; binary image data stays out of Temporal payloads."""
+    markers = list(dict.fromkeys(IMAGE_MARKER.findall(content)))
+    if len(markers) > 100:
+        raise ApplicationError("Too many embedded images", type="InvalidNovelMetadataException", non_retryable=True)
+    result: dict[str, str] = {}
+    uploaded = field(webview, "text_embedded_images", field(webview, "textEmbeddedImages"))
+    if any(kind == "uploadedimage" for kind, _, _ in markers) and not uploaded:
+        proxy = clients.proxy
+        response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
+                                headers={"Referer": "https://www.pixiv.net/",
+                                         "User-Agent": "Mozilla/5.0"},
+                                proxies={"https": proxy} if proxy else None, timeout=30)
+        response.raise_for_status()
+        payload = response.json()
+        uploaded = field(field(payload, "body"), "textEmbeddedImages")
+    for kind, image_id, page in markers:
+        marker = f"[{kind}:{image_id}{'-' + page if page else ''}]"
+        if kind == "uploadedimage":
+            item = field(uploaded, image_id)
+            url = field(field(item, "urls"), "original")
+        else:
+            detail = call(api, "illust_detail", image_id, refresh_token=token)
+            illustration = field(detail, "illust", detail)
+            pages = field(illustration, "meta_pages", []) or []
+            index = int(page or "1") - 1
+            if index < 0 or (pages and index >= len(pages)):
+                raise ApplicationError("Invalid illustration page", type="InvalidNovelMetadataException", non_retryable=True)
+            url = (field(field(pages[index], "image_urls"), "original") if pages else
+                   field(field(illustration, "meta_single_page"), "original_image_url"))
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ApplicationError("Embedded image URL missing", type="InvalidNovelMetadataException", non_retryable=True)
+        result[marker] = url
+    return result
 
 
 @activity.defn(name="verify_pixiv_token")
@@ -226,6 +267,7 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     order = integer(field(navigation, "content_order"), integer(field(detail, "series_order")))
     result = metadata(detail, content=content, order=order)
     result["cover_url"] = field(webview, "cover_url") or result["cover_url"]
+    result["embedded_images"] = embedded_images(api, token, novel_id, webview, content)
     return result
 
 

@@ -35,9 +35,30 @@ public class PixivNovelManager {
         return mapper.selectOne(new LambdaQueryWrapper<PixivNovel>().eq(PixivNovel::getNovelId, novelId));
     }
 
+    public List<PixivNovel> gallery(int page, int size, String keyword) {
+        int safePage = Math.max(1, page), safeSize = Math.max(1, Math.min(size, 100));
+        LambdaQueryWrapper<PixivNovel> query = new LambdaQueryWrapper<PixivNovel>()
+                .eq(PixivNovel::getStatus, "IMPORTED").orderByDesc(PixivNovel::getUpdatedAt);
+        if (keyword != null && !keyword.isBlank()) query.like(PixivNovel::getTitle, keyword.trim());
+        return mapper.selectList(query.last("LIMIT " + safeSize + " OFFSET " + ((long) (safePage - 1) * safeSize)));
+    }
+
+    public List<ImportEvent> events(long novelId) {
+        return jdbc.query("SELECT status,message,created_at FROM pixiv_import_events WHERE novel_id=? " +
+                "ORDER BY id DESC LIMIT 100", (rs, row) -> new ImportEvent(rs.getString("status"),
+                rs.getString("message"), rs.getTimestamp("created_at").toLocalDateTime()), novelId);
+    }
+
+    private void event(long novelId, String status, String message) {
+        jdbc.update("INSERT INTO pixiv_import_events(novel_id,status,message) VALUES (?,?,?)", novelId, status, message);
+    }
+
+    public record ImportEvent(String status, String message, java.time.LocalDateTime createdAt) { }
+
     public void fetching(long novelId) {
         jdbc.update("INSERT INTO pixiv_novels (novel_id,title,status) VALUES (?,?,?) " +
                 "ON DUPLICATE KEY UPDATE status = 'FETCHING', last_error = NULL", novelId, "Pixiv #" + novelId, "FETCHING");
+        event(novelId, "FETCHING", "开始抓取小说");
     }
 
     public void save(PixivCrawlActivity.Novel novel, String seriesTitle) {
@@ -52,11 +73,13 @@ public class PixivNovelManager {
                         "tags=VALUES(tags), text_length=VALUES(text_length), cover_url=VALUES(cover_url), status='FETCHING', last_error=NULL",
                 novel.novelId(), novel.seriesId(), seriesTitle, novel.seriesOrder(), novel.title(), novel.authorId(),
                 novel.authorName(), novel.caption(), tags, novel.content() == null ? 0 : novel.content().length(), novel.coverUrl());
+        event(novel.novelId(), "FETCHING", "已获取正文与元数据");
     }
 
     public void status(List<PixivCrawlActivity.Novel> novels, String status) {
         for (PixivCrawlActivity.Novel novel : novels) {
             jdbc.update("UPDATE pixiv_novels SET status=? WHERE novel_id=?", status, novel.novelId());
+            event(novel.novelId(), status, "PACKAGING".equals(status) ? "正在生成 EPUB" : "正在写入归档并等待 Komga 索引");
         }
     }
 
@@ -64,6 +87,7 @@ public class PixivNovelManager {
         for (PixivCrawlActivity.Novel novel : novels) {
             jdbc.update("UPDATE pixiv_novels SET status='IMPORTED', archive_path=?, komga_book_id=?, last_error=NULL WHERE novel_id=?",
                     path, bookId, novel.novelId());
+            event(novel.novelId(), "IMPORTED", "已入库 Komga：" + bookId);
             subscriptionItems.statusByNovel(novel.novelId(), "IMPORTED");
         }
     }
@@ -77,6 +101,7 @@ public class PixivNovelManager {
     public void failed(long novelId, String error) {
         jdbc.update("UPDATE pixiv_novels SET status='FAILED', last_error=? WHERE novel_id=?",
                 error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)), novelId);
+        event(novelId, "FAILED", error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)));
         subscriptionItems.statusByNovel(novelId, "FAILED");
     }
 }

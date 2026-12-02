@@ -1,6 +1,7 @@
 package com.checker.web;
 
 import com.checker.model.dataobject.PixivNovel;
+import com.checker.manager.novel.PixivNovelManager.ImportEvent;
 import com.checker.service.PixivNovelService;
 import com.checker.shared.Result;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
@@ -16,6 +17,14 @@ public class PixivNovelController {
     public PixivNovelController(PixivNovelService service) { this.service = service; }
     @GetMapping public Result<List<PixivNovel>> list(@RequestParam(defaultValue = "50") int limit) {
         return Result.success(service.list(limit));
+    }
+    @GetMapping("/gallery") public Result<List<PixivNovel>> gallery(
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size,
+            @RequestParam(defaultValue = "") String keyword) {
+        return Result.success(service.gallery(page, size, keyword));
+    }
+    @GetMapping("/{id}/events") public Result<List<ImportEvent>> events(@PathVariable long id) {
+        return Result.success(service.events(id));
     }
     @GetMapping("/{id}") public Result<PixivNovel> get(@PathVariable long id) {
         PixivNovel novel = service.get(id);

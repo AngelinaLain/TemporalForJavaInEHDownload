@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.temporal.activity.ActivityInterface;
 import io.temporal.activity.ActivityMethod;
 import java.util.List;
+import java.util.Map;
 
 /** Java/Python payloads are JSON with snake_case field names. */
 @ActivityInterface
@@ -44,7 +45,14 @@ public interface PixivCrawlActivity {
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Novel(long novelId, String title, String authorId, String authorName, List<String> tags,
-                 String caption, Long seriesId, Integer seriesOrder, String content, String coverUrl) { }
+                 String caption, Long seriesId, Integer seriesOrder, String content, String coverUrl,
+                 Map<String, String> embeddedImages) {
+        public Novel(long novelId, String title, String authorId, String authorName, List<String> tags,
+                     String caption, Long seriesId, Integer seriesOrder, String content, String coverUrl) {
+            this(novelId, title, authorId, authorName, tags, caption, seriesId, seriesOrder,
+                    content, coverUrl, Map.of());
+        }
+    }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record NovelRequest(long novelId, String refreshToken) { }
 }

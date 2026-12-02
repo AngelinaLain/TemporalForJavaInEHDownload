@@ -81,7 +81,7 @@ public class PixivArchiveManager {
         Path temp = null;
         try {
             PixivCoverClient.Cover cover = covers.download(first.coverUrl());
-            temp = packager.packageBook(novels, title, cover.bytes(), cover.type());
+            temp = packager.packageBook(novels, title, cover.bytes(), cover.type(), covers::downloadEmbedded);
             if (target.localMountPath() != null && !target.localMountPath().isBlank()) {
                 writeMounted(temp, relativeDir, filename);
             } else if (smbHost != null && !smbHost.isBlank() && smbShare != null && !smbShare.isBlank()) {
@@ -115,7 +115,7 @@ public class PixivArchiveManager {
                 String directory = author + "/" + safe(seriesTitle);
                 if (collectionName != null) directory = "Collections/" + safe(collectionName) + "/" + directory;
                 PixivCoverClient.Cover cover = covers.download(novel.coverUrl());
-                Path epub = packager.packageBook(List.of(novel), title, cover.bytes(), cover.type());
+                Path epub = packager.packageBook(List.of(novel), title, cover.bytes(), cover.type(), covers::downloadEmbedded);
                 temporary.add(epub);
                 if (target.localMountPath() != null && !target.localMountPath().isBlank())
                     writeMounted(epub, directory, filename);

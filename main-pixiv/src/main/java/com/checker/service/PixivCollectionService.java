@@ -18,11 +18,14 @@ public class PixivCollectionService {
     private final PixivNovelManager novels;
     private final PixivKomgaManager komga;
     private final String libraryId;
+    private final PixivNovelLinks links;
 
     public PixivCollectionService(PixivCollectionManager collections, PixivNovelManager novels,
                                   PixivKomgaManager komga,
-                                  @Value("${pixiv.archive.komga-library-id:}") String libraryId) {
-        this.collections = collections; this.novels = novels; this.komga = komga; this.libraryId = libraryId;
+                                  @Value("${pixiv.archive.komga-library-id:}") String libraryId,
+                                  PixivNovelLinks links) {
+        this.collections = collections; this.novels = novels; this.komga = komga;
+        this.libraryId = libraryId; this.links = links;
     }
 
     public List<PixivCollection> list() { return collections.list(); }
@@ -40,7 +43,7 @@ public class PixivCollectionService {
         if (current.getKomgaCollectionId() != null) komga.deleteCollection(current.getKomgaCollectionId());
         collections.delete(id);
     }
-    public List<PixivNovel> books(long id) { return collections.items(id); }
+    public List<PixivNovel> books(long id) { return links.addAll(collections.items(id)); }
 
     /** Existing books join the Komga collection; new imports also use its physical NAS directory. */
     public void addBooks(long id, List<Long> novelIds) throws IOException {

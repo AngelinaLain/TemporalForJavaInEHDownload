@@ -42,6 +42,10 @@ class FakeApi:
     def webview_novel(self, novel_id):
         return Obj(text="A real body", series_navigation=Obj(content_order=3), cover_url=None)
 
+    def illust_detail(self, illust_id):
+        return Obj(illust=Obj(meta_pages=[Obj(image_urls=Obj(original="https://i.pximg.net/page0.jpg")),
+                                          Obj(image_urls=Obj(original="https://i.pximg.net/page1.jpg"))]))
+
 
 class WorkerTest(unittest.TestCase):
     def test_clients_are_cached_per_token_and_proxy_is_only_on_api(self):
@@ -77,6 +81,25 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("A real body", result["content"])
         self.assertEqual(3, result["series_order"])
         self.assertEqual("https://i.pximg.net/a.jpg", result["cover_url"])
+
+    def test_embedded_image_markers_resolve_to_original_urls(self):
+        body = "Before [uploadedimage:9] and [pixivimage:123-2]"
+        webview = Obj(text_embedded_images={"9": {"urls": {"original": "https://i.pximg.net/upload.jpg"}}})
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
+            api, _, _ = worker.clients.get("one")
+            result = worker.embedded_images(api, "one", 42, webview, body)
+        self.assertEqual({"[uploadedimage:9]": "https://i.pximg.net/upload.jpg",
+                          "[pixivimage:123-2]": "https://i.pximg.net/page1.jpg"}, result)
+
+    def test_uploaded_image_metadata_falls_back_to_pixiv_novel_endpoint(self):
+        payload = {"body": {"textEmbeddedImages": {"9": {"urls": {"original": "https://i.pximg.net/upload.jpg"}}}}}
+        response = Obj(raise_for_status=lambda: None, json=lambda: payload)
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), \
+             patch.object(worker.requests, "get", return_value=response) as get:
+            api, _, _ = worker.clients.get("one")
+            images = worker.embedded_images(api, "one", 42, Obj(), "[uploadedimage:9]")
+        self.assertEqual("https://i.pximg.net/upload.jpg", images["[uploadedimage:9]"])
+        self.assertEqual("https://www.pixiv.net/ajax/novel/42", get.call_args.args[0])
 
     def test_lookup_novel_by_id_only_returns_metadata(self):
         with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):

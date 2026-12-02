@@ -1,6 +1,7 @@
 package com.checker.service;
 
 import com.checker.manager.novel.PixivNovelManager;
+import com.checker.manager.novel.PixivNovelManager.ImportEvent;
 import com.checker.manager.collection.PixivCollectionManager;
 import com.checker.model.dataobject.PixivNovel;
 import com.checker.service.workflow.PixivImportWorkflow;
@@ -22,11 +23,17 @@ public class PixivNovelService {
     private final PixivNovelManager novels;
     private final WorkflowClient workflows;
     private final PixivCollectionManager collections;
-    public PixivNovelService(PixivNovelManager novels, WorkflowClient workflows, PixivCollectionManager collections) {
-        this.novels = novels; this.workflows = workflows; this.collections = collections;
+    private final PixivNovelLinks links;
+    public PixivNovelService(PixivNovelManager novels, WorkflowClient workflows, PixivCollectionManager collections,
+                             PixivNovelLinks links) {
+        this.novels = novels; this.workflows = workflows; this.collections = collections; this.links = links;
     }
-    public List<PixivNovel> list(int limit) { return novels.list(limit); }
-    public PixivNovel get(long id) { return novels.get(id); }
+    public List<PixivNovel> list(int limit) { return links.addAll(novels.list(limit)); }
+    public List<PixivNovel> gallery(int page, int size, String keyword) {
+        return links.addAll(novels.gallery(page, size, keyword));
+    }
+    public List<ImportEvent> events(long id) { return novels.events(id); }
+    public PixivNovel get(long id) { return links.add(novels.get(id)); }
     public PixivCrawlActivity.Novel lookupNovel(long novelId) {
         if (novelId <= 0) throw new IllegalArgumentException("Invalid Pixiv novel ID");
         PixivNovelLookupWorkflow workflow = workflows.newWorkflowStub(PixivNovelLookupWorkflow.class,

@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -20,10 +22,18 @@ import java.util.zip.ZipOutputStream;
 @Component
 public class PixivEpubPackager {
     private static final Pattern CHAPTER = Pattern.compile("\\[chapter:([^]\\r\\n]{1,200})\\]");
+    private static final Pattern IMAGE = Pattern.compile("\\[(?:uploadedimage|pixivimage):\\d+(?:-\\d+)?\\]");
     private static final String XHTML = "http://www.w3.org/1999/xhtml";
 
     public Path packageBook(List<PixivCrawlActivity.Novel> novels, String title, byte[] cover, String coverType)
             throws IOException {
+        return packageBook(novels, title, cover, coverType, url -> {
+            throw new IOException("Embedded image downloader is unavailable");
+        });
+    }
+
+    public Path packageBook(List<PixivCrawlActivity.Novel> novels, String title, byte[] cover, String coverType,
+                            ImageLoader imageLoader) throws IOException {
         if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("No novels to package");
         Path temp = Files.createTempFile("pixiv-book-", ".epub");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temp))) {
@@ -43,12 +53,38 @@ public class PixivEpubPackager {
                     "<rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/>" +
                     "</rootfiles></container>");
             List<Page> pages = new ArrayList<>();
+            Map<String, Image> images = new LinkedHashMap<>();
             int counter = 0;
             for (PixivCrawlActivity.Novel novel : novels) {
                 String heading = novel.title();
                 String filename = String.format("chapter-%04d.xhtml", ++counter);
                 pages.add(new Page(filename, heading));
-                put(zip, "OEBPS/" + filename, xhtml(heading, novel.content()));
+                Map<String, String> references = new LinkedHashMap<>();
+                Matcher marker = IMAGE.matcher(novel.content());
+                while (marker.find()) {
+                    String key = marker.group();
+                    String url = novel.embeddedImages() == null ? null : novel.embeddedImages().get(key);
+                    if (url == null) throw new IOException("Unresolved Pixiv image " + key);
+                    Image image = images.get(url);
+                    if (image == null) {
+                        if (images.size() >= 200) throw new IOException("Too many embedded images in EPUB");
+                        PixivCoverClient.Cover downloaded = imageLoader.load(url);
+                        if (downloaded.bytes() == null || downloaded.bytes().length == 0)
+                            throw new IOException("Empty embedded image " + key);
+                        String extension = switch (downloaded.type()) {
+                            case "image/jpeg" -> "jpg";
+                            case "image/png" -> "png";
+                            case "image/gif" -> "gif";
+                            default -> throw new IOException("Unsupported embedded image type");
+                        };
+                        String name = String.format("images/image-%04d.%s", images.size() + 1, extension);
+                        put(zip, "OEBPS/" + name, downloaded.bytes());
+                        image = new Image(name, downloaded.type());
+                        images.put(url, image);
+                    }
+                    references.put(key, image.name());
+                }
+                put(zip, "OEBPS/" + filename, xhtml(heading, novel.content(), references));
             }
             String coverName = null;
             if (cover != null && cover.length > 0 && ("image/jpeg".equals(coverType) || "image/png".equals(coverType))) {
@@ -57,7 +93,7 @@ public class PixivEpubPackager {
             }
             String uid = UUID.nameUUIDFromBytes((firstKey(novels.get(0))).getBytes(StandardCharsets.UTF_8)).toString();
             put(zip, "OEBPS/toc.ncx", ncx(title, pages, uid));
-            put(zip, "OEBPS/content.opf", opf(title, novels, pages, coverName, coverType));
+            put(zip, "OEBPS/content.opf", opf(title, novels, pages, coverName, coverType, images.values()));
             return temp;
         } catch (Exception e) {
             Files.deleteIfExists(temp);
@@ -66,12 +102,12 @@ public class PixivEpubPackager {
         }
     }
 
-    private String xhtml(String title, String body) {
+    private String xhtml(String title, String body, Map<String, String> images) {
         StringBuilder paragraphs = new StringBuilder();
         String[] sections = body.replace("\r\n", "\n").replace('\r', '\n').split("\\[newpage\\]", -1);
         for (int i = 0; i < sections.length; i++) {
             if (i > 0) paragraphs.append("<div class=\"pixiv-page-break\" style=\"page-break-before:always\"></div>");
-            appendSection(paragraphs, sections[i]);
+            appendSection(paragraphs, sections[i], images);
         }
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
                 "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n" +
@@ -79,21 +115,30 @@ public class PixivEpubPackager {
                 "</title></head><body><h1>" + escape(title) + "</h1>" + paragraphs + "</body></html>";
     }
 
-    private void appendSection(StringBuilder paragraphs, String section) {
+    private void appendSection(StringBuilder paragraphs, String section, Map<String, String> images) {
         Matcher marker = CHAPTER.matcher(section);
         int start = 0;
         while (marker.find()) {
-            appendText(paragraphs, section.substring(start, marker.start()));
+            appendText(paragraphs, section.substring(start, marker.start()), images);
             paragraphs.append("<h2>").append(escape(marker.group(1))).append("</h2>");
             start = marker.end();
         }
-        appendText(paragraphs, section.substring(start));
+        appendText(paragraphs, section.substring(start), images);
     }
 
-    private void appendText(StringBuilder out, String text) {
+    private void appendText(StringBuilder out, String text, Map<String, String> images) {
         for (String line : text.split("\n", -1)) {
             if (line.isBlank()) continue;
-            out.append("<p>").append(escape(line)).append("</p>");
+            Matcher marker = IMAGE.matcher(line);
+            int start = 0;
+            while (marker.find()) {
+                if (marker.start() > start) out.append("<p>").append(escape(line.substring(start, marker.start()))).append("</p>");
+                String name = images.get(marker.group());
+                if (name == null) throw new IllegalStateException("Image missing from EPUB manifest");
+                out.append("<div><img src=\"").append(escape(name)).append("\" alt=\"Pixiv illustration\" /></div>");
+                start = marker.end();
+            }
+            if (start < line.length()) out.append("<p>").append(escape(line.substring(start))).append("</p>");
         }
     }
 
@@ -112,7 +157,7 @@ public class PixivEpubPackager {
     }
 
     private String opf(String title, List<PixivCrawlActivity.Novel> novels, List<Page> pages,
-                       String coverName, String coverType) {
+                       String coverName, String coverType, java.util.Collection<Image> images) {
         PixivCrawlActivity.Novel first = PixivBookMetadata.aggregate(novels);
         StringBuilder out = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
                 "<package xmlns=\"http://www.idpf.org/2007/opf\" unique-identifier=\"BookId\" version=\"2.0\">" +
@@ -127,6 +172,10 @@ public class PixivEpubPackager {
         out.append("</metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>");
         if (coverName != null) out.append("<item id=\"cover-image\" href=\"").append(coverName)
                 .append("\" media-type=\"").append(coverType).append("\"/>");
+        int imageIndex = 0;
+        for (Image image : images) out.append("<item id=\"image-").append(++imageIndex)
+                .append("\" href=\"").append(image.name()).append("\" media-type=\"")
+                .append(image.type()).append("\"/>");
         for (int i = 0; i < pages.size(); i++) out.append("<item id=\"p").append(i)
                 .append("\" href=\"").append(pages.get(i).filename())
                 .append("\" media-type=\"application/xhtml+xml\"/>");
@@ -156,4 +205,8 @@ public class PixivEpubPackager {
         zip.closeEntry();
     }
     private record Page(String filename, String title) { }
+    private record Image(String name, String type) { }
+    @FunctionalInterface public interface ImageLoader {
+        PixivCoverClient.Cover load(String url) throws IOException;
+    }
 }

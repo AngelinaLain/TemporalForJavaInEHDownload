@@ -2,6 +2,7 @@ package com.checker.model.dataobject;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import java.time.LocalDateTime;
@@ -28,4 +29,8 @@ public class PixivNovel {
     private String lastError;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    @TableField(exist = false)
+    private String sourceUrl;
+    @TableField(exist = false)
+    private String komgaUrl;
 }

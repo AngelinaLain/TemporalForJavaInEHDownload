@@ -8,12 +8,13 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 - Requires `AI_CONFIG_MASTER_KEY` for AES-GCM token storage, `JWT_SECRET`, `ADMIN_USERNAME`, MySQL, Redis, Temporal, `PIXIV_KOMGA_LIBRARY_ID`, `KOMGA_URL`, and `KOMGA_API_KEY`.
 - Mount mode: set `PIXIV_ARCHIVE_HOST_PATH` and launch with `docker-compose.mount.yml`. The Pixiv path must be the root of its dedicated Komga library.
 - Remote mode: leave `PIXIV_ARCHIVE_MOUNT_PATH` empty and provide `SMB_HOST` / `SMB_SHARE`, with `PIXIV_SYNOLOGY_TARGET_DIR` relative to that share. Alternatively set `PIXIV_SFTP_HOST`, user, password, known-hosts file, and an absolute `PIXIV_SYNOLOGY_TARGET_DIR`.
-- `PIXIV_PROXY` is used only for cover requests in Java. The Python worker must apply the same proxy only to `AppPixivAPI` requests and must not set container-wide HTTP proxy variables.
+- `PIXIV_PROXY` is used for cover and inline illustration downloads in Java. The Python worker uses it for Pixiv API calls and uploaded illustration metadata lookups; it must not set container-wide HTTP proxy variables.
+- Set `KOMGA_PUBLIC_URL` to the browser-accessible Komga base URL to show book links in the Pixiv pages; if omitted, the service uses `KOMGA_URL`.
 - `deploy/nacos/main-pixiv.yaml` is the optional Nacos Data ID template.
 
 ## API
 
-All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. Novel endpoints: `GET /api/pixiv/novels/search`, `POST /api/pixiv/novels/{id}/import?seriesId=...`, `GET /api/pixiv/novels`, and `GET /api/pixiv/novels/{id}`. Account responses never include refresh tokens.
+All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. Novel endpoints include `GET /api/pixiv/novels/gallery?page=1&size=50&keyword=...` for imported books, `GET /api/pixiv/novels/{id}/events` for import history, `GET /api/pixiv/novels`, `GET /api/pixiv/novels/{id}`, search, and import. Collection books expose tags, caption, author, Pixiv source URL, and Komga book URL. Account responses never include refresh tokens.
 
 ## Temporal data protection
 

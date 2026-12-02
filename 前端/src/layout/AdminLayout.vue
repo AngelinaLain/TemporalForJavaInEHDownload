@@ -54,7 +54,7 @@ const currentPreset = computed(() => FONT_PRESETS.find(preset => preset.value ==
 const username = (() => { try { return localStorage.getItem('username') || '管理员' } catch { return '管理员' } })()
 const item = (path, label, icon) => ({ path, label, icon: markRaw(icon) })
 const navigation = [
-  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/galleries', '画廊列表', List), item('/collections', '画廊合集', Collection), item('/pixiv-search', 'Pixiv 小说检索', Search), item('/pixiv-collections', 'Pixiv 小说合集', Collection), item('/tag-network', '关系图谱', Share)] },
+  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/galleries', '画廊列表', List), item('/collections', '画廊合集', Collection), item('/pixiv-search', 'Pixiv 小说检索', Search), item('/pixiv-gallery', 'Pixiv 画廊列表', List), item('/pixiv-collections', 'Pixiv 小说合集', Collection), item('/tag-network', '关系图谱', Share)] },
   { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh), item('/pixiv-library', 'Pixiv 小说入库', Reading)] },
   { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/rss-subscriptions', '画廊 RSS 订阅', Connection), item('/pixiv-subscriptions', 'Pixiv 小说订阅', Connection), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting), item('/pixiv-accounts', 'Pixiv 账号池', User)] }
 ]

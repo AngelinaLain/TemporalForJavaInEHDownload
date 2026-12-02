@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipFile;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,6 +42,29 @@ class PixivEpubPackagerTest {
             assertTrue(opf.contains("<dc:subject>one</dc:subject>"));
             assertTrue(opf.contains("<dc:subject>two</dc:subject>"));
         } finally { Files.deleteIfExists(epub); }
+    }
+
+    @Test
+    void embedsPixivIllustrationsInChapterAndManifest() throws Exception {
+        PixivCrawlActivity.Novel novel = new PixivCrawlActivity.Novel(42, "Illustrated", "1", "Author",
+                List.of(), "", null, null, "Before [uploadedimage:7] after", null,
+                Map.of("[uploadedimage:7]", "https://i.pximg.net/img-original/test.jpg"));
+        byte[] jpeg = {(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xd9};
+        Path epub = new PixivEpubPackager().packageBook(List.of(novel), "Illustrated", null, null,
+                url -> new PixivCoverClient.Cover(jpeg, "image/jpeg"));
+        try (ZipFile zip = new ZipFile(epub.toFile())) {
+            assertTrue(content(zip, "OEBPS/chapter-0001.xhtml").contains("<img src=\"images/image-0001.jpg\""));
+            assertTrue(content(zip, "OEBPS/content.opf").contains("href=\"images/image-0001.jpg\" media-type=\"image/jpeg\""));
+            assertArrayEquals(jpeg, zip.getInputStream(zip.getEntry("OEBPS/images/image-0001.jpg")).readAllBytes());
+        } finally { Files.deleteIfExists(epub); }
+    }
+
+    @Test
+    void refusesToArchiveAnUnresolvedIllustration() {
+        PixivCrawlActivity.Novel novel = new PixivCrawlActivity.Novel(43, "Broken", "1", "Author",
+                List.of(), "", null, null, "[uploadedimage:7]", null);
+        assertThrows(java.io.IOException.class,
+                () -> new PixivEpubPackager().packageBook(List.of(novel), "Broken", null, null));
     }
 
     private static String content(ZipFile zip, String name) throws Exception {

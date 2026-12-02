@@ -12,7 +12,7 @@ import java.net.Proxy;
 import java.net.URI;
 import java.time.Duration;
 
-/** Cover traffic alone uses the OpenWrt proxy; Temporal gRPC remains direct. */
+/** Pixiv cover and inline image traffic uses the OpenWrt proxy; Temporal gRPC remains direct. */
 @Component
 public class PixivCoverClient {
     private final OkHttpClient client;
@@ -40,6 +40,14 @@ public class PixivCoverClient {
     }
 
     public Cover download(String url) throws IOException {
+        return fetch(url, false);
+    }
+
+    public Cover downloadEmbedded(String url) throws IOException {
+        return fetch(url, true);
+    }
+
+    private Cover fetch(String url, boolean embedded) throws IOException {
         if (url == null || url.isBlank()) return new Cover(null, null);
         if (!proxyConfigured) throw new IOException("PIXIV_PROXY is required for cover download");
         URI uri = URI.create(url);
@@ -52,9 +60,11 @@ public class PixivCoverClient {
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) throw new IOException("Cover download HTTP " + response.code());
             String type = response.header("Content-Type", "").split(";", 2)[0].trim().toLowerCase();
-            if (!"image/jpeg".equals(type) && !"image/png".equals(type)) throw new IOException("Unsupported cover type");
-            byte[] bytes = response.body().byteStream().readNBytes(10 * 1024 * 1024 + 1);
-            if (bytes.length > 10 * 1024 * 1024) throw new IOException("Cover exceeds 10 MiB");
+            if (!"image/jpeg".equals(type) && !"image/png".equals(type) &&
+                    !(embedded && "image/gif".equals(type))) throw new IOException("Unsupported Pixiv image type");
+            int limit = (embedded ? 20 : 10) * 1024 * 1024;
+            byte[] bytes = response.body().byteStream().readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("Pixiv image exceeds size limit");
             return new Cover(bytes, type);
         }
     }
