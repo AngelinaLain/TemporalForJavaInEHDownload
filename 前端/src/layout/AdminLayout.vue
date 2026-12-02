@@ -7,7 +7,7 @@
         <span v-if="!collapsed" class="brand-copy"><strong>Gallery Import</strong><small>你的画廊工作台</small></span>
       </a>
       <div class="navigation-scroll">
-        <el-menu :default-active="route.path" :default-openeds="isPixivRoute ? ['pixiv'] : []" router :collapse="collapsed" :collapse-transition="false" @select="mobileOpen = false">
+        <el-menu :default-active="route.path" :default-openeds="activeSubmenu ? [activeSubmenu] : []" router :collapse="collapsed" :collapse-transition="false" @select="mobileOpen = false">
           <template v-for="entry in navigation" :key="entry.label">
             <el-menu-item-group v-if="entry.items">
               <template #title><span v-if="!collapsed">{{ entry.label }}</span></template>
@@ -15,7 +15,7 @@
                 <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
               </el-menu-item>
             </el-menu-item-group>
-            <el-sub-menu v-else :index="entry.index" :class="{ 'pixiv-active': isPixivRoute }">
+            <el-sub-menu v-else :index="entry.index" :class="{ 'menu-active': activeSubmenu === entry.index }">
               <template #title><el-icon><component :is="entry.icon" /></el-icon><span>{{ entry.label }}</span></template>
               <el-menu-item v-for="item in entry.children" :key="item.path" :index="item.path">
                 <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
@@ -58,10 +58,14 @@ const route = useRoute(), router = useRouter(), preferences = useUiPreferences()
 const isCollapse = ref(false), isMobile = ref(false), mobileOpen = ref(false), loggingOut = ref(false)
 const preferencesVisible = ref(false), preferencesTab = ref('appearance')
 const collapsed = computed(() => !isMobile.value && isCollapse.value)
-const isPixivRoute = computed(() => route.path.startsWith('/pixiv-'))
 const currentPreset = computed(() => FONT_PRESETS.find(preset => preset.value === preferences.fontScale) || FONT_PRESETS[1])
 const username = (() => { try { return localStorage.getItem('username') || '管理员' } catch { return '管理员' } })()
 const item = (path, label, icon) => ({ path, label, icon: markRaw(icon) })
+const galleryNavigation = [
+  item('/galleries', '画廊列表', List),
+  item('/collections', '画廊合集', Collection),
+  item('/rss-subscriptions', 'RSS 订阅', Connection)
+]
 const pixivNavigation = [
   item('/pixiv-search', '小说检索', Search),
   item('/pixiv-gallery', '画廊列表', List),
@@ -71,11 +75,13 @@ const pixivNavigation = [
   item('/pixiv-accounts', '账号池', User)
 ]
 const navigation = [
-  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/galleries', '画廊列表', List), item('/collections', '画廊合集', Collection), item('/tag-network', '关系图谱', Share)] },
+  { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/tag-network', '关系图谱', Share)] },
+  { label: '画廊管理', index: 'gallery', icon: markRaw(Collection), children: galleryNavigation },
   { label: 'Pixiv 小说', index: 'pixiv', icon: markRaw(Reading), children: pixivNavigation },
   { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
-  { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/rss-subscriptions', '画廊 RSS 订阅', Connection), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
+  { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
 ]
+const activeSubmenu = computed(() => navigation.find(entry => entry.children?.some(item => item.path === route.path))?.index)
 let mediaQuery
 // 根据屏幕宽度切换侧栏模式，并收起可能残留的移动端抽屉。
 function checkScreen() { isMobile.value = mediaQuery.matches; mobileOpen.value = false }
@@ -127,8 +133,8 @@ onUnmounted(() => { mediaQuery?.removeEventListener('change', checkScreen); wind
 .sidebar :deep(.el-sub-menu__title) { min-height: 41px; height: auto; padding-top: 10px; padding-bottom: 10px; border-radius: 7px; margin-bottom: 4px; line-height: 1.6; color: #73839d; font-size: calc(12px * var(--app-font-scale)); }
 .sidebar :deep(.el-sub-menu__title .el-icon) { color: #97a6bc; font-size: calc(16px * var(--app-font-scale)); width: 19px; margin-right: 10px; }
 .sidebar :deep(.el-sub-menu__title:hover) { background: #f6f8fc; }
-.sidebar :deep(.pixiv-active > .el-sub-menu__title) { color: #4169e1; font-weight: 600; }
-.sidebar :deep(.pixiv-active > .el-sub-menu__title .el-icon) { color: #6486e3; }
+.sidebar :deep(.menu-active > .el-sub-menu__title) { color: #4169e1; font-weight: 600; }
+.sidebar :deep(.menu-active > .el-sub-menu__title .el-icon) { color: #6486e3; }
 .sidebar :deep(.el-sub-menu .el-menu-item) { min-width: 0; padding-left: 34px !important; }
 .sidebar :deep(.el-menu--collapse) { width: 45px; }
 .sidebar :deep(.el-menu--collapse .el-menu-item) { justify-content: center; padding-left: 0 !important; padding-right: 0 !important; }
