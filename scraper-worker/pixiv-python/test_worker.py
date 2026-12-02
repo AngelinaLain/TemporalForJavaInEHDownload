@@ -101,6 +101,27 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("https://i.pximg.net/upload.jpg", images["[uploadedimage:9]"])
         self.assertEqual("https://www.pixiv.net/ajax/novel/42", get.call_args.args[0])
 
+    def test_embedded_image_uses_available_large_url(self):
+        webview = Obj(text_embedded_images={"9": {"urls": {"large": "https://i.pximg.net/upload-large.jpg"}}})
+        api = FakeApi()
+        api.illust_detail = lambda image_id: Obj(illust=Obj(meta_pages=[], meta_single_page=None,
+                                                              image_urls=Obj(large="https://i.pximg.net/illust-large.jpg")))
+        with patch.object(worker.requests, "get") as get:
+            images = worker.embedded_images(api, "one", 42, webview,
+                                            "[uploadedimage:9] [pixivimage:123]")
+        self.assertEqual("https://i.pximg.net/upload-large.jpg", images["[uploadedimage:9]"])
+        self.assertEqual("https://i.pximg.net/illust-large.jpg", images["[pixivimage:123]"])
+        get.assert_not_called()
+
+    def test_uploaded_image_retries_ajax_when_webview_entry_is_incomplete(self):
+        response = Obj(raise_for_status=lambda: None, json=lambda: {
+            "body": {"textEmbeddedImages": {"9": {"urls": {"large": "https://i.pximg.net/from-ajax.jpg"}}}}})
+        with patch.object(worker.requests, "get", return_value=response) as get:
+            images = worker.embedded_images(FakeApi(), "one", 42,
+                                            Obj(text_embedded_images={"9": {"urls": {}}}), "[uploadedimage:9]")
+        self.assertEqual("https://i.pximg.net/from-ajax.jpg", images["[uploadedimage:9]"])
+        get.assert_called_once()
+
     def test_lookup_novel_by_id_only_returns_metadata(self):
         with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
             result = worker.lookup_pixiv_novel({"novel_id": 29769317, "refresh_token": "one"})

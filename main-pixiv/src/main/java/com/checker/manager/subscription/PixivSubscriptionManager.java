@@ -91,6 +91,7 @@ public class PixivSubscriptionManager {
     }
     public void status(long id, long novelId, String status) { items.status(id, novelId, status); }
     public void statusByNovel(long novelId, String status) { items.statusByNovel(novelId, status); }
+    public void statusBySeries(long seriesId, String status) { items.statusBySeries(seriesId, status); }
     public List<PixivSubscriptionItem> items(long id) { get(id); return items.list(id); }
     public boolean hasPending(long id) { return items.pendingCount(id) > 0; }
     public boolean isImporting(long id) { return items.importingCount(id) > 0; }

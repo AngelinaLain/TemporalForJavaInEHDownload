@@ -142,8 +142,14 @@ public class PixivSubscriptionService {
             startImport(subscription, firstNovel, subscription.getSeriesId());
     }
     private void startImport(PixivSubscription subscription, long novelId, Long seriesId) {
-        novels.importNovel(novelId, seriesId, subscription.getCollectionId(),
-                seriesId == null ? "MERGED" : subscription.getSeriesImportMode());
-        subscriptions.status(subscription.getId(), novelId, "IMPORTING");
+        if (seriesId != null) subscriptions.statusBySeries(seriesId, "IMPORTING");
+        try {
+            novels.importNovel(novelId, seriesId, subscription.getCollectionId(),
+                    seriesId == null ? "MERGED" : subscription.getSeriesImportMode());
+            if (seriesId == null) subscriptions.status(subscription.getId(), novelId, "IMPORTING");
+        } catch (RuntimeException failure) {
+            if (seriesId != null) subscriptions.statusBySeries(seriesId, "FAILED");
+            throw failure;
+        }
     }
 }

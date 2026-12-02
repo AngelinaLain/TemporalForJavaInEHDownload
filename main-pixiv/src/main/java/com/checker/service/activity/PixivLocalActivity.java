@@ -25,6 +25,7 @@ public interface PixivLocalActivity {
     @ActivityMethod void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId,
                                   Long collectionId, String komgaCollectionId);
     @ActivityMethod void failed(long novelId, String message);
+    @ActivityMethod void failedSeries(long seriesId);
 
     record Selection(long accountId, String refreshToken) {
         public Selection(PixivAccountManager.Selection source) { this(source.accountId(), source.refreshToken()); }

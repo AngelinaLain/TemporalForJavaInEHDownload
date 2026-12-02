@@ -66,4 +66,5 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
         novels.imported(items, path, bookId);
     }
     @Override public void failed(long novelId, String error) { novels.failed(novelId, error); }
+    @Override public void failedSeries(long seriesId) { novels.failedSeries(seriesId); }
 }

@@ -104,4 +104,6 @@ public class PixivNovelManager {
         event(novelId, "FAILED", error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)));
         subscriptionItems.statusByNovel(novelId, "FAILED");
     }
+
+    public void failedSeries(long seriesId) { subscriptionItems.statusBySeries(seriesId, "FAILED"); }
 }

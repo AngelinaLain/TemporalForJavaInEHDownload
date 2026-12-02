@@ -108,9 +108,13 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             local.imported(novels, result.path(), result.bookId(), collectionId, result.komgaCollectionId());
             return result.path();
         } catch (RuntimeException e) {
-            String message = e instanceof ActivityFailure ? "Pixiv activity failed" :
+            String message = e instanceof ActivityFailure failure &&
+                    failure.getCause() instanceof ApplicationFailure app &&
+                    "InvalidNovelMetadataException".equals(app.getType())
+                    ? app.getOriginalMessage() : e instanceof ActivityFailure ? "Pixiv activity failed" :
                     e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             if (!allChaptersImported) {
+                if (seriesId != null) local.failedSeries(seriesId);
                 if (!importedIds.contains(novelId)) local.failed(novelId, message);
                 for (PixivCrawlActivity.Novel novel : novels)
                     if (novel.novelId() != novelId && !importedIds.contains(novel.novelId())) local.failed(novel.novelId(), message);

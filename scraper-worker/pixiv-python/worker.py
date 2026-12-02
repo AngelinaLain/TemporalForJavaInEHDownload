@@ -138,6 +138,17 @@ def metadata(novel: Any, content: str | None = None, order: int | None = None) -
 IMAGE_MARKER = re.compile(r"\[(uploadedimage|pixivimage):(\d+)(?:-(\d+))?\]")
 
 
+def first_image_url(*candidates: Any) -> str | None:
+    return next((url for url in candidates if isinstance(url, str) and url.startswith("https://")), None)
+
+
+def uploaded_image_url(images: Any, image_id: str) -> str | None:
+    item = field(images, image_id)
+    urls = field(item, "urls")
+    return first_image_url(field(urls, "original"), field(urls, "large"),
+                           field(urls, "medium"), field(item, "url"))
+
+
 def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: str) -> dict[str, str]:
     """Resolve only markers used by this chapter; binary image data stays out of Temporal payloads."""
     markers = list(dict.fromkeys(IMAGE_MARKER.findall(content)))
@@ -145,20 +156,23 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
         raise ApplicationError("Too many embedded images", type="InvalidNovelMetadataException", non_retryable=True)
     result: dict[str, str] = {}
     uploaded = field(webview, "text_embedded_images", field(webview, "textEmbeddedImages"))
-    if any(kind == "uploadedimage" for kind, _, _ in markers) and not uploaded:
-        proxy = clients.proxy
-        response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
-                                headers={"Referer": "https://www.pixiv.net/",
-                                         "User-Agent": "Mozilla/5.0"},
-                                proxies={"https": proxy} if proxy else None, timeout=30)
-        response.raise_for_status()
-        payload = response.json()
-        uploaded = field(field(payload, "body"), "textEmbeddedImages")
+    ajax_uploaded = None
+    ajax_fetched = False
     for kind, image_id, page in markers:
         marker = f"[{kind}:{image_id}{'-' + page if page else ''}]"
         if kind == "uploadedimage":
-            item = field(uploaded, image_id)
-            url = field(field(item, "urls"), "original")
+            url = uploaded_image_url(uploaded, image_id)
+            if not url:
+                if not ajax_fetched:
+                    proxy = clients.proxy
+                    response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
+                                            headers={"Referer": "https://www.pixiv.net/",
+                                                     "User-Agent": "Mozilla/5.0"},
+                                            proxies={"https": proxy} if proxy else None, timeout=30)
+                    response.raise_for_status()
+                    ajax_uploaded = field(field(response.json(), "body"), "textEmbeddedImages")
+                    ajax_fetched = True
+                url = uploaded_image_url(ajax_uploaded, image_id)
         else:
             detail = call(api, "illust_detail", image_id, refresh_token=token)
             illustration = field(detail, "illust", detail)
@@ -166,10 +180,18 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
             index = int(page or "1") - 1
             if index < 0 or (pages and index >= len(pages)):
                 raise ApplicationError("Invalid illustration page", type="InvalidNovelMetadataException", non_retryable=True)
-            url = (field(field(pages[index], "image_urls"), "original") if pages else
-                   field(field(illustration, "meta_single_page"), "original_image_url"))
-        if not isinstance(url, str) or not url.startswith("https://"):
-            raise ApplicationError("Embedded image URL missing", type="InvalidNovelMetadataException", non_retryable=True)
+            if pages:
+                page_urls = field(pages[index], "image_urls")
+                url = first_image_url(field(page_urls, "original"), field(page_urls, "large"),
+                                      field(page_urls, "medium"))
+            else:
+                image_urls = field(illustration, "image_urls")
+                url = first_image_url(field(field(illustration, "meta_single_page"), "original_image_url"),
+                                      field(image_urls, "original"), field(image_urls, "large"),
+                                      field(image_urls, "medium"))
+        if not url:
+            raise ApplicationError(f"Embedded image URL missing for novel {novel_id} {marker}",
+                                   type="InvalidNovelMetadataException", non_retryable=True)
         result[marker] = url
     return result
 

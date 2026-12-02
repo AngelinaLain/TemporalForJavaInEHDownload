@@ -24,6 +24,10 @@ public interface PixivSubscriptionItemMapper {
     @Update("UPDATE pixiv_subscription_items SET status=#{status} WHERE novel_id=#{novelId}")
     int statusByNovel(@Param("novelId") long novelId, @Param("status") String status);
 
+    @Update("UPDATE pixiv_subscription_items SET status=#{status} WHERE series_id=#{seriesId} " +
+            "AND status IN ('DISCOVERED','IMPORTING','FAILED')")
+    int statusBySeries(@Param("seriesId") long seriesId, @Param("status") String status);
+
     @Select("SELECT * FROM pixiv_subscription_items WHERE subscription_id=#{subscriptionId} " +
             "ORDER BY discovered_at DESC LIMIT 200")
     List<PixivSubscriptionItem> list(@Param("subscriptionId") long subscriptionId);
