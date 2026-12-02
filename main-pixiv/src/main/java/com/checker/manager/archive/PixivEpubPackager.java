@@ -64,7 +64,7 @@ public class PixivEpubPackager {
                 while (marker.find()) {
                     String key = marker.group();
                     String url = novel.embeddedImages() == null ? null : novel.embeddedImages().get(key);
-                    if (url == null) throw new IOException("Unresolved Pixiv image " + key);
+                    if (url == null) continue;
                     Image image = images.get(url);
                     if (image == null) {
                         if (images.size() >= 200) throw new IOException("Too many embedded images in EPUB");
@@ -134,8 +134,9 @@ public class PixivEpubPackager {
             while (marker.find()) {
                 if (marker.start() > start) out.append("<p>").append(escape(line.substring(start, marker.start()))).append("</p>");
                 String name = images.get(marker.group());
-                if (name == null) throw new IllegalStateException("Image missing from EPUB manifest");
-                out.append("<div><img src=\"").append(escape(name)).append("\" alt=\"Pixiv illustration\" /></div>");
+                if (name == null) out.append("<p>Pixiv 图片暂不可用：").append(escape(marker.group())).append("</p>");
+                else out.append("<div><img src=\"").append(escape(name))
+                        .append("\" alt=\"Pixiv illustration\" /></div>");
                 start = marker.end();
             }
             if (start < line.length()) out.append("<p>").append(escape(line.substring(start))).append("</p>");

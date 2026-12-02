@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import logging
 import os
 import re
 import requests
@@ -190,8 +191,8 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
                                       field(image_urls, "original"), field(image_urls, "large"),
                                       field(image_urls, "medium"))
         if not url:
-            raise ApplicationError(f"Embedded image URL missing for novel {novel_id} {marker}",
-                                   type="InvalidNovelMetadataException", non_retryable=True)
+            logging.getLogger(__name__).warning("Pixiv novel %s has no URL for embedded image %s", novel_id, marker)
+            continue
         result[marker] = url
     return result
 

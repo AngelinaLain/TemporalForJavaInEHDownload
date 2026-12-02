@@ -60,11 +60,14 @@ class PixivEpubPackagerTest {
     }
 
     @Test
-    void refusesToArchiveAnUnresolvedIllustration() {
+    void keepsChapterReadableWhenPixivImageIsUnavailable() throws Exception {
         PixivCrawlActivity.Novel novel = new PixivCrawlActivity.Novel(43, "Broken", "1", "Author",
                 List.of(), "", null, null, "[uploadedimage:7]", null);
-        assertThrows(java.io.IOException.class,
-                () -> new PixivEpubPackager().packageBook(List.of(novel), "Broken", null, null));
+        Path epub = new PixivEpubPackager().packageBook(List.of(novel), "Broken", null, null);
+        try (ZipFile zip = new ZipFile(epub.toFile())) {
+            assertTrue(content(zip, "OEBPS/chapter-0001.xhtml")
+                    .contains("Pixiv 图片暂不可用：[uploadedimage:7]"));
+        } finally { Files.deleteIfExists(epub); }
     }
 
     private static String content(ZipFile zip, String name) throws Exception {

@@ -122,6 +122,16 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("https://i.pximg.net/from-ajax.jpg", images["[uploadedimage:9]"])
         get.assert_called_once()
 
+    def test_missing_uploaded_image_does_not_block_other_novel_content(self):
+        response = Obj(raise_for_status=lambda: None, json=lambda: {
+            "body": {"textEmbeddedImages": None}})
+        with patch.object(worker.requests, "get", return_value=response):
+            with self.assertLogs("worker", level="WARNING") as logs:
+                images = worker.embedded_images(FakeApi(), "one", 24225030, Obj(),
+                                                "Text [uploadedimage:20350050] continues")
+        self.assertEqual({}, images)
+        self.assertIn("24225030", logs.output[0])
+
     def test_lookup_novel_by_id_only_returns_metadata(self):
         with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)):
             result = worker.lookup_pixiv_novel({"novel_id": 29769317, "refresh_token": "one"})
