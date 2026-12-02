@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @TableName("pixiv_novels")
@@ -33,4 +34,6 @@ public class PixivNovel {
     private String sourceUrl;
     @TableField(exist = false)
     private String komgaUrl;
+    @TableField(exist = false)
+    private List<String> collectionNames;
 }

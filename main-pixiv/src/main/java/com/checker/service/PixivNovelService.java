@@ -30,7 +30,10 @@ public class PixivNovelService {
     }
     public List<PixivNovel> list(int limit) { return links.addAll(novels.list(limit)); }
     public List<PixivNovel> gallery(int page, int size, String keyword) {
-        return links.addAll(novels.gallery(page, size, keyword));
+        List<PixivNovel> rows = links.addAll(novels.gallery(page, size, keyword));
+        var memberships = collections.memberships(rows.stream().map(PixivNovel::getNovelId).toList());
+        rows.forEach(row -> row.setCollectionNames(memberships.getOrDefault(row.getNovelId(), List.of())));
+        return rows;
     }
     public List<ImportEvent> events(long id) { return novels.events(id); }
     public PixivNovel get(long id) { return links.add(novels.get(id)); }

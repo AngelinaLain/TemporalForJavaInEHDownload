@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 @Service
 public class PixivCollectionService {
@@ -50,10 +52,21 @@ public class PixivCollectionService {
         PixivCollection collection = collections.get(id);
         if (novelIds == null || novelIds.isEmpty() || novelIds.size() > 100)
             throw new IllegalArgumentException("Select 1–100 novels");
-        for (Long novelId : novelIds.stream().distinct().toList()) {
+        List<Long> uniqueIds = novelIds.stream().distinct().toList();
+        if (uniqueIds.stream().anyMatch(novelId -> novelId == null || novelId <= 0))
+            throw new IllegalArgumentException("Invalid Pixiv novel ID");
+        Map<Long, List<String>> memberships = collections.memberships(uniqueIds);
+        Map<Long, PixivNovel> selected = new LinkedHashMap<>();
+        for (Long novelId : uniqueIds) {
+            List<String> current = memberships.getOrDefault(novelId, List.of());
+            if (!current.isEmpty()) throw new IllegalArgumentException(
+                    "Novel is already in a collection: " + novelId + " (" + String.join(", ", current) + ")");
             PixivNovel novel = novels.get(novelId);
             if (novel == null || !"IMPORTED".equals(novel.getStatus()) || novel.getKomgaBookId() == null)
                 throw new IllegalArgumentException("Novel is not imported: " + novelId);
+            selected.put(novelId, novel);
+        }
+        for (PixivNovel novel : selected.values()) {
             String komgaId = komga.ensureCollectionMembership(collection.getName(), novel.getKomgaBookId(), libraryId);
             collections.addExisting(id, novel, komgaId);
         }

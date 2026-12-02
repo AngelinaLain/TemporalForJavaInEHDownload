@@ -9,8 +9,9 @@
         <el-table-column prop="title" label="标题" min-width="260" />
         <el-table-column prop="authorName" label="作者" min-width="140" />
         <el-table-column label="系列" min-width="150"><template #default="{ row }">{{ row.seriesTitle || (row.seriesId ? `系列 #${row.seriesId}` : '单篇') }}</template></el-table-column>
+        <el-table-column label="所属合集" min-width="150"><template #default="{ row }">{{ row.collectionNames?.length ? row.collectionNames.join('、') : '—' }}</template></el-table-column>
         <el-table-column label="更新时间" width="170"><template #default="{ row }">{{ formatDate(row.updatedAt) }}</template></el-table-column>
-        <el-table-column label="操作" width="170" fixed="right"><template #default="{ row }"><el-button size="small" @click="showDetail(row)">详情</el-button><el-button size="small" type="primary" @click="assign(row)">加入合集</el-button></template></el-table-column>
+        <el-table-column label="操作" width="170" fixed="right"><template #default="{ row }"><el-button size="small" @click="showDetail(row)">详情</el-button><el-button v-if="!row.collectionNames?.length" size="small" type="primary" @click="assign(row)">加入合集</el-button></template></el-table-column>
       </el-table>
       <div class="pager"><el-button :disabled="page === 1 || loading" @click="page--; load()">上一页</el-button><span>第 {{ page }} 页</span><el-button :disabled="records.length < size || loading" @click="page++; load()">下一页</el-button></div>
     </el-card>
@@ -18,6 +19,7 @@
       <el-descriptions v-if="selected" :column="1" border>
         <el-descriptions-item label="标题">{{ selected.title }}</el-descriptions-item>
         <el-descriptions-item label="作者">{{ selected.authorName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="所属合集">{{ selected.collectionNames?.length ? selected.collectionNames.join('、') : '—' }}</el-descriptions-item>
         <el-descriptions-item label="标签"><el-tag v-for="tag in parseTags(selected.tags)" :key="tag" class="tag">{{ tag }}</el-tag><span v-if="!parseTags(selected.tags).length">—</span></el-descriptions-item>
         <el-descriptions-item label="描述">{{ selected.caption || '—' }}</el-descriptions-item>
         <el-descriptions-item label="归档路径">{{ selected.archivePath || '—' }}</el-descriptions-item>
@@ -45,8 +47,8 @@ function parseTags(raw) { try { const tags = JSON.parse(raw || '[]'); return Arr
 async function load() { loading.value = true; try { records.value = (await pixiv.listGallery(page.value, size, keyword.value)).data || [] } finally { loading.value = false } }
 function search() { page.value = 1; void load() }
 function showDetail(row) { selected.value = row; detailOpen.value = true }
-async function assign(row) { assigningNovelId.value = row.novelId; selectedCollectionId.value = null; collections.value = (await pixiv.listCollections()).data || []; collectionDialog.value = true }
-async function saveAssignment() { assigning.value = true; try { await pixiv.addCollectionBooks(selectedCollectionId.value, [assigningNovelId.value]); collectionDialog.value = false; ElMessage.success('已加入小说合集') } finally { assigning.value = false } }
+async function assign(row) { if (row.collectionNames?.length) return ElMessage.warning('该小说已在合集中'); assigningNovelId.value = row.novelId; selectedCollectionId.value = null; collections.value = (await pixiv.listCollections()).data || []; collectionDialog.value = true }
+async function saveAssignment() { assigning.value = true; try { await pixiv.addCollectionBooks(selectedCollectionId.value, [assigningNovelId.value]); collectionDialog.value = false; ElMessage.success('已加入小说合集'); await load() } finally { assigning.value = false } }
 onMounted(load)
 </script>
 
