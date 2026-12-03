@@ -13,7 +13,7 @@ import java.time.Duration;
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivVerifyWorkflowImpl implements PixivVerifyWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
-            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(2))
+            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(30))
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
     private final com.checker.service.activity.PixivLocalActivity local = Workflow.newActivityStub(
             com.checker.service.activity.PixivLocalActivity.class,

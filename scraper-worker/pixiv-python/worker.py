@@ -9,8 +9,11 @@ import logging
 import os
 import re
 import requests
+import redis
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse, urlunparse
 
@@ -21,11 +24,16 @@ from temporalio.converter import default
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 from payload_codec import PixivPayloadCodec
+from traffic_control import TrafficController
 
 TASK_QUEUE = "pixiv-crawl-queue"
 TOKEN_LIFETIME_SECONDS = 55 * 60
-RATE_LIMIT = 0.2
-MAX_CONCURRENT = 1
+WORKER_CAPACITY = 8
+controls: TrafficController | None = None
+
+
+def request_slot():
+    return controls.request() if controls else nullcontext()
 
 
 def field(value: Any, name: str, default: Any = None) -> Any:
@@ -73,10 +81,15 @@ class PixivClientManager:
         self.proxy = proxy
         self.api_factory = api_factory
         self.cache: dict[str, tuple[Any, float, str, str]] = {}
+        self.lock = threading.RLock()
 
     def get(self, refresh_token: str) -> tuple[Any, str, str]:
         if not refresh_token:
             raise ApplicationError("Missing refresh token", type="TokenExpiredException", non_retryable=True)
+        with self.lock:
+            return self._get_locked(refresh_token)
+
+    def _get_locked(self, refresh_token: str) -> tuple[Any, str, str]:
         key = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
         now = time.monotonic()
         cached = self.cache.get(key)
@@ -85,7 +98,8 @@ class PixivClientManager:
         kwargs = {"proxies": {"http": self.proxy, "https": self.proxy}} if self.proxy else {}
         api = self.api_factory(**kwargs)
         try:
-            result = api.auth(refresh_token=refresh_token)
+            with request_slot():
+                result = api.auth(refresh_token=refresh_token)
             user = field(field(result, "response"), "user")
             user_id = str(field(user, "id", field(api, "user_id", "")))
             user_name = str(field(user, "name", ""))
@@ -99,7 +113,8 @@ class PixivClientManager:
         return api, user_id, user_name
 
     def invalidate(self, refresh_token: str) -> None:
-        self.cache.pop(hashlib.sha256(refresh_token.encode("utf-8")).hexdigest(), None)
+        with self.lock:
+            self.cache.pop(hashlib.sha256(refresh_token.encode("utf-8")).hexdigest(), None)
 
 
 clients = PixivClientManager(os.getenv("PIXIV_PROXY"), proxy_user=os.getenv("PIXIV_PROXY_USERNAME"),
@@ -108,7 +123,8 @@ clients = PixivClientManager(os.getenv("PIXIV_PROXY"), proxy_user=os.getenv("PIX
 
 def call(api: Any, operation: str, *args: Any, refresh_token: str, **kwargs: Any) -> Any:
     try:
-        return getattr(api, operation)(*args, **kwargs)
+        with request_slot():
+            return getattr(api, operation)(*args, **kwargs)
     except Exception as error:
         failure = classify(error)
         if failure.type == "TokenExpiredException":
@@ -166,11 +182,15 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
             if not url:
                 if not ajax_fetched:
                     proxy = clients.proxy
-                    response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
-                                            headers={"Referer": "https://www.pixiv.net/",
-                                                     "User-Agent": "Mozilla/5.0"},
-                                            proxies={"https": proxy} if proxy else None, timeout=30)
-                    response.raise_for_status()
+                    try:
+                        with request_slot():
+                            response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
+                                                    headers={"Referer": "https://www.pixiv.net/",
+                                                             "User-Agent": "Mozilla/5.0"},
+                                                    proxies={"https": proxy} if proxy else None, timeout=30)
+                            response.raise_for_status()
+                    except Exception as error:
+                        raise classify(error) from None
                     ajax_uploaded = field(field(response.json(), "body"), "textEmbeddedImages")
                     ajax_fetched = True
                 url = uploaded_image_url(ajax_uploaded, image_id)
@@ -309,19 +329,22 @@ def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
 
 
 async def main() -> None:
+    global controls
     address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
     master_key = os.getenv("AI_CONFIG_MASTER_KEY", "")
     client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
                                   data_converter=dataclasses.replace(default(), payload_codec=PixivPayloadCodec(master_key)))
-    # pixivpy3 is synchronous; one executor thread and one activity slot enforce serial requests.
-    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT) as executor:
+    redis_client = redis.Redis(host=os.getenv("REDIS_HOST", "redis"), port=int(os.getenv("REDIS_PORT", "6379")),
+                               db=int(os.getenv("REDIS_DB", "0")), password=os.getenv("REDIS_PASSWORD") or None,
+                               socket_connect_timeout=3, socket_timeout=3)
+    controls = TrafficController(redis_client)
+    # Pixiv calls remain synchronous; the live limiter governs outbound requests.
+    with ThreadPoolExecutor(max_workers=WORKER_CAPACITY) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,
                                     fetch_pixiv_series, fetch_pixiv_novel, lookup_pixiv_novel],
                         activity_executor=executor,
-                        max_concurrent_activities=MAX_CONCURRENT,
-                        max_task_queue_activities_per_second=RATE_LIMIT,
-                        max_activities_per_second=RATE_LIMIT)
+                        max_concurrent_activities=WORKER_CAPACITY)
         await worker.run()
 
 

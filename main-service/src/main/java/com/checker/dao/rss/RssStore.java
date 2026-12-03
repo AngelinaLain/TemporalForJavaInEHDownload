@@ -79,7 +79,7 @@ public class RssStore {
                 db.update("UPDATE rss_subscription SET config_json=?,enabled=?,auto_download=?,next_poll_at=? WHERE id=?", encode(request), request.isEnabled(), request.isAutoDownload(), now, id);
                 if (changed) db.update("UPDATE rss_subscription SET revision=revision+1,baseline_at=?,coverage_at=NULL,last_backfill_at=NULL,scan_cursor=NULL,scan_started_at=NULL,scan_before_at=NULL,scan_pages=0,last_error=NULL,error_count=0 WHERE id=?", baseline, id);
             }
-            // Keep the subscription-before-collection lock order used by RSS assignment.
+            // 保持RSS分配使用的收集前订阅锁顺序。
             if (request.isCollectionEnabled()) {
                 var names = db.queryForList("SELECT name FROM eh_gallery_collections WHERE id=? FOR UPDATE", String.class, request.getCollectionId());
                 if (names.isEmpty()) throw new IllegalArgumentException("所选画廊合集已不存在，请重新选择或新建");
@@ -115,7 +115,7 @@ public class RssStore {
     }
     public int record(Snapshot s, List<RssSearchItem> items) {
         return tx.execute(status -> {
-            // Lock and recheck revision so an old workflow cannot overwrite a newly edited subscription.
+            // L锁定并重新检查修订，以便旧工作流不能覆盖新编辑的订阅。
             var current = db.query("SELECT revision,enabled,deleted FROM rss_subscription WHERE id=? FOR UPDATE", ROW, s.id());
             if (current.isEmpty() || number(current.get(0),"revision") != s.revision() || !Boolean.TRUE.equals(current.get(0).get("enabled")) || Boolean.TRUE.equals(current.get(0).get("deleted"))) return 0;
             int inserted = 0; long now = System.currentTimeMillis();

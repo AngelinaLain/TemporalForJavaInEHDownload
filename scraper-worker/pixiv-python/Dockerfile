@@ -4,6 +4,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade -r requirements.txt
 COPY worker.py .
 COPY payload_codec.py .
+COPY traffic_control.py .
 RUN useradd --system --uid 10001 pixiv
 USER pixiv
 ENTRYPOINT ["python", "-u", "worker.py"]
