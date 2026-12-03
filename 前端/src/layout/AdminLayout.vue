@@ -72,7 +72,8 @@ const pixivNavigation = [
   item('/pixiv-collections', '小说合集', Collection),
   item('/pixiv-library', '小说入库', Reading),
   item('/pixiv-subscriptions', '小说订阅', Connection),
-  item('/pixiv-accounts', '账号池', User)
+  item('/pixiv-accounts', '账号池', User),
+  item('/pixiv-traffic', '流量控制', Operation)
 ]
 const navigation = [
   { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/tag-network', '关系图谱', Share)] },

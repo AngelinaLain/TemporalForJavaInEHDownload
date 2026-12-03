@@ -16,6 +16,8 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 
 All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. Novel endpoints include `GET /api/pixiv/novels/gallery?page=1&size=50&keyword=...` for imported books, `GET /api/pixiv/novels/{id}/events` for import history, `GET /api/pixiv/novels`, `GET /api/pixiv/novels/{id}`, search, and import. Collection books expose tags, caption, author, Pixiv source URL, and Komga book URL. Account responses never include refresh tokens.
 
+`GET/PUT /api/pixiv/traffic-settings` reads and saves the worker's request limit (1–600 requests per minute) and concurrent request limit (1–8) in Redis. Defaults are 12 per minute and 1 concurrent request. The Python worker refreshes these settings every two seconds; its Redis database and credentials must match `main-pixiv`.
+
 ## Temporal data protection
 
 The specified Java/Python activity contract sends `refresh_token` and fetched novel bodies as Temporal payloads. Temporal history therefore contains sensitive token and content data even though MySQL token storage is encrypted. Restrict Temporal namespace and persistence access; configure a shared Java/Python payload codec before using a shared or externally managed Temporal cluster. History payload encryption is not supplied by this module alone because it must be configured on both worker runtimes.

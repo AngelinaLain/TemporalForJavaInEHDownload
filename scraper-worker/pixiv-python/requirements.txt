@@ -1,3 +1,4 @@
 temporalio==1.37.0
 pixivpy3>=3.7.5,<4
 cryptography>=43,<47
+redis>=5,<7

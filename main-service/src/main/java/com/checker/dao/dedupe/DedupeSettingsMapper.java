@@ -25,7 +25,9 @@ public interface DedupeSettingsMapper {
     })
     DedupeSettings current();
 
-    /** 一条语句整体替换设置，避免调用方读到一半新参数、一半旧参数。 */
+    /**
+     * 一条语句整体替换设置，避免调用方读到一半新参数、一半旧参数。
+     * */
     @Insert("INSERT INTO eh_dedupe_settings (id, review_score, auto_match_score, title_similarity_percent, "
             + "visual_page_distance, visual_min_matched_pages, visual_min_coverage, visual_quality_delta) "
             + "VALUES (1, #{settings.reviewScore}, #{settings.autoMatchScore}, #{settings.titleSimilarityPercent}, "

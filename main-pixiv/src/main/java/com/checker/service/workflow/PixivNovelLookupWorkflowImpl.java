@@ -15,7 +15,7 @@ import java.time.Duration;
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivNovelLookupWorkflowImpl implements PixivNovelLookupWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
-            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(2))
+            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE).setStartToCloseTimeout(Duration.ofMinutes(30))
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
     private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,
             ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(30)).build());

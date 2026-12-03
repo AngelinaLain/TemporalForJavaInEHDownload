@@ -17,12 +17,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
-/** Keeps crawl requests serialized by the Python queue, and switches accounts only between activities. */
+/** Switches accounts only between crawl activities. */
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivImportWorkflowImpl implements PixivImportWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
             ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE)
-                    .setStartToCloseTimeout(Duration.ofMinutes(3))
+                    .setStartToCloseTimeout(Duration.ofMinutes(30))
                     // Account change is a workflow decision; do not retry the same token in an activity.
                     .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
     private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,

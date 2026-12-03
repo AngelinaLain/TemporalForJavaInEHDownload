@@ -1,18 +1,21 @@
 import api from '../../api'
 
 const root = '/pixiv'
+const crawlTimeout = 30 * 60 * 1000
 
 export const listAccounts = () => api.get(`${root}/accounts`)
 export const updateAccount = (id, payload) => api.put(`${root}/accounts/${id}`, payload)
 export const deleteAccount = id => api.delete(`${root}/accounts/${id}`)
-export const verifyAccount = id => api.post(`${root}/accounts/${id}/verify`, null, { timeout: 180000 })
+export const verifyAccount = id => api.post(`${root}/accounts/${id}/verify`, null, { timeout: crawlTimeout })
 export const startAccountLogin = payload => api.post(`${root}/accounts/oauth/start`, payload)
 export const completeAccountLogin = payload => api.post(`${root}/accounts/oauth/complete`, payload, { timeout: 45000 })
+export const getTrafficSettings = () => api.get(`${root}/traffic-settings`)
+export const updateTrafficSettings = settings => api.put(`${root}/traffic-settings`, settings)
 
-export const searchNovels = filters => api.post(`${root}/novels/search`, filters, { timeout: 180000 })
-export const lookupNovel = id => api.get(`${root}/novels/lookup/novel/${id}`, { timeout: 180000 })
+export const searchNovels = filters => api.post(`${root}/novels/search`, filters, { timeout: crawlTimeout })
+export const lookupNovel = id => api.get(`${root}/novels/lookup/novel/${id}`, { timeout: crawlTimeout })
 export const lookupSeries = (id, lastOrder) => api.get(`${root}/novels/lookup/series/${id}`, {
-  params: lastOrder == null ? undefined : { lastOrder }, timeout: 180000
+  params: lastOrder == null ? undefined : { lastOrder }, timeout: crawlTimeout
 })
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
 export const listGallery = (page = 1, size = 50, keyword = '') => api.get(`${root}/novels/gallery`, { params: { page, size, keyword } })
@@ -32,5 +35,5 @@ export const listSubscriptions = () => api.get(`${root}/subscriptions`)
 export const createSubscription = payload => api.post(`${root}/subscriptions`, payload)
 export const updateSubscription = (id, payload) => api.put(`${root}/subscriptions/${id}`, payload)
 export const deleteSubscription = id => api.delete(`${root}/subscriptions/${id}`)
-export const pollSubscription = id => api.post(`${root}/subscriptions/${id}/poll`, null, { timeout: 180000 })
+export const pollSubscription = id => api.post(`${root}/subscriptions/${id}/poll`, null, { timeout: crawlTimeout })
 export const subscriptionItems = id => api.get(`${root}/subscriptions/${id}/items`)

@@ -46,6 +46,12 @@ const routes = [
         meta: { title: 'Pixiv 账号池' }
       },
       {
+        path: 'pixiv-traffic',
+        name: 'PixivTraffic',
+        component: () => import('../features/pixiv/pages/PixivTraffic.vue'),
+        meta: { title: 'Pixiv 流量控制' }
+      },
+      {
         path: 'collections',
         name: 'Collections',
         component: () => import('../features/collections/pages/Collections.vue'),
