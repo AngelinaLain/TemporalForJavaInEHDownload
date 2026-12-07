@@ -14,6 +14,9 @@ public class NetworkConfig {
 
     /**
      * 创建支持服务发现的请求客户端；配置了 AI 内部令牌时，统一加入请求头供下游服务验证。
+     *
+     * @param aiInternalToken 调用 AI 服务时附带的内部访问令牌，为空表示不附加该请求头
+     * @return 支持按服务名发起请求的客户端
      */
     @Bean
     @LoadBalanced // 允许使用注册中心里的服务名发起请求，由服务发现机制选择实际地址。

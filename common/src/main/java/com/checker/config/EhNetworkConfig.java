@@ -41,6 +41,8 @@ public class EhNetworkConfig {
 
         /**
          * 按源站要求拼接当前账号的 Cookie 请求头。
+         *
+         * @return 可直接写入 HTTP {@code Cookie} 请求头的账号凭据字符串
          */
         public String getFullCookieString() {
             return String.format("ipb_member_id=%s; ipb_pass_hash=%s; sk=%s; star=%s;",
@@ -49,6 +51,8 @@ public class EhNetworkConfig {
 
         /**
          * 检查该账号或代理是否具备参与请求所需的基本配置。
+         *
+         * @return member_id、pass_hash、sk 和 star 均非空时为 {@code true}
          */
         public boolean isConfigured() {
             return memberId != null && !memberId.isBlank()
@@ -69,6 +73,8 @@ public class EhNetworkConfig {
 
         /**
          * 把代理类型、地址和认证信息拼成代理连接地址，供网络客户端使用。
+         *
+         * @return 形如 {@code type://user:password@host:port} 的代理连接地址
          */
         public String getProxyUrl() {
             return String.format("%s://%s:%s@%s:%d", type, username, password, host, port);
@@ -76,6 +82,8 @@ public class EhNetworkConfig {
 
         /**
          * 检查该账号或代理是否具备参与请求所需的基本配置。
+         *
+         * @return 主机非空且端口已配置时为 {@code true}
          */
         public boolean isConfigured() {
             return host != null && !host.isBlank() && port != null;

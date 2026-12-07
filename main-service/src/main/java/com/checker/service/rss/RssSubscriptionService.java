@@ -21,6 +21,13 @@ public class RssSubscriptionService {
     private final RssFeedClient feedClient;
     private final RssRuntime runtime;
 
+    /**
+     * 注入 RSS 存储、抓取客户端与运行时组件。
+     *
+     * @param store      RSS 持久化存储
+     * @param feedClient RSS 订阅源抓取客户端
+     * @param runtime    RSS 调度运行时
+     */
     public RssSubscriptionService(RssStore store, RssFeedClient feedClient, RssRuntime runtime) {
         this.store = store;
         this.feedClient = feedClient;
@@ -29,6 +36,8 @@ public class RssSubscriptionService {
 
     /**
      * 读取全部未删除的订阅。
+     *
+     * @return 订阅列表
      */
     public List<Map<String, Object>> list() {
         return store.list();
@@ -36,6 +45,9 @@ public class RssSubscriptionService {
 
     /**
      * 新建订阅并返回订阅标识。
+     *
+     * @param request 订阅请求
+     * @return 订阅标识
      */
     public String create(RssSubscriptionRequest request) {
         return store.save(null, request);
@@ -43,6 +55,10 @@ public class RssSubscriptionService {
 
     /**
      * 更新已有订阅并返回订阅标识。
+     *
+     * @param id 订阅 ID
+     * @param request 订阅请求
+     * @return 订阅标识
      */
     public String update(String id, RssSubscriptionRequest request) {
         return store.save(id, request);
@@ -50,6 +66,8 @@ public class RssSubscriptionService {
 
     /**
      * 逻辑删除订阅。
+     *
+     * @param id 订阅 ID
      */
     public void delete(String id) {
         store.delete(id);
@@ -57,6 +75,9 @@ public class RssSubscriptionService {
 
     /**
      * 启用或暂停订阅。
+     *
+     * @param id 订阅 ID
+     * @param enabled 是否启用
      */
     public void enable(String id, boolean enabled) {
         store.enable(id, enabled);
@@ -64,6 +85,8 @@ public class RssSubscriptionService {
 
     /**
      * 立即触发一次订阅轮询，并按其当前修订号启动扫描。
+     *
+     * @param id 订阅 ID
      */
     public void poll(String id) {
         store.requestPoll(id);
@@ -76,6 +99,8 @@ public class RssSubscriptionService {
 
     /**
      * 重试订阅下失败的下载任务。
+     *
+     * @param id 订阅 ID
      */
     public void retry(String id) {
         store.retry(id);
@@ -83,6 +108,11 @@ public class RssSubscriptionService {
 
     /**
      * 分页读取订阅下的抓取记录。
+     *
+     * @param id 订阅 ID
+     * @param page 页码
+     * @param size 每页数量
+     * @return 抓取记录分页结果
      */
     public Map<String, Object> items(String id, int page, int size) {
         return store.items(id, page, size);
@@ -90,6 +120,9 @@ public class RssSubscriptionService {
 
     /**
      * 读取订阅的最近轮询记录。
+     *
+     * @param id 订阅 ID
+     * @return 轮询记录
      */
     public List<Map<String, Object>> runs(String id) {
         return store.runs(id);
@@ -97,6 +130,9 @@ public class RssSubscriptionService {
 
     /**
      * 用给定的检索条件预览订阅结果，不落库。
+     *
+     * @param request 订阅请求
+     * @return 预览的检索结果
      */
     public List<RssSearchItem> preview(RssSubscriptionRequest request) {
         return feedClient.fetch(request.getSearchOptions());

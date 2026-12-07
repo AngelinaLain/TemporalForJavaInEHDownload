@@ -62,6 +62,21 @@ public class VisualEmbeddingReviewService {
     private final AiConfigurationService configurationService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 注入 AI 复核、嵌入、指纹、归档读取与序列化等依赖。
+     *
+     * @param jobMapper             AI 视觉复核任务映射器
+     * @param resultMapper          AI 视觉复核结果映射器
+     * @param embeddingMapper       画廊页嵌入映射器
+     * @param galleriesMapper       画廊映射器
+     * @param fingerprintService    视觉指纹服务
+     * @param fingerprintExtractor  归档视觉指纹提取器
+     * @param archiveReader         Synology 归档读取器
+     * @param sampleExtractor       归档取样图片提取器
+     * @param aiClient              AI 内部调用客户端
+     * @param configurationService  AI 配置服务
+     * @param objectMapper          JSON 序列化组件
+     */
     public VisualEmbeddingReviewService(AiVisualReviewJobMapper jobMapper,
                                         AiVisualReviewResultMapper resultMapper,
                                         GalleryPageEmbeddingMapper embeddingMapper,
@@ -86,7 +101,13 @@ public class VisualEmbeddingReviewService {
         this.objectMapper = objectMapper;
     }
 
-    /** 执行指定复核任务，统一记录运行状态、结果或失败原因。 */
+    /**
+     * 执行指定复核任务，统一记录运行状态、结果或失败原因。
+     *
+     * @param jobId 复核任务 ID
+     * @throws IllegalArgumentException 任务不存在时抛出
+     * @throws Exception 读取文件或调用模型失败时抛出
+     */
     public void execute(String jobId) throws Exception {
         AiVisualReviewJobEntity job = jobMapper.selectById(jobId);
         if (job == null) throw new IllegalArgumentException("视觉复核任务不存在");
@@ -388,7 +409,11 @@ public class VisualEmbeddingReviewService {
         return result;
     }
 
-    /** 保存结构化复核证据，供审核页面追溯模型与本地计算的判断。 */
+    /**
+     * 保存结构化复核证据，供审核页面追溯模型与本地计算的判断。
+     *
+     * @param result 复核结果记录
+     */
     @Transactional
     protected void saveResult(AiVisualReviewResultEntity result) {
         AiVisualReviewResultEntity existing = resultMapper.selectOne(
@@ -458,12 +483,40 @@ public class VisualEmbeddingReviewService {
         return value.length() <= limit ? value : value.substring(0, limit);
     }
 
+    /**
+     * 一条页码对齐候选。
+     *
+     * @param leftPage     左侧画廊页码
+     * @param rightPage    右侧画廊页码
+     * @param hashDistance 两页感知哈希的汉明距离
+     */
     private record PageCandidate(int leftPage, int rightPage, int hashDistance) {
     }
 
+    /**
+     * 一页页面的视觉对比得分。
+     *
+     * @param leftPage     左侧画廊页码
+     * @param rightPage    右侧画廊页码
+     * @param hashDistance 两页感知哈希的汉明距离
+     * @param cosine       两页嵌入向量的余弦相似度
+     */
     private record PageScore(int leftPage, int rightPage, int hashDistance, double cosine) {
     }
 
+    /**
+     * AI 视觉复核的综合证据。
+     *
+     * @param embeddingSimilarity 嵌入相似度
+     * @param hashSimilarity      感知哈希相似度
+     * @param matchedPages        匹配上的页数
+     * @param comparedPages       参与比较的页数
+     * @param orderConsistency    页面顺序一致性
+     * @param pageScores          逐页对比得分
+     * @param decision            模型给出的结论
+     * @param confidence          结论置信度
+     * @param reason              结论理由
+     */
     private record Evidence(double embeddingSimilarity, double hashSimilarity, int matchedPages,
                             int comparedPages, double orderConsistency, List<PageScore> pageScores,
                             String decision, double confidence, String reason) {

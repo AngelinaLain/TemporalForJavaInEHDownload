@@ -11,7 +11,11 @@ import org.apache.ibatis.annotations.Select;
 /** 读写唯一一份全局去重参数，让多个后端实例使用同一套判断标准。 */
 @Mapper
 public interface DedupeSettingsMapper {
-    /** 按固定顺序装配不可变参数快照；尚未保存时返回空，由服务提供默认值。 */
+    /**
+     * 按固定顺序装配不可变参数快照；尚未保存时返回空，由服务提供默认值。
+     *
+     * @return 全局去重参数；尚未保存时返回 {@code null}
+     */
     @Select("SELECT review_score, auto_match_score, title_similarity_percent, visual_page_distance, "
             + "visual_min_matched_pages, visual_min_coverage, visual_quality_delta FROM eh_dedupe_settings WHERE id = 1")
     @ConstructorArgs({
@@ -27,6 +31,8 @@ public interface DedupeSettingsMapper {
 
     /**
      * 一条语句整体替换设置，避免调用方读到一半新参数、一半旧参数。
+     *
+     * @param settings 待保存的去重参数
      * */
     @Insert("INSERT INTO eh_dedupe_settings (id, review_score, auto_match_score, title_similarity_percent, "
             + "visual_page_distance, visual_min_matched_pages, visual_min_coverage, visual_quality_delta) "

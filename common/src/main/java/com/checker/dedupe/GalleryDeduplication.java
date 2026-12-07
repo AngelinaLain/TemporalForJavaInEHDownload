@@ -23,17 +23,27 @@ import java.util.function.BiPredicate;
  */
 public final class GalleryDeduplication {
 
+    /** 当前去重算法版本号，写入记录后用于识别指纹是否需要重算。 */
     public static final int ALGORITHM_VERSION = 2;
+    /** 进入人工复核的最低分数（0-100）。 */
     public static final int REVIEW_MATCH_THRESHOLD = 65;
+    /** 允许自动合并的最低分数（0-100）。 */
     public static final int AUTO_MATCH_THRESHOLD = 85;
+    /** 参与身份识别的标签命名空间。 */
     private static final Set<String> IDENTITY_NAMESPACES = Set.of("parody", "character", "artist", "group");
+    /** 表示实际创作者的标签命名空间。 */
     private static final Set<String> CREATOR_NAMESPACES = Set.of("artist", "group");
+    /** 匹配标题中成对括号包裹的修饰片段。 */
     private static final Pattern BRACKETED_SEGMENT = Pattern.compile("[\\[【(（][^\\]】)）]{0,80}[\\]】)）]");
+    /** 标记译者、语言等翻译信息的片段。 */
     private static final Pattern TRANSLATION_MARKER = Pattern.compile(
             "(?i)chinese|中文|汉化|漢化|翻译|翻譯|translated|translation|简体|繁体|簡體|繁體");
+    /** 匹配不属于身份信息的字符，用于归一化标题。 */
     private static final Pattern NON_IDENTITY_CHARACTER = Pattern.compile(
             "[^\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsLatin}\\p{IsDigit}]+");
+    /** 匹配标题中的纯数字。 */
     private static final Pattern TITLE_NUMBER = Pattern.compile("[0-9]+");
+    /** 匹配标题中显式写出的章节号。 */
     private static final Pattern EXPLICIT_CHAPTER_NUMBER = Pattern.compile(
             "(?i)(?:\\b(?:ch(?:apter)?|vol(?:ume)?|part)\\.?\\s*|第\\s*)([0-9]+)");
 
@@ -59,6 +69,8 @@ public final class GalleryDeduplication {
 
     /**
      * 判断记录是否已有可用于候选召回的作品键，缺少依据的记录不参与自动归组。
+     *
+     * @return 记录非空且候选键非空白时为 {@code true}
      */
     public static boolean isIdentifiable(EhGalleriesEntity gallery) {
         return gallery != null && gallery.getCandidateKey() != null && !gallery.getCandidateKey().isBlank();
@@ -67,6 +79,8 @@ public final class GalleryDeduplication {
     /**
      * 优先使用原始标题，再提取稳定的作者等身份标签生成严格作品键。
      * 另用标题前缀生成候选键，只负责召回可能相同的作品；候选键相同本身不表示可以合并。
+     *
+     * @return 作品身份；记录为空、标题过短或缺少识别依据时返回 {@link Optional#empty()}
      */
     public static Optional<Identity> calculateIdentity(EhGalleriesEntity gallery) {
         if (gallery == null) {
@@ -110,12 +124,22 @@ public final class GalleryDeduplication {
 
     /**
      * 综合标题、作者、原作、角色及页数计算同作品分数，同时记录每项加减分原因供人工核对。
+     *
+     * @return 同作品分数及各项加减分原因；任一侧缺少数据时分数为 0
      */
     public static MatchResult match(EhGalleriesEntity left, EhGalleriesEntity right) {
         return match(left, right, DedupeSettings.defaults());
     }
 
-    /** 按指定设置计算同作品分数，章节编号或篇幅明显冲突时保留给人工确认。 */
+    /**
+     * 按指定设置计算同作品分数，章节编号或篇幅明显冲突时保留给人工确认。
+     *
+     * @param left 左侧画廊
+     * @param right 右侧画廊
+     * @param settings 去重判定参数
+     * @return 同作品分数及各项加减分原因
+     * @throws IllegalArgumentException 去重参数为空时抛出
+     */
     public static MatchResult match(EhGalleriesEntity left, EhGalleriesEntity right, DedupeSettings settings) {
         if (settings == null) throw new IllegalArgumentException("去重参数不能为空");
         if (left == null || right == null) {
@@ -197,12 +221,18 @@ public final class GalleryDeduplication {
 
     /**
      * 检查两条画廊的综合分数是否达到自动判定同一作品的阈值。
+     *
+     * @return 达到自动合并分数且章节编号、页数检查通过时为 {@code true}
      */
     public static boolean isAutomaticMatch(EhGalleriesEntity left, EhGalleriesEntity right) {
         return isAutomaticMatch(left, right, DedupeSettings.defaults());
     }
 
-    /** 使用指定的自动合并分数判断两本画廊，供一次任务内共享相同参数。 */
+    /**
+     * 使用指定的自动合并分数判断两本画廊，供一次任务内共享相同参数。
+     *
+     * @return 达到指定自动合并分数且章节编号、页数检查通过时为 {@code true}
+     */
     public static boolean isAutomaticMatch(EhGalleriesEntity left, EhGalleriesEntity right, DedupeSettings settings) {
         if (match(left, right, settings).score() < settings.autoMatchScore()) return false;
         if (left.getGid() != null && left.getGid().equals(right.getGid())) return true;
@@ -216,6 +246,8 @@ public final class GalleryDeduplication {
     /**
      * 按稳定顺序把候选画廊分组，新成员必须与组内每条记录都被判为同一作品。
      * 这种规则避免只因甲像乙、乙像丙，就把实际上不同的甲和丙连带合并；外部判定器可纳入人工结论。
+     *
+     * @return 分组后的画廊列表，每组内任意两条都按默认规则判为同一作品；候选为空时返回空列表
      */
     public static List<List<EhGalleriesEntity>> clusterCandidates(List<EhGalleriesEntity> candidates) {
         return clusterCandidates(candidates, GalleryDeduplication::isAutomaticMatch);
@@ -224,6 +256,8 @@ public final class GalleryDeduplication {
     /**
      * 按稳定顺序把候选画廊分组，新成员必须与组内每条记录都被判为同一作品。
      * 这种规则避免只因甲像乙、乙像丙，就把实际上不同的甲和丙连带合并；外部判定器可纳入人工结论。
+     *
+     * @return 分组后的画廊列表，每组内任意两条都被外部判定器判为同一作品；候选为空时返回空列表
      */
     public static List<List<EhGalleriesEntity>> clusterCandidates(
             List<EhGalleriesEntity> candidates,
@@ -253,6 +287,10 @@ public final class GalleryDeduplication {
 
     /**
      * 在同作品候选中优先选择评分更高的版本，再按页数和 GID 决定同分记录的顺序。
+     *
+     * @param candidates 候选画廊列表
+     * @return 评分最高的候选画廊
+     * @throws IllegalArgumentException 候选画廊为空时抛出
      */
     public static EhGalleriesEntity choosePreferred(List<EhGalleriesEntity> candidates) {
         if (candidates == null || candidates.isEmpty()) {
@@ -421,9 +459,23 @@ public final class GalleryDeduplication {
         return value == null ? 0 : value;
     }
 
+    /**
+     * 画廊的作品身份计算结果。
+     *
+     * @param key              严格作品键，由标题与作者/社团标签生成
+     * @param candidateKey     候选召回键，仅用于缩小比较范围，相同不代表同作品
+     * @param confidence       身份可信度（0-100）
+     * @param algorithmVersion 生成该身份时使用的算法版本
+     */
     public record Identity(String key, String candidateKey, int confidence, int algorithmVersion) {
     }
 
+    /**
+     * 两本画廊的同作品评分结果。
+     *
+     * @param score  综合分数（0-100）
+     * @param reason 加减分原因说明
+     */
     public record MatchResult(int score, String reason) {
     }
 }

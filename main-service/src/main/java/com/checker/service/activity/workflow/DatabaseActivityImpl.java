@@ -54,6 +54,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 补齐插入所需默认值后保存单条画廊。
+     *
+     * @param gallery 待保存的画廊实体
      * */
     @Override
     public void saveToDatabase(EhGalleriesEntity gallery) {
@@ -68,6 +70,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 原子插入新发现，已有记录只补源站元数据，保留并发任务的状态、归档路径和文件名。
+     *
+     * @param galleries 待写入的画廊列表
      * */
     @Override
     public void saveGalleriesBatch(List<EhGalleriesEntity> galleries) {
@@ -105,6 +109,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 只为可识别的历史记录回填标题、标签及去重特征，保留其他业务字段。
+     *
+     * @param galleries 携带标题与标签的候选记录
      * */
     @Override
     public void updateGalleryDeduplicationMetadata(List<EhGalleriesEntity> galleries) {
@@ -172,6 +178,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 只找本轮涉及且确有多个版本的候选组，并过滤已有当前版本指纹的记录。
+     *
+     * @param gids 本轮涉及的去重键对应的画廊 GID 列表
+     * @return 仍需生成视觉指纹的画廊
      * */
     @Override
     public List<EhGalleriesEntity> findGalleriesNeedingVisualFingerprint(List<Long> gids) {
@@ -196,6 +205,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 将采样结果交给指纹服务保存，统一处理新旧指纹的替换规则。
+     *
+     * @param fingerprints 以画廊 GID 为键的逐页指纹
      * */
     @Override
     public void saveGalleryVisualFingerprints(Map<Long, List<GalleryPageFingerprint>> fingerprints) {
@@ -209,6 +220,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 对旧版去重键去重后分批读取首选记录，供旧历史分支继续执行。
+     *
+     * @param dedupeKeys 旧版去重键列表
+     * @return 命中的首选画廊
      * */
     @Override
     public List<EhGalleriesEntity> findPreferredGalleriesByDedupeKeys(List<String> dedupeKeys) {
@@ -236,6 +250,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 锁住候选组后结合人工审核结果选择首选版本，并在同一事务中认领下载，防止并发重复派发。
+     *
+     * @param gid 画廊 GID
+     * @return 是否成功认领下载
      * */
     @Override
     @Transactional
@@ -306,6 +323,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 任务结束后重新选择健康的首选版本，优先保留正在下载或已完成的记录。
+     *
+     * @param candidateKeys 需要重新选主的去重键
      * */
     @Override
     @Transactional
@@ -466,6 +485,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 只更新指定画廊的处理状态。
+     *
+     * @param gid 画廊 GID
+     * @param status 新的处理状态
      * */
     @Override
     public void updateGalleryStatus(Long gid, String status) {
@@ -478,6 +500,11 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 保存一次入库确认的状态、次数、时间和候选原因，并限制说明长度。
+     *
+     * @param gid 画廊 GID
+     * @param status 入库确认状态
+     * @param reason 确认结果的说明，超长会被截断
+     * @param candidateBookIds 逗号分隔的候选 Book ID
      * */
     @Override
     public void recordKomgaConfirmation(Long gid, String status, String reason, String candidateBookIds) {
@@ -500,6 +527,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 读取需要重新下载或补偿入库的记录，供批量重试流程使用。
+     *
+     * @return 待重试的画廊列表
      * */
     @Override
     public List<EhGalleriesEntity> getFailedGalleries() {
@@ -512,6 +541,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 读取单条画廊的最新信息，供后续步骤使用。
+     *
+     * @param gid 画廊 GID
+     * @return 画廊实体，不存在时返回 {@code null}
      * */
     @Override
     public EhGalleriesEntity getGalleryById(Long gid) {
@@ -520,6 +552,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 批量读取指定画廊，空范围直接返回，避免无条件查询。
+     *
+     * @param gids 画廊 GID 列表
+     * @return 命中的画廊列表
      * */
     @Override
     public List<EhGalleriesEntity> getGalleriesByIds(List<Long> gids) {
@@ -529,6 +564,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 把当前运行配置作为活动结果交给工作流，使重放时仍使用历史中记录的设置。
+     *
+     * @return 当前工作流设置
      * */
     @Override
     public WorkflowSettings loadWorkflowSettings() {
@@ -544,6 +581,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 保存源站估算的归档大小，空参数不覆盖已有值。
+     *
+     * @param gid 画廊 GID
+     * @param sizeMb 归档大小，单位 MB
      * */
     @Override
     public void updateGallerySize(Long gid, Double sizeMb) {
@@ -557,6 +597,9 @@ public class DatabaseActivityImpl implements DatabaseActivity {
 
     /**
      * 保存有效的生成摘要，空正文不覆盖已有简介。
+     *
+     * @param gid 画廊 GID
+     * @param summary 生成的简介
      * */
     @Override
     public void updateGallerySummary(Long gid, String summary) {

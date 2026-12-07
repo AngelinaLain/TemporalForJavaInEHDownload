@@ -17,6 +17,7 @@ import java.time.Duration;
 /** 短工作流只编排源站读取，不访问主服务数据库或归档。 */
 @WorkflowImpl(taskQueues = Constants.SCRAPER_TASK_QUEUE)
 public class GallerySourceWorkflowImpl implements GallerySourceWorkflow {
+    /** 源站读取活动的执行选项，超时与重试策略在此统一设置。 */
     static final ActivityOptions SOURCE_OPTIONS = ActivityOptions.newBuilder()
             .setTaskQueue(Constants.SCRAPER_TASK_QUEUE)
             .setStartToCloseTimeout(Duration.ofSeconds(45))
@@ -32,6 +33,12 @@ public class GallerySourceWorkflowImpl implements GallerySourceWorkflow {
 
     private final GallerySourceActivity source = Workflow.newActivityStub(GallerySourceActivity.class, SOURCE_OPTIONS);
 
+    /**
+     * 调用源站读取活动，并把 IO 异常包装成工作流可识别的失败。
+     *
+     * @param request 源站读取请求
+     * @return 标签列表或封面指纹，另一项为空
+     */
     @Override
     public GallerySourceResult collect(GallerySourceRequest request) {
         try {

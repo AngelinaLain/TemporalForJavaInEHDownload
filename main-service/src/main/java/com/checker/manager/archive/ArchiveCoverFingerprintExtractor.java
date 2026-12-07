@@ -18,7 +18,15 @@ public class ArchiveCoverFingerprintExtractor {
     private static final int MAX_IMAGE_ATTEMPTS = 5;
     private static final int MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
-    /** 顺序查找第一张可解码图片并生成封面指纹，跳过目录和非图片条目。 */
+    /**
+     * 顺序查找第一张可解码图片并生成封面指纹，跳过目录和非图片条目。
+     *
+     * @param archive 归档输入流
+     * @param gid 画廊 GID
+     * @param filename 归档文件名
+     * @return 封面指纹，无法识别时抛出异常
+     * @throws IOException 读取归档失败或没有可识别图片时抛出
+     */
     public GalleryPageFingerprint extract(InputStream archive, Long gid, String filename) throws IOException {
         int attempted = 0;
         Throwable firstFailure = null;

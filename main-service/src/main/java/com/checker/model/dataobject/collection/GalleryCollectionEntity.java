@@ -13,10 +13,15 @@ import java.util.Date;
 @Data
 @TableName("eh_gallery_collections")
 public class GalleryCollectionEntity {
+    /** 主键。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 合集名称。 */
     private String name;
+    /** 合集说明。 */
     private String description;
+    /** 创建时间。 */
     private Date createdAt;
+    /** 更新时间。 */
     private Date updatedAt;
 }

@@ -40,6 +40,9 @@ public class EHAutomationController {
 
     /**
      * 根据用户的检索条件启动自动化主工作流，并返回本次工作流标识。
+     *
+     * @param searchOptions 检索条件，必须包含关键词或至少一个画廊链接
+     * @return 工作流 ID 与运行 ID；条件不足时返回 400 错误
      */
     @PostMapping("/start")
     public Result<Map<String, String>> startWorkflow(@Valid @RequestBody SearchOptions searchOptions) {
@@ -77,6 +80,8 @@ public class EHAutomationController {
 
     /**
      * 启动失败任务重试流程，重新处理符合重试条件的画廊。
+     *
+     * @return 工作流 ID 与运行 ID
      */
     @PostMapping("/retry-failed")
     public Result<Map<String, String>> retryFailedWorkflow() {
@@ -104,6 +109,9 @@ public class EHAutomationController {
     private NotificationActivity notificationActivity;
     /**
      * 发送测试通知，帮助检查邮件配置是否可用。
+     *
+     * @param payload 可选的主题与正文覆盖值
+     * @return 提交结果提示
      */
     @PostMapping("/test-email")
     public Result<Map<String, String>> testEmail(@RequestBody(required = false) Map<String, String> payload) {
@@ -124,6 +132,9 @@ public class EHAutomationController {
     private KomgaCollectionService komgaCollectionService;
     /**
      * 按标签查找系列，并在 Komga 中创建或补充对应合集。
+     *
+     * @param request 合集名称与标签
+     * @return 处理结果提示；名称或标签为空时返回错误
      */
     @PostMapping("/collections/build-by-tags")
     public Result<String> buildCollectionByTags(@RequestBody KomgaCollectionRequest request) {
@@ -141,6 +152,8 @@ public class EHAutomationController {
 
     /**
      * 启动数据库标签向 Komga 的后台同步。
+     *
+     * @return 启动结果提示
      */
     @PostMapping("/sync-tags")
     public Result<String> syncTagsToKomga() {
@@ -151,6 +164,8 @@ public class EHAutomationController {
 
     /**
      * 启动后台任务，把数据库现有元数据批量同步到已关联的 Komga 书籍。
+     *
+     * @return 启动结果提示
      */
     @PostMapping("/batch-refresh-metadata")
     public Result<String> batchRefreshMetadata() {
@@ -163,6 +178,8 @@ public class EHAutomationController {
 
     /**
      * 启动文件体积回填任务，更新缺失或需要核对的大小信息。
+     *
+     * @return 启动结果提示
      */
     @PostMapping("/batch-update-filesize")
     public Result<String> batchUpdateFileSize() {

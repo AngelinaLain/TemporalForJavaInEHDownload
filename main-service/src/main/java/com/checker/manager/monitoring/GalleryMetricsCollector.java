@@ -34,6 +34,12 @@ public class GalleryMetricsCollector {
     private final AtomicLong downloadedBytes = new AtomicLong();
     private final AtomicLong totalBytes = new AtomicLong();
 
+    /**
+     * 注册下载状态、进行中数量与字节量等监控指标。
+     *
+     * @param galleriesMapper 画廊查询接口，用于统计各下载状态数量
+     * @param registry 指标注册表
+     */
     public GalleryMetricsCollector(EhGalleriesMapper galleriesMapper, MeterRegistry registry) {
         this.galleriesMapper = galleriesMapper;
         this.statusGauge = MultiGauge.builder("galleryimport.download.status")

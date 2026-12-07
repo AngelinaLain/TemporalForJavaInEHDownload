@@ -18,7 +18,11 @@ import java.util.Set;
 public class KomgaCollectionServiceImpl implements KomgaCollectionService {
     @Autowired
     private KomgaApiClient komgaApiClient;
-    /** 根据标签查找系列并去重，再创建合集或与已有合集成员合并。 */
+    /**
+     * 根据标签查找系列并去重，再创建合集或与已有合集成员合并。
+     *
+     * @param request 合集整理请求，包含目标标签与合集名称
+     */
     @Override
     public void processCollectionAssignment(KomgaCollectionRequest request) {
         try {

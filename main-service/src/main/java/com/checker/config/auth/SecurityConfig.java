@@ -33,6 +33,12 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final SecurityProperties securityProperties;
 
+    /**
+     * 注入登录令牌过滤器与安全配置，供鉴权链和跨域规则复用。
+     *
+     * @param jwtAuthenticationFilter 解析请求头 JWT 并写入登录上下文的过滤器
+     * @param securityProperties      允许跨域来源等安全配置
+     */
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
                           SecurityProperties securityProperties) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
@@ -42,6 +48,8 @@ public class SecurityConfig {
     /**
      * 建立无会话的接口鉴权链，开放登录和必要的健康检查，其他业务请求检查登录身份。
      * 仅放行容器内部的错误分发，让图片不存在等错误保留原状态；直接访问业务接口仍需认证。
+     *
+     * @return 完成接口鉴权规则配置的安全过滤链
      */
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -82,6 +90,8 @@ public class SecurityConfig {
 
     /**
      * 创建密码哈希工具，用于验证登录密码和保存修改后的密码，数据库不保存明文密码。
+     *
+     * @return 使用 BCrypt 的密码编码器
      */
     @Bean
     public static PasswordEncoder passwordEncoder() {
@@ -90,6 +100,8 @@ public class SecurityConfig {
 
     /**
      * 按配置明确允许的浏览器来源开放跨域访问；令牌放在请求头中，因此不启用跨域 Cookie。
+     *
+     * @return 仅放行配置来源的跨域配置源
      */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {

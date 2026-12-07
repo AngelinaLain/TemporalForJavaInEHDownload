@@ -37,38 +37,64 @@ public class SynologyArchiveReader {
     private final EhNetworkConfig config;
     private final MountedArchiveStorage mountedStorage;
 
+    /**
+     * 注入网络配置与挂载目录访问器。
+     *
+     * @param config 网络与归档相关配置
+     * @param mountedStorage 绑定到进程中的归档存储访问器
+     */
     public SynologyArchiveReader(EhNetworkConfig config, MountedArchiveStorage mountedStorage) {
         this.config = config;
         this.mountedStorage = mountedStorage;
     }
 
-    /** 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。 */
+    /**
+     * 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。
+     *
+     * @return 回调函数处理归档输入流后的结果
+     */
     public <T> T read(String filename, ArchiveInputFunction<T> function) throws Exception {
         return read("", filename, function);
     }
 
-    /** 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。 */
+    /**
+     * 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。
+     *
+     * @return 回调函数处理归档输入流后的结果
+     */
     public <T> T read(String relativeDirectory, String filename, ArchiveInputFunction<T> function) throws Exception {
         try (ArchiveSession session = openSession()) {
             return session.read(relativeDirectory, filename, function);
         }
     }
 
-    /** 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。 */
+    /**
+     * 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。
+     *
+     * @return 目录中的归档文件名列表；目录不存在或读取失败时为空列表
+     */
     public List<String> listArchives() throws Exception {
         try (ArchiveSession session = openSession()) {
             return session.listArchives();
         }
     }
 
-    /** 根据数据库文件名和真实 GID，解析可供系列同步使用的唯一归档。 */
+    /**
+     * 根据数据库文件名和真实 GID，解析可供系列同步使用的唯一归档。
+     *
+     * @return 唯一匹配的归档文件名；没有匹配时为空
+     */
     public Optional<String> resolveArchive(String directory, String filename, Long gid) throws Exception {
         try (ArchiveSession session = openSession()) {
             return selectSeriesArchive(filename, gid, session.listArchives(directory));
         }
     }
 
-    /** 检查确切文件名是否存在，用于需要精确确认目标的流程。 */
+    /**
+     * 检查确切文件名是否存在，用于需要精确确认目标的流程。
+     *
+     * @return 归档目录中是否存在该确切文件名
+     */
     public boolean existsExact(String directory, String filename) throws Exception {
         try (ArchiveSession session = openSession()) {
             return session.listArchives(directory).contains(filename);
@@ -104,6 +130,8 @@ public class SynologyArchiveReader {
     /**
     * 打开一个任务作用域的阅读器。连接在顺序的存档读取和
     * 在传输失败后透明地重新创建，避免了数千次SSH握手。
+     *
+     * @return 任务作用域的归档阅读会话，调用方负责关闭
      */
     public ArchiveSession openSession() {
         return new ReusableArchiveSession();
@@ -118,7 +146,17 @@ public class SynologyArchiveReader {
         private com.jcraft.jsch.Session sshSession;
         private ChannelSftp sftp;
 
-        /** 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。 */
+        /**
+         * 从挂载目录或群晖共享读取指定归档，并在任务结束后释放连接。
+         *
+         * @param relativeDirectory 归档相对目录
+         * @param filename 归档文件名
+         * @param function 归档输入流处理函数
+         * @return 处理函数返回的结果
+         * @throws IllegalArgumentException 文件名为空或处理函数为空时抛出
+         * @throws IOException 挂载目录及 SMB、SFTP 均无法读取归档时抛出
+         * @throws Exception 归档处理函数抛出的异常原样传播
+         */
         @Override
         public <T> T read(String relativeDirectory, String filename, ArchiveInputFunction<T> function) throws Exception {
             String safeDirectory = validateRelativeDirectory(relativeDirectory);
@@ -256,13 +294,21 @@ public class SynologyArchiveReader {
             }
         }
 
-        /** 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。 */
+        /**
+         * 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。
+         *
+         * @return 目录中的归档文件名列表；目录不存在或读取失败时为空列表
+         */
         @Override
         public List<String> listArchives() throws Exception {
             return listArchives("");
         }
 
-        /** 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。 */
+        /**
+         * 列出目录中的归档名称，优先使用挂载目录，其次尝试共享协议。
+         *
+         * @return 指定目录中的归档文件名列表；目录不存在或读取失败时为空列表
+         */
         @Override
         public List<String> listArchives(String relativeDirectory) throws Exception {
             String safeDirectory = validateRelativeDirectory(relativeDirectory);
@@ -351,6 +397,13 @@ public class SynologyArchiveReader {
             delete(relativeDirectory, filename, false);
         }
 
+        /**
+         * 按完全匹配的文件名删除归档，不做同 GID 历史名称兜底。
+         *
+         * @param relativeDirectory 归档所在相对目录
+         * @param filename 归档文件名
+         * @throws Exception 目录或文件名不合法、底层删除失败时抛出
+         */
         @Override
         public void deleteExact(String relativeDirectory, String filename) throws Exception {
             delete(relativeDirectory, filename, true);
@@ -466,6 +519,9 @@ public class SynologyArchiveReader {
             }
         }
 
+        /**
+         * 关闭本次任务建立的 SFTP 与 SMB 连接。
+         */
         @Override
         public void close() {
             closeSftp();
@@ -557,7 +613,16 @@ public class SynologyArchiveReader {
                 .findFirst();
     }
 
-    /** 系列同步已知真实 GID，即使旧数据库文件名没有前缀，也可据此定位唯一归档。 */
+    /**
+     * 系列同步已知真实 GID，即使旧数据库文件名没有前缀，也可据此定位唯一归档。
+     *
+     * @param filename 数据库记录的文件名
+     * @param gid 画廊 GID
+     * @param names 群晖目录中的文件名列表
+     * @return 唯一匹配的归档文件名，未找到时为空
+     * @throws IllegalArgumentException 画廊 GID 为空时抛出
+     * @throws IOException 同一 GID 匹配到多个归档时抛出
+     */
     public static Optional<String> selectSeriesArchive(String filename, Long gid, List<String> names) throws IOException {
         if (gid == null) throw new IllegalArgumentException("画廊 GID 为空");
         List<String> candidates = names.stream().filter(SynologyArchiveReader::isSupportedArchive)
@@ -574,7 +639,11 @@ public class SynologyArchiveReader {
         return candidates.stream().findFirst();
     }
 
-    /** 判断两个受支持的归档文件名是否指向同一个稳定 GID，用于识别历史改名副本。 */
+    /**
+     * 判断两个受支持的归档文件名是否指向同一个稳定 GID，用于识别历史改名副本。
+     *
+     * @return 两个文件名是否指向同一个稳定 GID
+     */
     public static boolean isArchiveForSameGid(String requestedFilename, String candidateFilename) {
         if (requestedFilename == null || candidateFilename == null || !isSupportedArchive(candidateFilename)) {
             return false;

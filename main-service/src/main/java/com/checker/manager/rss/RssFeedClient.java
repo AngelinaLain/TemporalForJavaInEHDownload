@@ -22,6 +22,9 @@ import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
+/**
+ * 通过 RSSHub 拉取增量画廊列表：限制响应体积、过滤非画廊链接，并把上游失败整理成可读的中文提示。
+ */
 @Component
 public class RssFeedClient {
     private static final Pattern LINK = Pattern.compile("https://e-hentai\\.org/g/(\\d+)/([a-zA-Z0-9]+)/?");
@@ -36,8 +39,20 @@ public class RssFeedClient {
     private final RssConfig config;
     private final OkHttpClient client = new OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(10))
             .callTimeout(Duration.ofSeconds(90)).followRedirects(false).build();
+    /**
+     * 注入 RSS 配置。
+     *
+     * @param config RSS 配置，提供 RSSHub 地址与抓取限制
+     */
     public RssFeedClient(RssConfig config) { this.config = config; }
 
+    /**
+     * 按检索条件拉取并解析 RSS 条目。
+     *
+     * @param options 画廊检索条件
+     * @return 按 GID 去重后的画廊条目
+     * @throws IllegalStateException 响应非 2xx、响应为空、超出体积限制或解析失败时抛出
+     */
     public List<RssSearchItem> fetch(SearchOptions options) {
         String url = config.getHubUrl().replaceAll("/+$", "") + EhSearchQueryBuilder.rssRoute(options);
         try (var response = client.newCall(new Request.Builder().url(url).header("Accept", "application/rss+xml").build()).execute()) {
@@ -54,7 +69,7 @@ public class RssFeedClient {
         }
     }
 
-    /** RSSHub renders upstream failures as 503 HTML; keep the actionable cause, never raw HTML or credentials. */
+    /** 上游失败时 RSSHub 会以 503 HTML 返回；这里只保留可处理的原因，绝不外泄原始 HTML 或凭据。 */
     static String httpError(int status, String contentType, byte[] body) {
         String text = new String(body, StandardCharsets.UTF_8).trim();
         String detail = "";
@@ -63,7 +78,7 @@ public class RssFeedClient {
                 var root = JSON.readTree(text);
                 detail = root.path("error").path("message").asText("");
                 if (detail.isBlank()) detail = root.path("message").asText("");
-            } catch (Exception ignored) { /* A truncated/error response is still an HTTP failure. */ }
+            } catch (Exception ignored) { /* 响应被截断仍属于 HTTP 失败，无需再解析内容。 */ }
         } else if (contentType.toLowerCase(Locale.ROOT).contains("html") || text.startsWith("<")) {
             var document = Jsoup.parse(text);
             document.select("script,style,noscript").remove();
@@ -96,14 +111,14 @@ public class RssFeedClient {
                 .replaceAll("(?i)([a-z][a-z0-9+.-]*://)[^\\s<>\"']*@", "$1[REDACTED]@");
     }
 
-    /** Consume a complete quoted value, including escaped quotes, before inspecting subsequent fields. */
+    /** 先完整消费被引号包裹的取值（含转义引号），再继续检查后续字段。 */
     private static int sensitiveValueEnd(String text, int start, String key) {
         int quoteAt = start;
         while (quoteAt < text.length() && text.charAt(quoteAt) == '\\') quoteAt++;
         if (quoteAt < text.length() && (text.charAt(quoteAt) == '"' || text.charAt(quoteAt) == '\'')) {
             return quotedValueEnd(text, quoteAt, quoteAt - start);
         }
-        // Header collections may represent Cookie/Authorization values as an array.
+        // 请求头集合可能把 Cookie/Authorization 的取值表示为数组。
         if (start < text.length() && (text.charAt(start) == '[' || text.charAt(start) == '{')) {
             int depth = 0;
             for (int i = start; i < text.length(); i++) {
@@ -118,7 +133,7 @@ public class RssFeedClient {
                 else if (c == '[' || c == '{') depth++;
                 else if ((c == ']' || c == '}') && --depth == 0) return i + 1;
             }
-            return text.length(); // Truncated values must not expose the remaining secret.
+            return text.length(); // 取值被截断时不能继续外泄剩余密钥。
         }
         String lowerKey = key.toLowerCase(Locale.ROOT);
         if (lowerKey.endsWith("authorization")) {
@@ -135,7 +150,7 @@ public class RssFeedClient {
         return end;
     }
 
-    /** Also handles JSON text embedded as an escaped string: \"key\":\"value\". */
+    /** 同时处理以转义字符串形式内嵌的 JSON 文本：\"key\":\"value\"。 */
     private static int quotedValueEnd(String text, int quoteAt, int quoteEscapes) {
         char quote = text.charAt(quoteAt);
         for (int i = quoteAt + 1; i < text.length(); i++) {

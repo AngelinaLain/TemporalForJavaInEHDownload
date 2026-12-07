@@ -43,12 +43,19 @@ public class RssAnalyticsService {
 
     private final JdbcTemplate db;
 
+    /**
+     * 注入数据库访问模板。
+     *
+     * @param db 数据库访问模板
+     */
     public RssAnalyticsService(JdbcTemplate db) {
         this.db = db;
     }
 
     /**
      * 汇总 RSS 数据：总览、漏斗、归位状态分布、按订阅明细与近两周趋势。
+     *
+     * @return 各维度的统计结果
      */
     public Map<String, Object> analyze() {
         long since = System.currentTimeMillis() - TREND_DAYS * 86_400_000L;

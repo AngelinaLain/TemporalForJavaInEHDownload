@@ -50,7 +50,12 @@ public class KomgaApiClient {
     }
 
     /**
-     * 根据 Tag 搜索画廊 (Series) ID 列表 
+     * 根据 Tag 搜索画廊 (Series) ID 列表
+     *
+     * @param tag 检索用的 Tag
+     * @return 匹配的画廊 (Series) ID 列表
+     * @throws RuntimeException Komga 接口返回非成功状态时抛出
+     * @throws Exception 解析响应内容失败时抛出
      */
     public List<String> findSeriesIdsByTag(String tag) throws Exception {
         // 【关键修复】对查询参数进行 URL 编码
@@ -80,6 +85,8 @@ public class KomgaApiClient {
 
     /**
      * 查找是否存在指定名称的合集 (Collection)
+     *
+     * @return 合集查询结果的 JSON 根节点；请求失败或无响应内容时返回 {@code null}
      */
     public JsonNode findCollectionByName(String name) throws Exception {
         // 【关键修复】合集名称同样需要 URL 编码
@@ -108,6 +115,11 @@ public class KomgaApiClient {
 
     /**
      * 创建新合集
+     *
+     * @param name 合集名称
+     * @param seriesIds 合集包含的画廊 (Series) ID 列表
+     * @throws RuntimeException 创建合集失败时抛出
+     * @throws Exception 序列化请求内容失败时抛出
      */
     public void createCollection(String name, List<String> seriesIds) throws Exception {
         String url = baseUrl + "/api/v1/collections";
@@ -124,6 +136,11 @@ public class KomgaApiClient {
 
     /**
      * 局部更新现有的合集 (追加画廊)
+     *
+     * @param collectionId 合集 ID
+     * @param seriesIds 合集包含的画廊 (Series) ID 列表
+     * @throws RuntimeException 更新合集失败时抛出
+     * @throws Exception 序列化请求内容失败时抛出
      */
     public void updateCollection(String collectionId, List<String> seriesIds) throws Exception {
         String url = baseUrl + "/api/v1/collections/" + collectionId;
@@ -138,7 +155,13 @@ public class KomgaApiClient {
         }
     }
 
-    /** 通知配置的 Komga Library 开始扫描，文件写入流程无需等待扫描完成。 */
+    /**
+     * 通知配置的 Komga Library 开始扫描，文件写入流程无需等待扫描完成。
+     *
+     * @throws IllegalStateException 未配置 Komga Library ID 时抛出
+     * @throws RuntimeException 触发 Komga 扫描失败时抛出
+     * @throws Exception 解析响应内容失败时抛出
+     */
     public void triggerLibraryScan() throws Exception {
         String libraryId = netConfig.getKomga().getLibraryId();
         if (libraryId == null || libraryId.isBlank()) throw new IllegalStateException("未配置 Komga Library ID");
@@ -153,6 +176,8 @@ public class KomgaApiClient {
 
     /**
      * 根据 bookId 获取图书详情 (为了拿到所属的 seriesId)
+     *
+     * @return 图书详情的 JSON 根节点；请求失败时返回 {@code null}
      */
     public JsonNode getBook(String bookId) throws Exception {
         String url = baseUrl + "/api/v1/books/" + bookId;
@@ -199,6 +224,8 @@ public class KomgaApiClient {
 
     /**
      * 从画廊实体构建 Komga Book 元数据（标题、标签、作者）
+     *
+     * @return 可直接提交给 Komga 的 Book 元数据映射
      */
     public Map<String, Object> buildBookMetadata(EhGalleriesEntity gallery) {
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -237,6 +264,10 @@ public class KomgaApiClient {
 
     /**
      * PATCH Book 完整元数据到 Komga（标题 + 标签 + 作者）
+     *
+     * @param bookId Komga 中的书籍标识
+     * @param metadata 待写入的元数据字段
+     * @throws Exception 序列化元数据或调用 Komga 接口失败时抛出
      */
     public void patchBookMetadata(String bookId, Map<String, Object> metadata) throws Exception {
         String url = baseUrl + "/api/v1/books/" + bookId + "/metadata";
@@ -246,7 +277,7 @@ public class KomgaApiClient {
 
         try (Response response = httpClient.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new RuntimeException("Komga metadata patch failed: HTTP " + response.code());
+                throw new RuntimeException("Komga 元数据更新失败：HTTP " + response.code());
             }
         }
     }
@@ -347,6 +378,12 @@ public class KomgaApiClient {
         for (BookMetadataPatch patch : patches) {
             semaphore.acquire();
             httpClient.newCall(buildMetadataPatchRequest(patch)).enqueue(new Callback() {
+                /**
+                 * 记录本次批量 PATCH 的失败书籍并释放并发许可。
+                 *
+                 * @param call 失败的请求
+                 * @param e 网络或读写异常
+                 */
                 @Override
                 public void onFailure(Call call, IOException e) {
                     failed.add(patch.bookId());
@@ -355,6 +392,12 @@ public class KomgaApiClient {
                     latch.countDown();
                 }
 
+                /**
+                 * 按响应状态归入成功或失败集合并释放并发许可。
+                 *
+                 * @param call 已完成的请求
+                 * @param response Komga 返回的响应
+                 */
                 @Override
                 public void onResponse(Call call, Response response) {
                     try (response) {

@@ -12,6 +12,9 @@ import io.temporal.spring.boot.WorkflowImpl;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
 
+/**
+ * RSS 订阅轮询工作流实现：加载订阅、抓取列表、记录去重结果并启动后续扫描。
+ */
 @WorkflowImpl(taskQueues=Constants.TASK_QUEUE)
 public class RssPollWorkflowImpl implements RssPollWorkflow {
     private final RssActivities activities=Workflow.newActivityStub(RssActivities.class, ActivityOptions.newBuilder()

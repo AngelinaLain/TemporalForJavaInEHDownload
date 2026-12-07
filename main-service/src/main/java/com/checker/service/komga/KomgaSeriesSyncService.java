@@ -56,6 +56,18 @@ public class KomgaSeriesSyncService {
     private volatile Date startedAt;
     private volatile Date finishedAt;
 
+    /**
+     * 注入画廊映射器、系列归位、归档读写、Komga 接口与后台执行器等依赖。
+     *
+     * @param galleriesMapper    画廊映射器
+     * @param placementService   画廊系列归位服务
+     * @param archiveReader      Synology 归档读取器
+     * @param uploadService      Synology 上传服务
+     * @param komgaApiClient     Komga 接口客户端
+     * @param networkConfig      网络配置
+     * @param executor           后台任务执行器
+     * @param downloadPermits    下载许可服务
+     */
     public KomgaSeriesSyncService(EhGalleriesMapper galleriesMapper,
                                   GallerySeriesPlacementService placementService,
                                   SynologyArchiveReader archiveReader,
@@ -74,7 +86,12 @@ public class KomgaSeriesSyncService {
         this.downloadPermits = downloadPermits;
     }
 
-    /** 建立一次系列同步任务并交给后台执行，已有任务运行时拒绝重复启动。 */
+    /**
+     * 建立一次系列同步任务并交给后台执行，已有任务运行时拒绝重复启动。
+     *
+     * @return 任务状态快照
+     * @throws IllegalStateException 已有任务在运行时抛出
+     */
     public synchronized Map<String, Object> start() {
         if (!running.compareAndSet(false, true)) throw new IllegalStateException("Komga 系列同步正在运行");
         processed.set(0);
@@ -95,7 +112,15 @@ public class KomgaSeriesSyncService {
         return status();
     }
 
-    /** RSS 只整理已经入库且仍属于指定合集的一本书；共享守卫，避免与手工全库整理交错。 */
+    /**
+     * RSS 只整理已经入库且仍属于指定合集的一本书；共享守卫，避免与手工全库整理交错。
+     *
+     * @param gid 画廊 GID
+     * @param expectedCollectionId 期望所属的合集 ID
+     * @throws IllegalArgumentException 画廊状态不满足整理条件时抛出
+     * @throws IllegalStateException 已有全库同步在运行时抛出
+     * @throws Exception Komga 接口调用或本地文件操作失败时抛出
+     */
     public void synchronizeOne(long gid, long expectedCollectionId) throws Exception {
         if (gid <= 0 || expectedCollectionId <= 0) throw new IllegalArgumentException("画廊和合集 ID 必须为正数");
         if (!running.compareAndSet(false, true)) throw new IllegalStateException("Komga 系列同步正在运行");
@@ -133,7 +158,11 @@ public class KomgaSeriesSyncService {
         return gallery;
     }
 
-    /** 汇总同步进度、错误和待清理副本数量。 */
+    /**
+     * 汇总同步进度、错误和待清理副本数量。
+     *
+     * @return 同步状态快照
+     */
     public Map<String, Object> status() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("running", running.get());
@@ -372,10 +401,17 @@ public class KomgaSeriesSyncService {
         return value == null ? "unknown" : value.substring(0, Math.min(950, value.length()));
     }
 
+    /**
+     * 一次系列同步的目标：画廊与已解析的系列放置信息。
+     *
+     * @param gallery   待同步的画廊
+     * @param placement 已解析的系列放置信息
+     */
     private record SyncTarget(EhGalleriesEntity gallery,
                               GallerySeriesPlacementService.SeriesPlacement placement) {
     }
 
     @FunctionalInterface
+    /** 同步前置校验，用于在写入前后各自确认目标仍然有效。 */
     private interface SyncGuard { void verify() throws Exception; }
 }

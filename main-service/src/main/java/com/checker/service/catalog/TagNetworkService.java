@@ -35,6 +35,12 @@ public class TagNetworkService {
             .maximumSize(32).expireAfterWrite(30, TimeUnit.SECONDS).build();
 
     @Autowired
+    /**
+     * 注入数据库访问模板与标签翻译服务。
+     *
+     * @param jdbc         数据库访问模板
+     * @param translations 标签翻译服务
+     */
     public TagNetworkService(JdbcTemplate jdbc, EhTagTranslationService translations) {
         this(jdbc, translations, Ticker.systemTicker(), SNAPSHOT_CACHE_BYTES, SNAPSHOT_MAX_BYTES);
     }
@@ -49,7 +55,18 @@ public class TagNetworkService {
                 .expireAfterWrite(SNAPSHOT_SECONDS, TimeUnit.SECONDS).ticker(ticker).build();
     }
 
-    /** 按请求返回高频标签网络或完整目录快照，后续分页必须使用同一快照。 */
+    /**
+     * 按请求返回高频标签网络或完整目录快照，后续分页必须使用同一快照。
+     *
+     * @param limit 节点数量上限
+     * @param minWeight 边的最小共现权重
+     * @param keyword 标签关键词筛选，可为空
+     * @param offset 快照内的偏移量
+     * @param pageSize 快照的每页数量
+     * @param snapshotId 复用已生成的快照 ID，为空时新建快照
+     * @return 节点、边与分页信息
+     * @throws IllegalArgumentException 参数超出允许范围时抛出
+     */
     public Map<String, Object> network(int limit, int minWeight, String keyword, int offset, int pageSize,
                                        String snapshotId) {
         String query = keyword(keyword);
@@ -79,7 +96,16 @@ public class TagNetworkService {
         return networks.get(new NetworkKey(query, size, weight), this::topNetwork);
     }
 
-    /** 只展开选中标签的直接共现关系，限制返回数量并报告真实关联总数。 */
+    /**
+     * 只展开选中标签的直接共现关系，限制返回数量并报告真实关联总数。
+     *
+     * @param tag 选中的标签
+     * @param keyword 标签关键词筛选，可为空
+     * @param minWeight 边的最小共现权重
+     * @param limit 返回的邻居数量上限
+     * @return 邻居标签与真实关联总数
+     * @throws IllegalArgumentException 参数超出允许范围时抛出
+     */
     public Map<String, Object> neighbors(String tag, String keyword, int minWeight, int limit) {
         if (tag == null || tag.isBlank() || tag.length() > 200) throw new IllegalArgumentException("请选择有效标签");
         return neighborhoods.get(new NeighborhoodKey(keyword(keyword), tag.trim(),
@@ -195,9 +221,39 @@ public class TagNetworkService {
     private static Object[] params(String keyword) {
         return keyword.isBlank() ? new Object[0] : new Object[]{"%" + keyword.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%"};
     }
+    /**
+     * 标签网络查询的缓存键。
+     *
+     * @param keyword   查询关键词，为空表示不限
+     * @param limit     返回的标签数量上限
+     * @param minWeight 关联边的最小权重
+     */
     private record NetworkKey(String keyword, int limit, int minWeight) {}
+    /**
+     * 标签邻居查询的缓存键。
+     *
+     * @param keyword   查询关键词
+     * @param tag       中心标签
+     * @param minWeight 关联边的最小权重
+     * @param limit     返回的邻居数量上限
+     */
     private record NeighborhoodKey(String keyword, String tag, int minWeight, int limit) {}
+    /**
+     * 目录快照，按估算字节数控制缓存占用。
+     *
+     * @param keyword       查询关键词
+     * @param tags          快照中的标签节点
+     * @param estimatedBytes 估算占用字节数
+     */
     private record CatalogSnapshot(String keyword, List<SnapshotTag> tags, int estimatedBytes) {}
+    /**
+     * 快照中的单个标签节点。
+     *
+     * @param name      标签英文名
+     * @param label     标签中文名
+     * @param namespace 标签命名空间
+     * @param value     标签关联数量
+     */
     private record SnapshotTag(String name, String label, String namespace, long value) {
         Map<String, Object> node() {
             return Map.of("name", name, "label", label, "namespace", namespace, "value", value);

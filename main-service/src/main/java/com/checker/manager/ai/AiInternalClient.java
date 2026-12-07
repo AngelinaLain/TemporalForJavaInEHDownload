@@ -29,12 +29,22 @@ public class AiInternalClient {
     private final AiProviderSecretCipher cipher;
     private final Map<String, Semaphore> providerLimits = new ConcurrentHashMap<>();
 
+    /**
+     * 注入内部 AI 调用所需的客户端与密钥解密器。
+     *
+     * @param restTemplate 用于访问内部 AI 服务的请求模板
+     * @param cipher 供应商密钥解密器
+     */
     public AiInternalClient(RestTemplate restTemplate, AiProviderSecretCipher cipher) {
         this.restTemplate = restTemplate;
         this.cipher = cipher;
     }
 
-    /** 查询指定供应商可用模型，并受该供应商的并发限额约束。 */
+    /**
+     * 查询指定供应商可用模型，并受该供应商的并发限额约束。
+     *
+     * @return 供应商可用的模型名称列表；服务未返回模型时为空列表
+     */
     public List<String> models(AiProviderConfigEntity provider) {
         return withPermit(provider, () -> {
             Map<String, Object> request = Map.of(
@@ -49,12 +59,21 @@ public class AiInternalClient {
         });
     }
 
-    /** 把一张采样图片提交给内部向量服务，保留文件名以便识别图片格式。 */
+    /**
+     * 把一张采样图片提交给内部向量服务，保留文件名以便识别图片格式。
+     *
+     * @return 图片的向量表示
+     */
     public VisualEmbedding embed(byte[] image, String filename) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
         MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
         parts.add("image", new ByteArrayResource(image) {
+            /**
+             * 返回上传文件名，未指定时回退为 {@code page.jpg} 以便服务端判断图片格式。
+             *
+             * @return 上传文件名
+             */
             @Override
             public String getFilename() {
                 return filename == null || filename.isBlank() ? "page.jpg" : filename;
@@ -64,7 +83,11 @@ public class AiInternalClient {
                 new HttpEntity<>(parts, headers), VisualEmbedding.class);
     }
 
-    /** 读取本地向量模型状态，用于界面展示和任务启动前检查。 */
+    /**
+     * 读取本地向量模型状态，用于界面展示和任务启动前检查。
+     *
+     * @return 向量模型状态键值对；服务未返回内容时为空映射
+     */
     public Map<String, Object> embeddingStatus() {
         @SuppressWarnings("unchecked")
         Map<String, Object> status = restTemplate.getForObject(
@@ -72,7 +95,11 @@ public class AiInternalClient {
         return status == null ? Map.of() : status;
     }
 
-    /** 整理文本和可选图片，调用指定供应商模型并拒绝空回复。 */
+    /**
+     * 整理文本和可选图片，调用指定供应商模型并拒绝空回复。
+     *
+     * @return 模型返回的非空文本内容
+     */
     public String chat(AiProviderConfigEntity provider, String model, String prompt,
                        List<ImagePayload> images) {
         return withPermit(provider, () -> {

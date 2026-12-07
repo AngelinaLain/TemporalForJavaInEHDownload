@@ -24,12 +24,22 @@ public class KomgaImportReviewController {
 
     private final KomgaImportReviewService reviewService;
 
+    /**
+     * 注入 Komga 导入复核服务。
+     *
+     * @param reviewService 导入复核服务
+     */
     public KomgaImportReviewController(KomgaImportReviewService reviewService) {
         this.reviewService = reviewService;
     }
 
     /**
      * 分页读取复核记录，同时返回失败与等待数量。
+     *
+     * @param page   页码，从 1 开始
+     * @param size   每页数量
+     * @param status 状态过滤，默认 KOMGA_IMPORT_FAILED
+     * @return 复核记录与数量统计；参数非法时返回 400 错误
      */
     @GetMapping
     public Result<Map<String, Object>> list(
@@ -45,6 +55,9 @@ public class KomgaImportReviewController {
 
     /**
      * 认领记录并启动只做 Komga 确认的工作流。
+     *
+     * @param gid 画廊 GID
+     * @return 工作流标识；记录不存在返回 404、状态冲突返回 409、启动失败返回业务错误
      */
     @PostMapping("/{gid}/retry")
     public Result<Map<String, String>> retry(@PathVariable Long gid) {

@@ -18,11 +18,20 @@ import java.util.Map;
 public class DynamicAiController {
     private final DynamicAiClient client;
 
+    /**
+     * 注入动态供应商客户端。
+     *
+     * @param client 动态供应商客户端
+     */
     public DynamicAiController(DynamicAiClient client) {
         this.client = client;
     }
 
-    /** 测试目标模型服务并返回可选模型，连接异常时只返回统一说明。 */
+    /**
+     * 测试目标模型服务并返回可选模型，连接异常时只返回统一说明。
+     *
+     * @return 模型列表或错误说明的响应；参数错误返回 400，连接失败返回 503
+     */
     @PostMapping("/models")
     public ResponseEntity<?> models(@RequestBody DynamicAiRequest request) {
         try {
@@ -35,7 +44,11 @@ public class DynamicAiController {
         }
     }
 
-    /** 调用选定模型，区分参数错误与服务不可用，避免把远端异常详情返回调用方。 */
+    /**
+     * 调用选定模型，区分参数错误与服务不可用，避免把远端异常详情返回调用方。
+     *
+     * @return 模型正文或错误说明的响应；参数错误返回 400，调用失败返回 503
+     */
     @PostMapping("/chat")
     public ResponseEntity<?> chat(@RequestBody DynamicAiRequest request) {
         try {

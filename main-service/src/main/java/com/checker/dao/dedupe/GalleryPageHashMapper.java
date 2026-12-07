@@ -11,7 +11,12 @@ import org.apache.ibatis.annotations.Select;
  */
 @Mapper
 public interface GalleryPageHashMapper extends BaseMapper<GalleryPageHashEntity> {
-    /** 在数据库完成去重计数，避免把所有画廊编号拉进内存。 */
+    /**
+     * 在数据库完成去重计数，避免把所有画廊编号拉进内存。
+     *
+     * @param version 感知哈希算法版本
+     * @return 该版本下已有哈希数据的画廊数量
+     */
     @Select("SELECT COUNT(DISTINCT gid) FROM eh_gallery_page_hashes WHERE algorithm_version = #{version}")
     long countCurrentGalleries(@Param("version") int version);
 }

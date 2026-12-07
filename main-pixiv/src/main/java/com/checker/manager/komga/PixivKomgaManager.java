@@ -21,14 +21,29 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Every operation is scoped to the configured Pixiv library ID. */
+/**
+ * Pixiv 的 Komga 客户端，负责触发扫描、等待书目入库、确认合集归属与清理。
+ *
+ * <p>所有操作都限定在配置的 Pixiv 库 ID 内。</p>
+ */
 @Component
 public class PixivKomgaManager {
+    /** 调用 Komga 的 HTTP 客户端，单次调用超时 30 秒。 */
     private final OkHttpClient http = new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(30)).build();
+    /** JSON 序列化器。 */
     private final ObjectMapper mapper;
+    /** Komga 服务地址，末尾斜杠已去掉。 */
     private final String base;
+    /** Komga X-API-Key。 */
     private final String apiKey;
 
+    /**
+     * 构造 Komga 客户端。
+     *
+     * @param url    Komga 服务地址
+     * @param apiKey Komga X-API-Key
+     * @param mapper JSON 序列化器
+     */
     public PixivKomgaManager(@Value("${pixiv.komga.url:}") String url,
                              @Value("${pixiv.komga.api-key:}") String apiKey, ObjectMapper mapper) {
         this.base = url == null ? "" : url.replaceAll("/+$", "");
@@ -36,10 +51,25 @@ public class PixivKomgaManager {
         this.mapper = mapper;
     }
 
+    /**
+     * 扫描单个 EPUB 并等待 Komga 索引完成，再回写元数据并加入合集。
+     *
+     * @param target         归档目标配置
+     * @param relativeDir    文件所在相对目录
+     * @param filename       文件名
+     * @param prefix         文件名前缀（作品标识）
+     * @param title          期望标题
+     * @param novel          小说元数据，用于回写标签、作者与简介
+     * @param collectionName 合集名，为 {@code null} 时不加入合集
+     * @return 书目 ID 与合集 ID
+     * @throws IllegalStateException    Komga 未配置时抛出
+     * @throws IOException              Komga 10 分钟内未索引到该文件时抛出
+     * @throws Exception                扫描请求或元数据写入失败时抛出
+     */
     public ScanResult scanAndConfirm(ArchiveTargetConfig target, String relativeDir, String filename,
                                      String prefix, String title, PixivCrawlActivity.Novel novel,
                                      String collectionName) throws Exception {
-        if (base.isBlank() || apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Komga is not configured");
+        if (base.isBlank() || apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Komga 未配置");
         Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
                 .post(RequestBody.create(new byte[0])).build();
         execute(scan);
@@ -53,17 +83,28 @@ public class PixivKomgaManager {
             }
             Thread.sleep(15_000);
         }
-        throw new IOException("Komga did not index the Pixiv EPUB within 10 minutes");
+        throw new IOException("Komga 10 分钟内未索引到该 Pixiv EPUB");
     }
 
-    /** Indexes a complete series with one library scan instead of a scan for each chapter. */
+    /**
+     * 一次库扫描索引整个系列，避免逐章触发扫描。
+     *
+     * @param target         归档目标配置
+     * @param books          待索引书目
+     * @param collectionName 合集名，为 {@code null} 时不加入合集
+     * @return 与入参顺序一致的书目 ID 列表（合集 ID 相同）
+     * @throws IllegalArgumentException 书目为空或文件名前缀不符合预期时抛出
+     * @throws IllegalStateException    Komga 未配置时抛出
+     * @throws IOException              Komga 10 分钟内未索引全部章节时抛出
+     * @throws Exception                扫描请求或元数据写入失败时抛出
+     */
     public List<ScanResult> scanAndConfirmBatch(ArchiveTargetConfig target, List<BatchBook> books,
                                                 String collectionName) throws Exception {
-        if (books == null || books.isEmpty()) throw new IllegalArgumentException("No Pixiv books to index");
-        if (base.isBlank() || apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Komga is not configured");
+        if (books == null || books.isEmpty()) throw new IllegalArgumentException("没有待索引的 Pixiv 书目");
+        if (base.isBlank() || apiKey == null || apiKey.isBlank()) throw new IllegalStateException("Komga 未配置");
         for (BatchBook book : books)
             if (!target.accepts(book.filename(), book.prefix()))
-                throw new IllegalArgumentException("Unexpected archive filename prefix");
+                throw new IllegalArgumentException("归档文件名前缀不符合预期");
         Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
                 .post(RequestBody.create(new byte[0])).build();
         execute(scan);
@@ -87,9 +128,19 @@ public class PixivKomgaManager {
             }
             Thread.sleep(15_000);
         }
-        throw new IOException("Komga did not index every Pixiv chapter within 10 minutes");
+        throw new IOException("Komga 10 分钟内未能索引全部 Pixiv 章节");
     }
 
+    /**
+     * 扫描并等待已删除的合并版 EPUB 从 Komga 中消失。
+     *
+     * @param target      归档目标配置
+     * @param relativeDir 文件所在相对目录
+     * @param filename    文件名
+     * @param prefix      文件名前缀（系列标识）
+     * @throws IOException Komga 10 分钟后仍列出该文件时抛出
+     * @throws Exception   扫描请求失败时抛出
+     */
     public void scanAndConfirmRemoved(ArchiveTargetConfig target, String relativeDir,
                                       String filename, String prefix) throws Exception {
         Request scan = authorized(base + "/api/v1/libraries/" + target.komgaLibraryId() + "/scan")
@@ -100,16 +151,26 @@ public class PixivKomgaManager {
             if (findExact(target, relativeDir, filename, prefix, title) == null) return;
             Thread.sleep(15_000);
         }
-        throw new IOException("Komga still lists the removed combined EPUB after 10 minutes");
+        throw new IOException("Komga 10 分钟后仍列出已删除的合并版 EPUB");
     }
 
-    /** Komga collections contain Series IDs. Confirm the book belongs to the Pixiv library first. */
+    /**
+     * 把书目加入名为 [Pixiv] 前缀的合集，必要时创建合集并补 Series ID。
+     *
+     * <p>Komga 合集保存的是 Series ID，因此先确认书目属于目标 Pixiv 库。</p>
+     *
+     * @param name      合集名（不含前缀）
+     * @param bookId    书目 ID
+     * @param libraryId 期望所属的库 ID
+     * @return Komga 合集 ID
+     * @throws IOException 书目不属于目标库、缺少 Series ID、创建或查询合集失败时抛出
+     */
     public synchronized String ensureCollectionMembership(String name, String bookId, String libraryId) throws IOException {
         JsonNode book = mapper.readTree(execute(authorized(base + "/api/v1/books/" + bookId).get().build()));
         if (!libraryId.equals(book.path("libraryId").asText()))
-            throw new IOException("Komga book belongs to another library");
+            throw new IOException("该 Komga 书目不属于目标库");
         String seriesId = book.path("seriesId").asText("");
-        if (seriesId.isBlank()) throw new IOException("Komga book has no Series ID");
+        if (seriesId.isBlank()) throw new IOException("Komga 书目缺少 Series ID");
         String komgaName = "[Pixiv] " + name;
         String id = findCollectionId(komgaName);
         if (id.isBlank()) {
@@ -126,7 +187,7 @@ public class PixivKomgaManager {
             }
             if (id.isBlank()) id = findCollectionId(komgaName);
         }
-        if (id.isBlank()) throw new IOException("Komga did not return the new collection ID");
+        if (id.isBlank()) throw new IOException("Komga 未返回新建合集的 ID");
         JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + id).get().build()));
         LinkedHashSet<String> seriesIds = new LinkedHashSet<>();
         for (JsonNode existing : details.path("seriesIds")) seriesIds.add(existing.asText());
@@ -138,34 +199,67 @@ public class PixivKomgaManager {
         return id;
     }
 
-    /** Komga's search parameter can omit an existing name containing punctuation; page and compare exactly. */
+    /**
+     * 按名称分页精确查找合集 ID。
+     *
+     * <p>Komga 的搜索参数会漏掉含标点的名称，因此改为分页取回后逐条比较。</p>
+     *
+     * @param exactName 完整合集名
+     * @return 合集 ID，未找到时返回空串
+     * @throws IOException 合集列表格式非法或分页超出安全上限时抛出
+     */
     private String findCollectionId(String exactName) throws IOException {
         for (int index = 0; index < 10; index++) {
             HttpUrl url = HttpUrl.get(base + "/api/v1/collections").newBuilder()
                     .addQueryParameter("size", "100").addQueryParameter("page", String.valueOf(index)).build();
             JsonNode page = mapper.readTree(execute(authorized(url.toString()).get().build()));
             JsonNode content = page.path("content");
-            if (!content.isArray()) throw new IOException("Invalid Komga collection list");
+            if (!content.isArray()) throw new IOException("Komga 合集列表格式非法");
             for (JsonNode collection : content)
                 if (exactName.equals(collection.path("name").asText())) return collection.path("id").asText("");
             if (page.path("last").asBoolean(true)) return "";
         }
-        throw new IOException("Komga collection list exceeds safe pagination limit");
+        throw new IOException("Komga 合集数量超过安全分页上限");
     }
 
+    /**
+     * 重命名 Komga 合集（自动加 [Pixiv] 前缀）。
+     *
+     * @param id   Komga 合集 ID
+     * @param name 新名称（不含前缀）
+     * @throws IOException 请求失败时抛出
+     */
     public void renameCollection(String id, String name) throws IOException {
         byte[] body = mapper.writeValueAsBytes(Map.of("name", "[Pixiv] " + name));
         execute(authorized(base + "/api/v1/collections/" + id)
                 .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
     }
 
+    /**
+     * 删除 Komga 合集。
+     *
+     * @param id Komga 合集 ID
+     * @throws IOException 请求失败时抛出
+     */
     public void deleteCollection(String id) throws IOException {
         execute(authorized(base + "/api/v1/collections/" + id).delete().build());
     }
 
+    /**
+     * 在目标库内按文件名前缀与物理路径精确查找书目。
+     *
+     * @param target      归档目标配置
+     * @param relativeDir 文件所在相对目录
+     * @param filename    文件名
+     * @param prefix      文件名前缀（作品标识）
+     * @param title       作品标题，用于辅助检索
+     * @return 书目 ID，未找到时为 {@code null}
+     * @throws IllegalArgumentException 文件名前缀不符合预期时抛出
+     * @throws IOException              检索结果格式非法、匹配到多个书目或分页超出安全上限时抛出
+     */
     private String findExact(ArchiveTargetConfig target, String relativeDir, String filename,
                              String prefix, String title) throws IOException {
-        if (!target.accepts(filename, prefix)) throw new IllegalArgumentException("Unexpected archive filename prefix");
+        if (!target.accepts(filename, prefix)) throw new IllegalArgumentException("归档文件名前缀不符合预期");
         String libraryId = target.komgaLibraryId();
         String found = null;
         for (String term : List.of(prefix, title, "")) {
@@ -182,18 +276,18 @@ public class PixivKomgaManager {
                 Request request = authorized(url.toString()).post(RequestBody.create(json, MediaType.get("application/json"))).build();
                 JsonNode page = mapper.readTree(execute(request));
                 JsonNode content = page.path("content");
-                if (!content.isArray()) throw new IOException("Invalid Komga search result");
+                if (!content.isArray()) throw new IOException("Komga 检索结果格式非法");
                 for (JsonNode book : content) {
                     if (!libraryId.equals(book.path("libraryId").asText()) || book.path("deleted").asBoolean()) continue;
                     String physical = physicalPath(book.path("url").asText(""));
                     String expected = "/" + relativeDir.replace('\\', '/') + "/" + filename;
                     if (physical == null || !physical.endsWith(expected)) continue;
-                    if (found != null && !found.equals(book.path("id").asText())) throw new IOException("Ambiguous Komga book match");
+                    if (found != null && !found.equals(book.path("id").asText())) throw new IOException("Komga 书目匹配到多个结果");
                     found = book.path("id").asText();
                 }
                 if (term.isEmpty() && found != null) return found;
                 if (page.path("last").asBoolean(true)) break;
-                if (index == pageLimit - 1) throw new IOException("Komga search result exceeds safe pagination limit");
+                if (index == pageLimit - 1) throw new IOException("Komga 检索结果超过安全分页上限");
             }
         }
         return found;
@@ -238,12 +332,27 @@ public class PixivKomgaManager {
                 String detail = response.body() == null ? "" : response.body().string();
                 if (detail.length() > 300) detail = detail.substring(0, 300);
                 throw new IOException("Komga " + request.method() + " " + request.url().encodedPath() +
-                        " HTTP " + response.code() + (detail.isBlank() ? "" : ": " + detail));
+                        " 返回 HTTP " + response.code() + (detail.isBlank() ? "" : "：" + detail));
             }
             return response.body() == null ? new byte[0] : response.body().bytes();
         }
     }
+    /**
+     * 单个书目的扫描确认结果。
+     *
+     * @param bookId       Komga 书目 ID
+     * @param collectionId Komga 合集 ID，未加入合集时为 {@code null}
+     */
     public record ScanResult(String bookId, String collectionId) { }
+    /**
+     * 批量扫描时的一个待索引书目。
+     *
+     * @param relativeDir 文件所在相对目录
+     * @param filename    文件名
+     * @param prefix      文件名前缀（作品标识）
+     * @param title       期望标题
+     * @param metadata    用于回写元数据的小说
+     */
     public record BatchBook(String relativeDir, String filename, String prefix, String title,
                             PixivCrawlActivity.Novel metadata) { }
 }

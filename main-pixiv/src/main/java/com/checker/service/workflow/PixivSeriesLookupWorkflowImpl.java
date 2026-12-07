@@ -11,6 +11,9 @@ import io.temporal.spring.boot.WorkflowImpl;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
 
+/**
+ * Pixiv 系列章节查询工作流实现，按限流与凭证过期情况轮换账号。
+ */
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivSeriesLookupWorkflowImpl implements PixivSeriesLookupWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
@@ -19,6 +22,14 @@ public class PixivSeriesLookupWorkflowImpl implements PixivSeriesLookupWorkflow 
     private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,
             ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(30)).build());
 
+    /**
+     * 分页查询系列下的章节。
+     *
+     * @param seriesId  系列 ID
+     * @param lastOrder 上一页最后一个章节序号，首页为空
+     * @return 系列章节结果
+     * @throws ApplicationFailure 重试耗尽仍无可用账号时抛出
+     */
     @Override public PixivCrawlActivity.SeriesResult series(long seriesId, Integer lastOrder) {
         for (int attempt = 0; attempt < 10; attempt++) {
             PixivLocalActivity.Selection account = local.selectAccount();
@@ -35,6 +46,6 @@ public class PixivSeriesLookupWorkflowImpl implements PixivSeriesLookupWorkflow 
                 Workflow.sleep(Duration.ofSeconds(Math.min(120, 5L << attempt)));
             }
         }
-        throw ApplicationFailure.newNonRetryableFailure("No available Pixiv account", "AccountsExhausted");
+        throw ApplicationFailure.newNonRetryableFailure("无可用 Pixiv 账号", "AccountsExhausted");
     }
 }

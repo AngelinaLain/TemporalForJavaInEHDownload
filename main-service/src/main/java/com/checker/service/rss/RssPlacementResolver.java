@@ -40,16 +40,31 @@ public class RssPlacementResolver {
     /**
      * 归位决策。status 为空表示可以继续归位；否则是任务应停留的状态：
      * WAITING_IMPORT（等待入库）、WAITING_REVIEW（等待人工复核）、SKIPPED_IGNORED（画廊已忽略，无归档可归位）。
+     *
+     * @param rssGid 订阅画廊 GID
+     * @param placementGid 归位目标画廊 GID
+     * @param source 匹配来源
+     * @param reason 决策原因
+     * @param status 任务应停留的状态，为空表示可以继续归位
+     * @param reviewId 关联的人工复核记录 ID
      */
     public record Decision(long rssGid, long placementGid, MatchSource source, String reason,
                            String status, Long reviewId) {
 
-        /** 是否可以继续建立合集关系并整理归档。 */
+        /**
+         * 是否可以继续建立合集关系并整理归档。
+         *
+         * @return 状态为空且已有归位目标时返回 true
+         */
         public boolean ready() {
             return status == null;
         }
 
-        /** 是否是无需重试的终态（已有归属、已忽略等）。 */
+        /**
+         * 是否是无需重试的终态（已有归属、已忽略等）。
+         *
+         * @return 属于无需重试的终态时返回 true
+         */
         public boolean terminal() {
             return status != null && status.startsWith("SKIPPED");
         }
@@ -66,6 +81,13 @@ public class RssPlacementResolver {
     private final DedupeReviewMapper reviews;
     private final DedupeSettingsService dedupeSettings;
 
+    /**
+     * 注入画廊映射器、去重复核映射器与去重设置服务。
+     *
+     * @param galleries      画廊映射器
+     * @param reviews        去重复核映射器
+     * @param dedupeSettings 去重设置服务
+     */
     public RssPlacementResolver(EhGalleriesMapper galleries, DedupeReviewMapper reviews,
                                 DedupeSettingsService dedupeSettings) {
         this.galleries = galleries;
@@ -76,6 +98,9 @@ public class RssPlacementResolver {
     /**
      * 解析订阅画廊的归位对象：优先沿去重关系找到既有画廊，其次等待人工复核，最后在候选组内自动匹配。
      * 任何一步无法确认时都返回可重试或终态，不在归位阶段修改去重结论。
+     *
+     * @param rssGid 订阅画廊 GID
+     * @return 归位决策
      */
     public Decision resolve(long rssGid) {
         EhGalleriesEntity gallery = galleries.selectById(rssGid);

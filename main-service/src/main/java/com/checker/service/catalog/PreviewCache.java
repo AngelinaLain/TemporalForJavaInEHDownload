@@ -6,13 +6,28 @@ import java.util.function.ToLongFunction;
 
 /** 进程内的小型最近使用缓存：限制有效期和总大小，并合并同一键的同时加载请求。 */
 final class PreviewCache<K, V> {
+    /**
+     * 单条缓存项。
+     *
+     * @param value     缓存值
+     * @param expiresAt 过期时间戳（毫秒）
+     * @param weight    该值占用的容量权重（字节数）
+     * @param <V>       缓存值类型
+     */
     private record Entry<V>(V value, long expiresAt, long weight) {}
+    /** 按访问顺序排序的缓存条目，开启 accessOrder 以便淘汰最久未用项。 */
     private final LinkedHashMap<K, Entry<V>> entries = new LinkedHashMap<>(16, .75f, true);
+    /** 分段锁，降低并发加载不同键时的锁竞争。 */
     private final Object[] locks = new Object[16];
+    /** 允许缓存的最大条目数。 */
     private final int maxEntries;
+    /** 允许缓存的最大总权重（字节）。 */
     private final long maxWeight;
+    /** 条目有效期（毫秒）。 */
     private final long ttlMillis;
+    /** 计算值权重的函数，默认取字节长度。 */
     private final ToLongFunction<V> weigh;
+    /** 当前缓存总权重。 */
     private long weight;
 
     PreviewCache(int maxEntries, long maxWeight, long ttlMillis, ToLongFunction<V> weigh) {

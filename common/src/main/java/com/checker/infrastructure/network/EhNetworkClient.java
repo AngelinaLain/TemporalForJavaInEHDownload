@@ -55,9 +55,13 @@ public class EhNetworkClient {
     /** 参与轮转的 Cookie 账号集合 */
     private volatile List<EhNetworkConfig.Cookies> cookieAccounts = List.of();
 
+    /** 单次请求的连接与读取超时时间（秒）。 */
     private static final int TIMEOUT_SECONDS = 15;
+    /** 代理或账号切换的最大尝试次数。 */
     private static final int MAX_FAILOVER_ATTEMPTS = 6;
+    /** 下载时的缓冲区大小（字节）。 */
     private static final int DOWNLOAD_BUFFER_BYTES = 128 * 1024;
+    /** 下载进度回调的最小间隔（毫秒）。 */
     private static final long PROGRESS_CALLBACK_INTERVAL_MS = 1_000;
 
     /**
@@ -152,6 +156,8 @@ public class EhNetworkClient {
 
     /**
      * 通过统一限流和故障切换逻辑读取网页内容。
+     *
+     * @return 页面 HTML 文本
      */
     public String getHtml(String url) {
         log.info("正在请求 EHentai 页面: {}", url);
@@ -160,6 +166,10 @@ public class EhNetworkClient {
 
     /**
      * 按大小上限读取二进制响应，超出限制或源站返回错误时终止，避免无限占用内存。
+     *
+     * @return 二进制响应内容
+     * @throws IllegalArgumentException 大小上限不在 1-100MB 范围内时抛出
+     * @throws ApplicationFailure 图片资源下载失败时抛出
      */
     public byte[] getBytes(String url, long maxBytes) {
         if (maxBytes <= 0 || maxBytes > 100L * 1024 * 1024) {
@@ -210,6 +220,8 @@ public class EhNetworkClient {
 
     /**
      * 发送表单请求，并复用账号、代理与错误处理规则。
+     *
+     * @return 响应正文文本
      */
     public String postForm(String url, Map<String, Object> formParams) {
         log.info("正在提交 EHentai 表单: {}", url);
@@ -222,6 +234,8 @@ public class EhNetworkClient {
 
     /**
      * 发送 JSON 请求，供源站元数据等接口使用。
+     *
+     * @return 响应正文文本
      */
     public String postJson(String url, String jsonBody) {
         log.info("正在提交 JSON 请求: {}", url);
@@ -351,6 +365,8 @@ public class EhNetworkClient {
      * 把下载内容流式写入磁盘分片，依据已保存的响应校验信息请求剩余字节，并报告进度。
      * 源站不支持断点、响应范围不一致或文件已变化时重新开始，避免把不同内容拼成一个归档。
      * 只有实际字节数符合预期才发布为完成文件；普通网络故障保留断点重试，真正取消立即退出。
+     *
+     * @return 下载完成后的文件总字节数
      */
     public long downloadWithResume(String url, Path target) throws IOException {
         return downloadWithResume(url, target, bytes -> {
@@ -361,6 +377,10 @@ public class EhNetworkClient {
      * 把下载内容流式写入磁盘分片，依据已保存的响应校验信息请求剩余字节，并报告进度。
      * 源站不支持断点、响应范围不一致或文件已变化时重新开始，避免把不同内容拼成一个归档。
      * 只有实际字节数符合预期才发布为完成文件；普通网络故障保留断点重试，真正取消立即退出。
+     *
+     * @return 下载完成后的文件总字节数
+     * @throws IOException 网络中断、响应格式不符或写入分片失败时抛出
+     * @throws ApplicationFailure 配额超限、Cookie 失效或下载直链过期时抛出
      */
     public long downloadWithResume(String url, Path target, LongConsumer progress) throws IOException {
         Path partFile = target.resolveSibling(target.getFileName() + ".part");
@@ -670,12 +690,32 @@ public class EhNetworkClient {
         Files.deleteIfExists(metadataFile);
     }
 
+    /**
+     * 描述服务端返回的字节区间，用于断点续传。
+     *
+     * @param start 区间起始字节（含）
+     * @param end   区间结束字节（含）
+     * @param total 文件总字节数
+     */
     private record ContentRange(long start, long end, long total) {
     }
 
+    /**
+     * 记录用于断点续传的校验信息。
+     *
+     * @param etag         ETag 校验值，可空
+     * @param lastModified 资源最后修改时间，可空
+     * @param total        文件总字节数，未知时为 {@code -1}
+     */
     private record ResumeMetadata(String etag, String lastModified, long total) {
+        /** 空元数据，表示没有可用的续传校验信息。 */
         private static final ResumeMetadata EMPTY = new ResumeMetadata(null, null, -1);
 
+        /**
+         * 返回优先使用的校验值：ETag 优先，其次为最后修改时间。
+         *
+         * @return 校验值，两者都为空时返回 {@code null}
+         */
         String validator() {
             return StrUtil.isNotBlank(etag) ? etag : (StrUtil.isNotBlank(lastModified) ? lastModified : null);
         }
@@ -726,8 +766,17 @@ public class EhNetworkClient {
                 .header("Accept-Language", "en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7");
     }
 
+    /**
+     * 构造 HTTP 请求的函数式接口，用于在不同请求形态之间复用统一的客户端配置。
+     */
     @FunctionalInterface
     private interface RequestFactory {
+        /**
+         * 基于给定的请求构造器生成请求。
+         *
+         * @param builder 请求构造器
+         * @return 构造完成的请求
+         */
         Request build(Request.Builder builder);
     }
 

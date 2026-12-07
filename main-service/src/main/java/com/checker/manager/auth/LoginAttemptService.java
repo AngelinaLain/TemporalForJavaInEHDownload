@@ -24,7 +24,11 @@ public class LoginAttemptService {
             .maximumSize(10_000)
             .build();
 
-    /** 同时检查账号和来源地址的失败次数，任一达到阈值就暂时限制尝试。 */
+    /**
+     * 同时检查账号和来源地址的失败次数，任一达到阈值就暂时限制尝试。
+     *
+     * @return 账号或来源地址任一达到阈值时返回 {@code true}
+     */
     public boolean isBlocked(String username, String clientAddress) {
         return blocked.getIfPresent(usernameKey(username)) != null
                 || blocked.getIfPresent(addressKey(clientAddress)) != null;

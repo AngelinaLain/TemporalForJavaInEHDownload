@@ -35,6 +35,13 @@ public class VisualDeduplicationController {
     private final AiVisualReviewJobService reviewJobService;
     private final WorkflowClient workflowClient;
 
+    /**
+     * 注入指纹刷新、AI 复核任务与 Temporal 工作流客户端。
+     *
+     * @param refreshService   视觉指纹刷新服务
+     * @param reviewJobService AI 视觉复核任务服务
+     * @param workflowClient   Temporal 工作流客户端
+     */
     public VisualDeduplicationController(VisualHistoryRefreshService refreshService,
                                          AiVisualReviewJobService reviewJobService,
                                          WorkflowClient workflowClient) {
@@ -45,6 +52,8 @@ public class VisualDeduplicationController {
 
     /**
      * 返回当前指纹算法版本、已生成数量和最近任务状态。
+     *
+     * @return 状态数据
      */
     @GetMapping("/status")
     public Result<Map<String, Object>> status() {
@@ -59,6 +68,9 @@ public class VisualDeduplicationController {
 
     /**
      * 启动历史画廊指纹刷新，可按请求决定是否强制重新计算。
+     *
+     * @param request 可选请求体，force 为 true 时强制重新计算
+     * @return 刷新任务实体；已有刷新任务运行时返回 409 错误
      */
     @PostMapping("/refresh")
     public Result<VisualRefreshJobEntity> refresh(@RequestBody(required = false) Map<String, Boolean> request) {
@@ -72,6 +84,9 @@ public class VisualDeduplicationController {
 
     /**
      * 对用户指定的画廊重新计算归档指纹，常用于重试失败项。
+     *
+     * @param request 需要重试的画廊 GID 列表
+     * @return 刷新任务实体；参数非法返回 400 错误，任务冲突返回 409 错误
      */
     @PostMapping("/refresh/retry")
     public Result<VisualRefreshJobEntity> retry(@RequestBody RetryRequest request) {
@@ -86,6 +101,9 @@ public class VisualDeduplicationController {
 
     /**
      * 为两本画廊启动视觉复核，参数不合法或服务不可用时返回可读错误。
+     *
+     * @param request 左侧与右侧画廊 GID
+     * @return 含任务 ID 与工作流 ID 的映射；参数错误返回 400，工作流启动失败返回 503
      */
     @PostMapping("/ai-review")
     public Result<Map<String, Object>> startAiReview(@RequestBody AiReviewRequest request) {
@@ -105,6 +123,9 @@ public class VisualDeduplicationController {
 
     /**
      * 读取指定 AI 视觉复核任务及其判断结果。
+     *
+     * @param jobId 复核任务 ID
+     * @return 任务详情；任务不存在时返回 404 错误
      */
     @GetMapping("/ai-review/{jobId}")
     public Result<Map<String, Object>> aiReview(@org.springframework.web.bind.annotation.PathVariable String jobId) {
@@ -115,9 +136,20 @@ public class VisualDeduplicationController {
         }
     }
 
+    /**
+     * 重试指纹刷新的请求参数。
+     *
+     * @param gids 需要重试的画廊 GID 列表，为 null 时由服务按最近任务推断
+     */
     public record RetryRequest(List<Long> gids) {
     }
 
+    /**
+     * 启动 AI 视觉复核的请求参数。
+     *
+     * @param leftGid  左侧画廊 GID
+     * @param rightGid 右侧画廊 GID
+     */
     public record AiReviewRequest(long leftGid, long rightGid) {
     }
 }

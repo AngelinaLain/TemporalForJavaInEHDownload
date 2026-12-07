@@ -19,6 +19,7 @@ import java.nio.file.StandardCopyOption;
 @Slf4j
 public final class ComicInfoInjector {
 
+    /** 压缩包内的 ComicInfo 元数据条目名。 */
     public static final String COMIC_INFO_ENTRY = "ComicInfo.xml";
 
     private ComicInfoInjector() {

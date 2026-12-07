@@ -13,7 +13,13 @@ public class NotificationEmailRenderer {
     private static final String FONT = "'Segoe UI','Microsoft YaHei','PingFang SC',Arial,sans-serif";
     private static final String WRAP = "word-break:break-word;overflow-wrap:anywhere;";
 
-    /** 根据实际有值的内容生成统计、状态、画廊和操作入口，缺失内容不输出空区块。 */
+    /**
+     * 根据实际有值的内容生成统计、状态、画廊和操作入口，缺失内容不输出空区块。
+     *
+     * @param email 通知邮件内容
+     * @return 渲染后的 HTML 邮件正文
+     * @throws IllegalArgumentException 邮件内容为空时抛出
+     */
     public String render(NotificationEmail email) {
         if (email == null) throw new IllegalArgumentException("邮件内容不能为空");
         Palette palette = palette(email.level());

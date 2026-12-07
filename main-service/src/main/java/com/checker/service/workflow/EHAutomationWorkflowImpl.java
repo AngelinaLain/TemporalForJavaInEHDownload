@@ -59,7 +59,11 @@ public class EHAutomationWorkflowImpl implements EHAutomationWorkflow {
     private boolean fatalErrorOccurred = false;
 
     @Override
-    /** 读取设置和版本标记，分阶段采集、去重、派发子流程，等待已启动任务结束后汇总通知。 */
+    /**
+     * 读取设置和版本标记，分阶段采集、去重、派发子流程，等待已启动任务结束后汇总通知。
+     *
+     * @param searchOptions 本次自动化的检索条件
+     */
     public void executeAutomation(SearchOptions searchOptions) {
         int existingChildVersion = Workflow.getVersion("idempotent-child-conflict", Workflow.DEFAULT_VERSION, 1);
         // 版本值记录在历史中；重放旧流程时必须继续走原分支，不能改变已经发生的命令顺序。

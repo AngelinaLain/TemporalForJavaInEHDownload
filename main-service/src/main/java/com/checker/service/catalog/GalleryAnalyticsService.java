@@ -21,9 +21,20 @@ public class GalleryAnalyticsService {
     private final Cache<Key, Map<String, Object>> cache = Caffeine.newBuilder()
             .maximumSize(64).expireAfterWrite(30, TimeUnit.SECONDS).build();
 
+    /**
+     * 注入数据库访问模板。
+     *
+     * @param jdbc 数据库访问模板
+     */
     public GalleryAnalyticsService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    /** 规范化筛选组合并复用短期缓存，返回同一范围内的数据概览。 */
+    /**
+     * 规范化筛选组合并复用短期缓存，返回同一范围内的数据概览。
+     *
+     * @param request 分析筛选条件
+     * @return 图表与汇总数据
+     * @throws IllegalArgumentException 时间范围、粒度等选项不受支持时抛出
+     */
     public Map<String, Object> analyze(GalleryAnalyticsRequest request) {
         if (request.getDays() < 0 || request.getDays() > 3650) throw new IllegalArgumentException("时间范围应在 0–3650 天之间");
         String grain = GalleryFilterBuilder.option(request.getGrain(), "day", Set.of("day", "week", "month"), "时间粒度");
@@ -193,5 +204,14 @@ public class GalleryAnalyticsService {
     private static Map<String, Object> item(String name, long value, String filter, String selected) {
         return Map.of("name", name, "value", value, "filter", Map.of(filter, selected));
     }
+    /**
+     * 分析结果的缓存键。
+     *
+     * @param where 过滤条件片段
+     * @param args  过滤条件参数
+     * @param from  统计起始日期
+     * @param to    统计结束日期
+     * @param grain 聚合粒度
+     */
     private record Key(String where, List<Object> args, LocalDate from, LocalDate to, String grain) {}
 }

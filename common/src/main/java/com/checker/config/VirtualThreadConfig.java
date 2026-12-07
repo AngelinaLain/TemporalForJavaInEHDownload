@@ -23,10 +23,13 @@ import java.util.concurrent.Executors;
 @Configuration
 public class VirtualThreadConfig {
 
+    /** 运行环境是否支持虚拟线程（Java 21 及以上）。 */
     static final boolean VIRTUAL_THREADS_SUPPORTED = Runtime.version().feature() >= 21;
 
     /**
      * 优先创建适合网络等待任务的虚拟线程执行器，运行环境不支持或创建失败时回退到普通线程池。
+     *
+     * @return 虚拟线程执行器；运行环境不支持或创建失败时返回普通平台线程池
      */
     @Bean("virtualThreadExecutor")
     @ConditionalOnMissingBean(name = "virtualThreadExecutor")
@@ -55,6 +58,8 @@ public class VirtualThreadConfig {
 
     /**
      * 在支持的运行环境中把 Tomcat 请求执行器切换为虚拟线程，切换失败时保留原执行方式。
+     *
+     * @return Tomcat 协议处理器定制器；执行时尝试把请求执行器替换为虚拟线程
      */
     @Bean
     @ConditionalOnJava(JavaVersion.TWENTY_ONE)

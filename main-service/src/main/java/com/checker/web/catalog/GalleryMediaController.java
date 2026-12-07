@@ -27,10 +27,21 @@ import java.util.concurrent.TimeUnit;
 public class GalleryMediaController {
     private final GalleryMediaService service;
 
+    /**
+     * 注入画廊媒体服务。
+     *
+     * @param service 画廊媒体服务
+     */
     public GalleryMediaController(GalleryMediaService service) { this.service = service; }
 
     /**
      * 返回当前页的图片索引；主动重新检测时清理定位缓存，不批量下载原图。
+     *
+     * @param gid     画廊 GID
+     * @param page    页码，从 1 开始
+     * @param size    每页图片数量
+     * @param refresh 为 true 时重新检测并清理定位缓存
+     * @return 当前页的图片索引数据
      */
     @GetMapping("/gallery-media/{gid}")
     public Result<Map<String, Object>> page(@PathVariable long gid, @RequestParam(defaultValue = "1") int page,
@@ -41,12 +52,20 @@ public class GalleryMediaController {
 
     /**
      * 按本地图库策略读取一张封面，供列表停留预览使用。
+     *
+     * @param gid 画廊 GID
+     * @return 封面图片二进制及私有缓存响应头
      */
     @GetMapping("/gallery-media/{gid}/cover")
     public ResponseEntity<byte[]> cover(@PathVariable long gid) { return image(service.cover(gid)); }
 
     /**
      * 读取指定页的缩略图或原图，仍由服务控制读取大小和并发。
+     *
+     * @param gid       画廊 GID
+     * @param index     图片页序号，从 0 开始
+     * @param thumbnail 为 true 时返回缩略图
+     * @return 图片二进制及私有缓存响应头
      */
     @GetMapping("/gallery-media/{gid}/images/{index}")
     public ResponseEntity<byte[]> pageImage(@PathVariable long gid, @PathVariable int index,
@@ -56,6 +75,9 @@ public class GalleryMediaController {
 
     /**
      * 生成浏览器可访问的 Komga 书籍链接，不在链接中携带服务端密钥。
+     *
+     * @param gid 画廊 GID
+     * @return 含 Komga 链接的响应；无对应书籍时返回空链接
      */
     @GetMapping("/komga-link/{gid}")
     public Result<Map<String, Object>> komgaLink(@PathVariable long gid) { return Result.success(service.komgaLink(gid)); }

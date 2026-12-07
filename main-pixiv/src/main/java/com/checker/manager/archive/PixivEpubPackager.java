@@ -18,23 +18,50 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** Creates EPUB 2 packages with OPF metadata, NCX navigation, and valid XHTML chapters. */
+/**
+ * EPUB 2 打包器，生成带 OPF 元数据、NCX 导航与合法 XHTML 章节的电子书。
+ */
 @Component
 public class PixivEpubPackager {
+    /** 正文中的章节标题标记，形如 {@code [chapter:标题]}。 */
     private static final Pattern CHAPTER = Pattern.compile("\\[chapter:([^]\\r\\n]{1,200})\\]");
+    /** 正文中的图片占位标记，形如 {@code [pixivimage:123]}。 */
     private static final Pattern IMAGE = Pattern.compile("\\[(?:uploadedimage|pixivimage):\\d+(?:-\\d+)?\\]");
+    /** XHTML 命名空间。 */
     private static final String XHTML = "http://www.w3.org/1999/xhtml";
 
+    /**
+     * 打包 EPUB，但不下载正文内嵌图片。
+     *
+     * @param novels    待打包的章节列表
+     * @param title     书名
+     * @param cover     封面字节，可为 {@code null}
+     * @param coverType 封面 MIME 类型
+     * @return 临时 EPUB 文件路径，由调用方负责删除
+     * @throws IOException 图片下载或打包失败时抛出
+     */
     public Path packageBook(List<PixivCrawlActivity.Novel> novels, String title, byte[] cover, String coverType)
             throws IOException {
         return packageBook(novels, title, cover, coverType, url -> {
-            throw new IOException("Embedded image downloader is unavailable");
+            throw new IOException("内嵌图片下载器不可用");
         });
     }
 
+    /**
+     * 打包 EPUB，并通过 {@link ImageLoader} 下载正文内嵌图片。
+     *
+     * @param novels      待打包的章节列表
+     * @param title       书名
+     * @param cover       封面字节，可为 {@code null}
+     * @param coverType   封面 MIME 类型
+     * @param imageLoader 内嵌图片下载器
+     * @return 临时 EPUB 文件路径，由调用方负责删除
+     * @throws IllegalArgumentException 章节列表为空时抛出
+     * @throws IOException              内嵌图片过多、为空、类型不支持或打包失败时抛出
+     */
     public Path packageBook(List<PixivCrawlActivity.Novel> novels, String title, byte[] cover, String coverType,
                             ImageLoader imageLoader) throws IOException {
-        if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("No novels to package");
+        if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("没有可打包的小说");
         Path temp = Files.createTempFile("pixiv-book-", ".epub");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(temp))) {
             byte[] mime = "application/epub+zip".getBytes(StandardCharsets.US_ASCII);
@@ -67,15 +94,15 @@ public class PixivEpubPackager {
                     if (url == null) continue;
                     Image image = images.get(url);
                     if (image == null) {
-                        if (images.size() >= 200) throw new IOException("Too many embedded images in EPUB");
+                        if (images.size() >= 200) throw new IOException("EPUB 内嵌图片数量过多");
                         PixivCoverClient.Cover downloaded = imageLoader.load(url);
                         if (downloaded.bytes() == null || downloaded.bytes().length == 0)
-                            throw new IOException("Empty embedded image " + key);
+                            throw new IOException("内嵌图片内容为空：" + key);
                         String extension = switch (downloaded.type()) {
                             case "image/jpeg" -> "jpg";
                             case "image/png" -> "png";
                             case "image/gif" -> "gif";
-                            default -> throw new IOException("Unsupported embedded image type");
+                            default -> throw new IOException("不支持的内嵌图片类型");
                         };
                         String name = String.format("images/image-%04d.%s", images.size() + 1, extension);
                         put(zip, "OEBPS/" + name, downloaded.bytes());
@@ -98,7 +125,7 @@ public class PixivEpubPackager {
         } catch (Exception e) {
             Files.deleteIfExists(temp);
             if (e instanceof IOException io) throw io;
-            throw new IOException("EPUB packaging failed", e);
+            throw new IOException("EPUB 打包失败", e);
         }
     }
 
@@ -205,9 +232,29 @@ public class PixivEpubPackager {
         zip.write(data);
         zip.closeEntry();
     }
+    /**
+     * EPUB 中的一个章节页。
+     *
+     * @param filename 包内文件名
+     * @param title    章节标题
+     */
     private record Page(String filename, String title) { }
+    /**
+     * 已写入包内的一张图片。
+     *
+     * @param name 包内文件名
+     * @param type MIME 类型
+     */
     private record Image(String name, String type) { }
+    /** 正文内嵌图片下载器。 */
     @FunctionalInterface public interface ImageLoader {
+        /**
+         * 下载指定地址的图片。
+         *
+         * @param url 图片地址
+         * @return 图片字节与 MIME 类型
+         * @throws IOException 下载失败时抛出
+         */
         PixivCoverClient.Cover load(String url) throws IOException;
     }
 }

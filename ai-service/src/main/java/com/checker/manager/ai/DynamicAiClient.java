@@ -18,15 +18,26 @@ import java.time.Duration;
 /** 根据每次请求的供应商配置调用兼容接口，支持纯文字和少量图片输入。 */
 @Service
 public class DynamicAiClient {
+    /** 单次请求允许携带的最大图片张数。 */
     private static final int MAX_IMAGES = 8;
+    /** 请求体中 Base64 图片数据的总字符上限。 */
     private static final int MAX_BASE64_CHARS = 28_000_000;
     private final RestClient.Builder restClientBuilder;
 
+    /**
+     * 注入可复制的请求构造器，每次调用再派生独立配置。
+     *
+     * @param restClientBuilder RestClient 构造器
+     */
     public DynamicAiClient(RestClient.Builder restClientBuilder) {
         this.restClientBuilder = restClientBuilder;
     }
 
-    /** 读取目标服务的模型列表，去掉空项和重复项后排序返回。 */
+    /**
+     * 读取目标服务的模型列表，去掉空项和重复项后排序返回。
+     *
+     * @return 去重并排序后的模型名称；服务未返回模型时返回空列表
+     */
     public List<String> models(String baseUrl, String apiKey, Integer timeoutSeconds) {
         @SuppressWarnings("unchecked")
         Map<String, Object> response = request(baseUrl, apiKey, timeoutSeconds).get()
@@ -42,7 +53,13 @@ public class DynamicAiClient {
                 .distinct().sorted().toList();
     }
 
-    /** 校验模型和提示词，组装聊天请求，并提取模型返回的正文。 */
+    /**
+     * 校验模型和提示词，组装聊天请求，并提取模型返回的正文。
+     *
+     * @param input 聊天请求参数
+     * @return 模型返回的正文
+     * @throws IllegalArgumentException 模型名称、提示词或图片参数不合法时抛出
+     */
     public String chat(DynamicAiRequest input) {
         if (input == null || input.model() == null || input.model().isBlank()) {
             throw new IllegalArgumentException("模型名称不能为空");

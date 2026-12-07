@@ -8,10 +8,17 @@ import io.temporal.failure.ActivityFailure;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
 
-/** Sends a credential-free alert through the existing main-service notification queue. */
+/**
+ * 通过主服务已有的通知队列发送不含凭证的告警。
+ */
 final class PixivIpAlert {
     private PixivIpAlert() { }
 
+    /**
+     * 发送 Pixiv IP 封禁告警邮件。
+     *
+     * @param operation 触发封禁的业务操作名称
+     */
     static void notifyBlocked(String operation) {
         PixivAlertActivity alerts = Workflow.newActivityStub(PixivAlertActivity.class,
                 ActivityOptions.newBuilder().setTaskQueue(Constants.TASK_QUEUE)

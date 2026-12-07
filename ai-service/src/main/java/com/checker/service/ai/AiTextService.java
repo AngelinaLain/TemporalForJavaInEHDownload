@@ -15,18 +15,37 @@ import java.util.Map;
 /** 组织摘要与标签翻译提示词，并把模型文本还原为业务结果。 */
 @Service
 public class AiTextService {
+    /** 日志记录器。 */
     private static final Logger log = LoggerFactory.getLogger(AiTextService.class);
     private final DefaultAiManager model;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    /**
+     * 注入默认模型调用器。
+     *
+     * @param model 默认模型调用器
+     */
     public AiTextService(DefaultAiManager model) {
         this.model = model;
     }
 
+    /**
+     * 按请求中的标题和标签生成画廊摘要。
+     *
+     * @param request 包含 {@code title} 与 {@code tags} 的请求参数，缺省时使用默认占位文本
+     * @return 中文摘要文本
+     */
     public String generateSummary(Map<String, Object> request) {
         return summary(request.getOrDefault("title", "未知"), request.getOrDefault("tags", "无"));
     }
 
+    /**
+     * 根据标题与标签生成约 150 字的中文摘要。
+     *
+     * @param title 画廊标题，为空时按“未知”处理
+     * @param tags  标签列表，为空时按“无”处理
+     * @return 中文摘要文本
+     */
     public String generateGallerySummary(String title, List<String> tags) {
         return summary(title == null || title.isBlank() ? "未知" : title,
                 tags == null || tags.isEmpty() ? "无" : String.join(", ", tags));
@@ -40,6 +59,12 @@ public class AiTextService {
         return model.call(template.create());
     }
 
+    /**
+     * 批量把 EHentai 标签翻译成简体中文，保持“命名空间:标签名”的格式。
+     *
+     * @param request 包含 {@code tags} 列表的请求参数
+     * @return 原始标签到中文译文的映射，无可翻译标签或解析失败时为空映射
+     */
     public Map<String, String> batchTranslateTags(Map<String, Object> request) {
         Object tagsObj = request.get("tags");
         List<String> tags = new ArrayList<>();

@@ -25,6 +25,7 @@ import java.util.Map;
 @RequestMapping("/api/ai")
 public class AiController {
 
+    /** 日志记录器。 */
     private static final Logger log = LoggerFactory.getLogger(AiController.class);
 
     @Autowired
@@ -32,7 +33,11 @@ public class AiController {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    /** 用标题和标签生成中文摘要；网络失败与内部异常分别返回对应状态。 */
+    /**
+     * 用标题和标签生成中文摘要；网络失败与内部异常分别返回对应状态。
+     *
+     * @return 中文摘要；网络失败时返回 503 与离线说明，内部异常时返回 500 与统一错误说明
+     */
     @PostMapping("/generate-summary")
     public ResponseEntity<String> generateSummary(@RequestBody Map<String, Object> request) {
         String prompt = "你是一个专门为漫画编写剧情概要的助手。请为画廊生成150字左右的中文简介。标题: {title}, 标签: {tags}";
@@ -58,6 +63,8 @@ public class AiController {
     /**
      * 把多个标签合并成一次模型请求，减少网络往返和重复提示词。
      * 模型结果会按输入顺序还原成“原标签到中文译名”的对应关系。
+     *
+     * @return 原标签到中文译名的映射；没有有效标签或调用失败时返回空映射
      */
     @PostMapping("/batch-translate-tags")
     public ResponseEntity<Map<String, String>> batchTranslateTags(@RequestBody Map<String, Object> request) {

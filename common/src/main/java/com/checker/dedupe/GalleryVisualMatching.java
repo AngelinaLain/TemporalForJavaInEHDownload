@@ -18,13 +18,19 @@ public final class GalleryVisualMatching {
     /**
      * 先整理两侧有效页面，再用动态规划寻找保持阅读顺序的最多相似页。
      * 回溯匹配后综合页面覆盖率和哈希距离计算分数；只有画质差距足够明显时才推荐某个版本。
+     *
+     * @return 视觉匹配结果，包含相似度、匹配页数、覆盖率、画质差距与推荐版本
      */
     public static GalleryVisualMatch match(Long leftGid, List<GalleryPageFingerprint> leftInput,
                                            Long rightGid, List<GalleryPageFingerprint> rightInput) {
         return match(leftGid, leftInput, rightGid, rightInput, DedupeSettings.defaults());
     }
 
-    /** 按本轮设置比较页面；样本数量、覆盖率和画质差距都足够时才推荐版本。 */
+    /**
+     * 按本轮设置比较页面；样本数量、覆盖率和画质差距都足够时才推荐版本。
+     *
+     * @return 按指定设置计算的视觉匹配结果；证据不足时不推荐版本
+     */
     public static GalleryVisualMatch match(Long leftGid, List<GalleryPageFingerprint> leftInput,
                                            Long rightGid, List<GalleryPageFingerprint> rightInput,
                                            DedupeSettings settings) {

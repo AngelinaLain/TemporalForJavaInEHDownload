@@ -40,6 +40,14 @@ public class GalleryMediaService {
             index -> 128L + index.location().length() * 2L + index.names().stream().mapToLong(name -> 64L + name.length() * 2L).sum());
     private final PreviewCache<String, ImageData> thumbnails = new PreviewCache<>(256, 32L * 1024 * 1024, 300_000, image -> image.bytes().length);
 
+    /**
+     * 注入画廊映射器、Komga 媒体客户端、挂载归档存储与网络配置。
+     *
+     * @param galleries 画廊映射器
+     * @param komga     Komga 媒体客户端
+     * @param mounted   挂载归档存储
+     * @param config    网络配置
+     */
     public GalleryMediaService(EhGalleriesMapper galleries, KomgaMediaClient komga,
                                MountedArchiveStorage mounted, EhNetworkConfig config) {
         this.galleries = galleries;
@@ -48,12 +56,23 @@ public class GalleryMediaService {
         this.config = config;
     }
 
-    /** 返回当前页图片索引；只列出图片，不提前读取这一页的所有原图。 */
+    /**
+     * 返回当前页图片索引；只列出图片，不提前读取这一页的所有原图。
+     *
+     * @param gid 画廊 GID
+     * @param page 页码，从 1 开始
+     * @param size 每页数量
+     * @return 图片索引与分页信息
+     */
     public Map<String, Object> page(long gid, int page, int size) {
         return page(gid, page, size, false);
     }
 
-    /** 清除指定画廊的预览缓存，使更新后的 Komga ID 立即用于图片和跳转链接。 */
+    /**
+     * 清除指定画廊的预览缓存，使更新后的 Komga ID 立即用于图片和跳转链接。
+     *
+     * @param gid 画廊 GID
+     */
     public void invalidate(long gid) {
         EhGalleriesEntity previous;
         try { previous = metadata.getOrLoad(gid, () -> galleries.getPreviewMetadata(gid)); }
@@ -66,7 +85,16 @@ public class GalleryMediaService {
         }
     }
 
-    /** 返回当前页图片索引；只列出图片，不提前读取这一页的所有原图。 */
+    /**
+     * 返回当前页图片索引；只列出图片，不提前读取这一页的所有原图。
+     *
+     * @param gid 画廊 GID
+     * @param page 页码，从 1 开始
+     * @param size 每页数量
+     * @param refresh 是否跳过缓存重新读取
+     * @return 图片索引与分页信息
+     * @throws ResponseStatusException 画廊不存在或索引不可用时抛出
+     */
     public Map<String, Object> page(long gid, int page, int size, boolean refresh) {
         if (page < 1 || !PAGE_SIZES.contains(size)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分页大小只支持 10、20、50、100");
         return limited(() -> {
@@ -101,7 +129,15 @@ public class GalleryMediaService {
         });
     }
 
-    /** 校验图片页码，并按需要复用缩略图缓存或读取当前原图。 */
+    /**
+     * 校验图片页码，并按需要复用缩略图缓存或读取当前原图。
+     *
+     * @param gid 画廊 GID
+     * @param index 图片序号，从 0 开始
+     * @param thumbnail 是否返回缩略图
+     * @return 图片字节与格式
+     * @throws ResponseStatusException 序号越界或文件不可读时抛出
+     */
     public ImageData image(long gid, int index, boolean thumbnail) {
         if (index < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "页码必须大于 0");
         return limited(() -> {
@@ -114,7 +150,13 @@ public class GalleryMediaService {
         });
     }
 
-    /** 按与预览相同的本地来源读取封面，优先复用已有缩略图缓存。 */
+    /**
+     * 按与预览相同的本地来源读取封面，优先复用已有缩略图缓存。
+     *
+     * @param gid 画廊 GID
+     * @return 封面字节与格式
+     * @throws ResponseStatusException 缺少可用封面时抛出
+     */
     public ImageData cover(long gid) {
         return limited(() -> {
             EhGalleriesEntity gallery = requireGallery(gid);
@@ -130,7 +172,13 @@ public class GalleryMediaService {
         });
     }
 
-    /** 生成浏览器可访问的 Komga 链接，保留部署路径并去除凭据等敏感地址部分。 */
+    /**
+     * 生成浏览器可访问的 Komga 链接，保留部署路径并去除凭据等敏感地址部分。
+     *
+     * @param gid 画廊 GID
+     * @return 含链接与部署路径的映射
+     * @throws IllegalArgumentException 画廊未关联 Komga 书籍时抛出
+     */
     public Map<String, Object> komgaLink(long gid) {
         EhGalleriesEntity gallery = requireGallery(gid);
         if (!hasBook(gallery)) return Map.of("available", false, "url", "", "message", "该画廊尚未关联 Komga 书籍");
@@ -309,9 +357,30 @@ public class GalleryMediaService {
         finally { budget.release(); }
     }
 
+    /**
+     * 一次媒体来源扫描的结果快照。
+     *
+     * @param source      来源标识
+     * @param total       扫描到的条目总数
+     * @param location    扫描位置
+     * @param names       扫描到的文件名列表
+     * @param message     结果提示信息
+     * @param diagnostics 诊断明细
+     */
     record SourceIndex(String source, int total, String location, List<String> names, String message, List<Map<String, String>> diagnostics) {}
-    /** 把图片字节和已识别的格式一起交给控制器，保证响应头与实际内容一致。 */
+    /**
+     * 把图片字节和已识别的格式一起交给控制器，保证响应头与实际内容一致。
+     *
+     * @param bytes 图片字节
+     * @param mimeType 图片格式
+     */
     public record ImageData(byte[] bytes, String mimeType) {
+        /**
+         * 由图片字节推算 MIME 类型并构造预览数据。
+         *
+         * @param bytes 图片字节
+         * @throws IOException 无法从字节推断 MIME 类型时抛出
+         */
         public ImageData(byte[] bytes) throws IOException { this(bytes, PreviewImageCodec.mime(bytes)); }
     }
 }

@@ -23,7 +23,9 @@ import java.util.Map;
 /** 在本机加载视觉模型，将图片转换成可用于相似度比较的单位向量。 */
 @Service
 public class VisualEmbeddingService {
+    /** 图像归一化所用的 RGB 通道均值。 */
     private static final float[] MEAN = {0.485f, 0.456f, 0.406f};
+    /** 图像归一化所用的 RGB 通道标准差。 */
     private static final float[] STD = {0.229f, 0.224f, 0.225f};
 
     private final VisualEmbeddingProperties properties;
@@ -31,11 +33,24 @@ public class VisualEmbeddingService {
     private volatile OrtSession session;
     private volatile OrtEnvironment environment;
 
+    /**
+     * 注入视觉向量模型配置。
+     *
+     * @param properties 视觉向量模型配置
+     */
     public VisualEmbeddingService(VisualEmbeddingProperties properties) {
         this.properties = properties;
     }
 
-    /** 校验并解码图片，完成尺寸和通道归一化，再推理并返回带模型版本的向量。 */
+    /**
+     * 校验并解码图片，完成尺寸和通道归一化，再推理并返回带模型版本的向量。
+     *
+     * @param imageBytes 图片字节内容
+     * @return 带模型版本的视觉向量
+     * @throws IllegalStateException 本地视觉向量功能未启用、模型未加载或输出格式不受支持时抛出
+     * @throws IllegalArgumentException 图片为空、无法解码或像素数超过安全限制时抛出
+     * @throws OrtException 加载模型或执行推理失败时抛出
+     */
     public VisualEmbedding embed(byte[] imageBytes) throws IOException, OrtException {
         if (!properties.isEnabled()) throw new IllegalStateException("本地视觉向量功能未启用");
         if (imageBytes == null || imageBytes.length == 0) throw new IllegalArgumentException("图片不能为空");
@@ -61,7 +76,11 @@ public class VisualEmbeddingService {
         }
     }
 
-    /** 查看启用状态和模型文件是否存在，不触发模型初始化。 */
+    /**
+     * 查看启用状态和模型文件是否存在，不触发模型初始化。
+     *
+     * @return 包含启用状态、可用性、模型名称、版本、输入尺寸和模型路径的状态映射
+     */
     public Map<String, Object> status() {
         Path model = modelPath();
         Map<String, Object> status = new LinkedHashMap<>();

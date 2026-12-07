@@ -25,17 +25,31 @@ public class DedupeSettingsController {
             "visualPageDistance", "visualMinMatchedPages", "visualMinCoverage", "visualQualityDelta");
     private final DedupeSettingsService service;
 
+    /**
+     * 注入去重设置服务。
+     *
+     * @param service 去重设置服务
+     */
     public DedupeSettingsController(DedupeSettingsService service) {
         this.service = service;
     }
 
-    /** 查询全局参数及默认参数，不产生数据库写入。 */
+    /**
+     * 查询全局参数及默认参数，不产生数据库写入。
+     *
+     * @return 当前参数与默认参数
+     */
     @GetMapping
     public Result<Map<String, DedupeSettings>> get() {
         return Result.success(view(service.current()));
     }
 
-    /** 仅接受完整的整数参数对象，拒绝小数、字符串和遗漏字段，避免误保存。 */
+    /**
+     * 仅接受完整的整数参数对象，拒绝小数、字符串和遗漏字段，避免误保存。
+     *
+     * @param request 完整的去重参数对象
+     * @return 保存后的参数与默认参数；参数不合法时返回 400 错误
+     */
     @PutMapping
     public Result<Map<String, DedupeSettings>> save(@RequestBody JsonNode request) {
         try {

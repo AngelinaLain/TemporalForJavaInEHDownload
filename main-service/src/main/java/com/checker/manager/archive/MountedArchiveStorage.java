@@ -41,24 +41,41 @@ public class MountedArchiveStorage {
     private volatile PreviewIndex previewIndex;
     private PreviewIndexFailure previewIndexFailure;
 
+    /**
+     * 注入归档挂载路径配置。
+     *
+     * @param config 网络与归档相关配置，用于解析归档根目录
+     */
     public MountedArchiveStorage(EhNetworkConfig config) {
         this.config = config;
     }
 
-    /** 检查配置的归档根目录是否存在且可读。 */
+    /**
+     * 检查配置的归档根目录是否存在且可读。
+     *
+     * @return 根目录存在、是目录且可读时返回 {@code true}
+     */
     public boolean isReadable() {
         Optional<Path> root = configuredRoot();
         return root.isPresent() && Files.isDirectory(root.get()) && Files.isReadable(root.get());
     }
 
-    /** 检查归档根目录是否同时具备读取与写入条件。 */
+    /**
+     * 检查归档根目录是否同时具备读取与写入条件。
+     *
+     * @return 根目录存在、可读且可写时返回 {@code true}
+     */
     public boolean isWritable() {
         Optional<Path> root = configuredRoot();
         return root.isPresent() && Files.isDirectory(root.get()) && Files.isReadable(root.get())
                 && Files.isWritable(root.get());
     }
 
-    /** 在挂载目录中打开已定位的归档，并在处理结束时关闭输入流。 */
+    /**
+     * 在挂载目录中打开已定位的归档，并在处理结束时关闭输入流。
+     *
+     * @return 回调函数处理归档输入流后的结果
+     */
     public <T> T read(String relativeDirectory, String filename,
                       SynologyArchiveReader.ArchiveInputFunction<T> function) throws Exception {
         Path archive = resolveExistingArchive(relativeDirectory, filename);
@@ -67,7 +84,15 @@ public class MountedArchiveStorage {
         }
     }
 
-    /** 为分页预览定位可读归档，只返回文件位置，不复制整本归档或解压到磁盘。 */
+    /**
+     * 为分页预览定位可读归档，只返回文件位置，不复制整本归档或解压到磁盘。
+     *
+     * @param relativeDirectory 归档相对目录
+     * @param filename 归档文件名
+     * @return 可读归档的真实路径，未找到时为空
+     * @throws IllegalArgumentException 归档文件超出挂载根目录时抛出
+     * @throws Exception 解析归档真实路径失败时抛出
+     */
     public Optional<Path> findReadableArchive(String relativeDirectory, String filename) throws Exception {
         if (!isReadable() || filename == null || filename.isBlank()) return Optional.empty();
         try {
@@ -81,7 +106,17 @@ public class MountedArchiveStorage {
         }
     }
 
-    /** 按记录路径和稳定 GID 查找预览归档，兼容合集移动、改名后数据库位置尚未更新的旧记录。 */
+    /**
+     * 按记录路径和稳定 GID 查找预览归档，兼容合集移动、改名后数据库位置尚未更新的旧记录。
+     *
+     * @param relativeDirectory 归档相对目录
+     * @param filename 归档文件名
+     * @param gid 画廊 GID
+     * @return 可读归档的真实路径，未找到时为空
+     * @throws IllegalArgumentException 画廊 GID 非正数、目录或文件名超出挂载根目录、文件名与 GID 不一致时抛出
+     * @throws PreviewLookupException 未配置或不可读本地归档挂载，或同一 GID 匹配到多个归档时抛出
+     * @throws Exception 解析挂载目录真实路径失败时抛出
+     */
     public Optional<Path> findReadableArchive(String relativeDirectory, String filename, Long gid) throws Exception {
         if (gid == null || gid <= 0) throw new IllegalArgumentException("画廊 GID 必须为正整数");
         Path configured = configuredRoot().orElseThrow(() -> new PreviewLookupException(
@@ -187,7 +222,20 @@ public class MountedArchiveStorage {
     /** 携带可供界面分类展示的定位失败代码，不把实际服务器路径暴露给前端。 */
     public static final class PreviewLookupException extends IOException {
         private final String code;
+
+        /**
+         * 记录定位失败代码和可展示的说明。
+         *
+         * @param code 失败代码，供界面分类展示
+         * @param message 失败说明，不含实际服务器路径
+         */
         public PreviewLookupException(String code, String message) { super(message); this.code = code; }
+
+        /**
+         * 获取失败代码。
+         *
+         * @return 失败代码
+         */
         public String code() { return code; }
     }
 
@@ -219,12 +267,20 @@ public class MountedArchiveStorage {
         }
     }
 
-    /** 列出指定目录中的受支持归档文件，不返回上传中的临时文件。 */
+    /**
+     * 列出指定目录中的受支持归档文件，不返回上传中的临时文件。
+     *
+     * @return 目录中的受支持归档文件名列表；目录不存在时为空列表
+     */
     public List<String> listArchives() throws Exception {
         return listArchives("");
     }
 
-    /** 列出指定目录中的受支持归档文件，不返回上传中的临时文件。 */
+    /**
+     * 列出指定目录中的受支持归档文件，不返回上传中的临时文件。
+     *
+     * @return 指定目录中的受支持归档文件名列表；目录不存在时为空列表
+     */
     public List<String> listArchives(String relativeDirectory) throws Exception {
         Path directory = resolveDirectory(relativeDirectory);
         if (Files.notExists(directory)) return List.of();

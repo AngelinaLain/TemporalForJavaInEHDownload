@@ -39,25 +39,46 @@ public class KomgaMediaClient {
             .connectTimeout(4, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build();
 
+    /**
+     * 注入 Komga 访问配置与 JSON 解析器。
+     *
+     * @param config 网络与 Komga 相关配置
+     * @param mapper JSON 解析器
+     */
     public KomgaMediaClient(EhNetworkConfig config, ObjectMapper mapper) {
         this.config = config;
         this.mapper = mapper;
     }
 
-    /** 检查是否具备访问 Komga 所需的地址和 API Key。 */
+    /**
+     * 检查是否具备访问 Komga 所需的地址和 API Key。
+     *
+     * @return 地址与 API Key 均已配置时返回 {@code true}
+     */
     public boolean configured() {
         return config.getKomga() != null && config.getKomga().getUrl() != null
                 && !config.getKomga().getUrl().isBlank() && config.getKomga().getApiKey() != null
                 && !config.getKomga().getApiKey().isBlank();
     }
 
-    /** 读取指定书籍当前可用页数，判断关联是否仍能用于预览。 */
+    /**
+     * 读取指定书籍当前可用页数，判断关联是否仍能用于预览。
+     *
+     * @return 书籍当前页数；读取失败或页数为空时返回 {@code 0}
+     */
     public int pageCount(String bookId) throws IOException {
         JsonNode book = mapper.readTree(read(bookId, "", 1024 * 1024));
         return book == null ? 0 : Math.max(0, book.path("media").path("pagesCount").asInt(0));
     }
 
-    /** 完整读取有容量上限的物理书籍目录，供数据库关联修复使用；不读取图片内容。 */
+    /**
+     * 完整读取有容量上限的物理书籍目录，供数据库关联修复使用；不读取图片内容。
+     *
+     * @param cancelled 外部取消检查回调
+     * @return Komga 图库的书籍目录快照
+     * @throws IOException Komga 未配置、分页无效、图库超出容量或读取不完整时抛出
+     * @throws CancellationException 检查到取消标记时抛出
+     */
     public LibrarySnapshot librarySnapshot(BooleanSupplier cancelled) throws IOException {
         if (!configured()) throw new IOException("Komga 图片服务未配置");
         String library = config.getKomga().getLibraryId();
@@ -121,7 +142,14 @@ public class KomgaMediaClient {
         }
     }
 
-    /** Komga 重扫可能更换书籍 ID；只在物理归档唯一匹配时重新定位，不把相似标题当作同一本书。 */
+    /**
+     * Komga 重扫可能更换书籍 ID；只在物理归档唯一匹配时重新定位，不把相似标题当作同一本书。
+     *
+     * @param gid 画廊 GID
+     * @param filename 归档文件名
+     * @return 匹配的 Komga 书籍，未找到时为空
+     * @throws IOException Komga 未配置、GID 无效或候选不唯一时抛出
+     */
     public Optional<PreviewBook> findBook(long gid, String filename) throws IOException {
         if (!configured()) throw new IOException("Komga 图片服务未配置");
         if (gid <= 0) throw new IOException("画廊 GID 无效");
@@ -146,7 +174,16 @@ public class KomgaMediaClient {
         return Optional.of(new PreviewBook(match.getKey(), Math.max(0, count)));
     }
 
-    /** 归档迁移后必须匹配 Library 根目录下的完整目标路径，旧目录中的同名书不能完成确认。 */
+    /**
+     * 归档迁移后必须匹配 Library 根目录下的完整目标路径，旧目录中的同名书不能完成确认。
+     *
+     * @param gid 画廊 GID
+     * @param relativeDirectory 归档相对目录
+     * @param filename 归档文件名
+     * @return 匹配的 Komga 书籍 ID，未找到时为空
+     * @throws IllegalArgumentException 画廊 GID、归档文件名或相对目录无效时抛出
+     * @throws IOException Komga 服务或目标 Library 未配置、读取图库失败时抛出
+     */
     public Optional<String> findBookAtPath(long gid, String relativeDirectory, String filename) throws IOException {
         if (!configured()) throw new IOException("Komga 服务未配置");
         if (gid <= 0 || filename == null || filename.isBlank() || filename.contains("/") || filename.contains("\\"))
@@ -302,14 +339,22 @@ public class KomgaMediaClient {
         return result.substring(0, Math.min(64, result.length()));
     }
 
-    /** 读取指定书籍的一页原图或缩略图，不读取整本归档。 */
+    /**
+     * 读取指定书籍的一页原图或缩略图，不读取整本归档。
+     *
+     * @return 该页原图或缩略图的字节内容
+     */
     public byte[] image(String bookId, int index, boolean thumbnail) throws IOException {
         // Komga 缩略图接口会把最长边缩到 300 像素，适合列表和分页预览。
         // https://komga.org/docs/openapi/get-book-page-thumbnail-by-number/
         return read(bookId, "/pages/" + index + (thumbnail ? "/thumbnail" : ""), MAX_BYTES);
     }
 
-    /** 读取 Komga 生成的封面缩略图。 */
+    /**
+     * 读取 Komga 生成的封面缩略图。
+     *
+     * @return Komga 生成的封面缩略图字节内容
+     */
     public byte[] cover(String bookId) throws IOException {
         return read(bookId, "/thumbnail", 4 * 1024 * 1024);
     }
@@ -357,6 +402,12 @@ public class KomgaMediaClient {
     /** 保留 Komga 的响应状态，让调用方区分旧书籍 ID、图库权限和普通连接错误。 */
     public static final class KomgaHttpException extends IOException {
         private final int statusCode;
+
+        /**
+         * 按 HTTP 状态码生成可读的中文失败说明。
+         *
+         * @param statusCode Komga 返回的 HTTP 状态码
+         */
         public KomgaHttpException(int statusCode) {
             super(statusCode == 401 || statusCode == 403
                     ? "Komga 访问凭据无效或没有图库权限，请检查 Komga API Key"
@@ -364,7 +415,18 @@ public class KomgaMediaClient {
                     : "Komga 图片请求失败（HTTP " + statusCode + "）");
             this.statusCode = statusCode;
         }
+        /**
+         * 获取 HTTP 状态码。
+         *
+         * @return HTTP 状态码
+         */
         public int statusCode() { return statusCode; }
+
+        /**
+         * 判断是否为书籍不存在的错误。
+         *
+         * @return 状态码为 404 时返回 {@code true}
+         */
         public boolean isNotFound() { return statusCode == 404; }
     }
 }

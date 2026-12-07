@@ -21,10 +21,20 @@ public class RssAnalyticsController {
 
     private final RssAnalyticsService analyticsService;
 
+    /**
+     * 注入 RSS 分析服务。
+     *
+     * @param analyticsService RSS 分析服务
+     */
     public RssAnalyticsController(RssAnalyticsService analyticsService) {
         this.analyticsService = analyticsService;
     }
 
+    /**
+     * 汇总 RSS 订阅在发现、入库、匹配与合集归位各环节的统计数据。
+     *
+     * @return 各环节统计指标
+     */
     @GetMapping
     public Result<Map<String, Object>> analytics() {
         return Result.success(analyticsService.analyze());

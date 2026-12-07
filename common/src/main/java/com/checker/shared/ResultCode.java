@@ -7,10 +7,15 @@ import lombok.Getter;
  */
 @Getter
 public enum ResultCode {
+    /** 操作成功。 */
     SUCCESS(200, "操作成功"),
+    /** 系统繁忙或未分类的内部错误。 */
     ERROR(500, "系统繁忙"),
+    /** 请求参数校验失败。 */
     VALIDATE_FAILED(400, "参数校验失败"),
+    /** 未登录或 Token 已过期。 */
     UNAUTHORIZED(401, "暂未登录或Token已经过期"),
+    /** 已登录但没有相关权限。 */
     FORBIDDEN(403, "没有相关权限");
 
     private final Integer code;

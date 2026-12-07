@@ -22,22 +22,35 @@ import java.util.List;
 @ActivityImpl(taskQueues = Constants.AI_TASK_QUEUE)
 public class AiActivityImpl implements AiActivity {
 
+    /** AI 节点不可用时使用的失败类型标识。 */
     private static final String GPU_UNAVAILABLE = "AI_NODE_UNAVAILABLE";
 
     private final AiTextService textService;
 
+    /**
+     * 注入 AI 文本服务。
+     *
+     * @param textService AI 文本服务
+     */
     @Autowired
     public AiActivityImpl(AiTextService textService) {
         this.textService = textService;
     }
 
-    /** 整理缺失的标题和标签后请求摘要，将网络故障转换成任务引擎可识别的失败原因。 */
+    /**
+     * 整理缺失的标题和标签后请求摘要，将网络故障转换成任务引擎可识别的失败原因。
+     *
+     * @param title 画廊标题
+     * @param tags 画廊标签
+     * @return 生成的画廊摘要
+     * @throws ApplicationFailure AI 返回空摘要或 GPU 节点不可用时抛出
+     */
     @Override
     public String generateGallerySummary(String title, List<String> tags) {
         try {
             String summary = textService.generateGallerySummary(title, tags);
             if (summary == null || summary.isBlank()) {
-                throw ApplicationFailure.newFailure("AI returned an empty summary", "AI_EMPTY_RESPONSE");
+                throw ApplicationFailure.newFailure("AI 返回的摘要为空", "AI_EMPTY_RESPONSE");
             }
             return summary;
         } catch (RestClientException | org.springframework.web.reactive.function.client.WebClientRequestException |

@@ -61,6 +61,11 @@ public enum ErrorType {
      */
     SYNOLOGY_DOWNLOAD_ERROR;
 
+    /**
+     * 返回枚举名作为对外错误码。
+     *
+     * @return 错误码，与枚举常量名一致
+     */
     public String getCode() {
         return name();
     }

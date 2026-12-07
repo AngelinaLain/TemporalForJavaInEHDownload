@@ -88,7 +88,14 @@ public class LocalImportActivityImpl implements LocalImportActivity {
     private RssCollectionService rssCollections;
 
     @Override
-    /** 锁定当前画廊工作目录后复用或续传归档，校验并注入元数据，上传成功再更新位置和清理缓存。 */
+    /**
+     * 锁定当前画廊工作目录后复用或续传归档，校验并注入元数据，上传成功再更新位置和清理缓存。
+     *
+     * @param downloadUrl 下载地址
+     * @param gid 画廊 GID
+     * @param sizeMb 源站给出的归档大小，单位 MB
+     * @throws ApplicationFailure 画廊记录不存在、创建本地工作目录失败、上传群晖失败或本地下载/导入失败时抛出
+     */
     public void localDownloadAndImport(String downloadUrl, Long gid, Double sizeMb) {
         ActivityExecutionContext ctx = Activity.getExecutionContext();
         ctx.heartbeat("加载画廊元数据: " + gid);

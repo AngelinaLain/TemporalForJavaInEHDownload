@@ -219,17 +219,34 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
         AtomicLong uploaded = new AtomicLong();
 
         return new SftpProgressMonitor() {
+            /**
+             * 每次传输开始时把已上传字节数清零。
+             *
+             * @param op 传输操作类型
+             * @param src 源文件路径
+             * @param dest 目标文件路径
+             * @param max 预计传输的总字节数
+             */
             @Override
             public void init(int op, String src, String dest, long max) {
                 uploaded.set(0);
             }
 
+            /**
+             * 累加已传输字节数并回报进度，线程被中断时要求停止传输。
+             *
+             * @param count 本次新增的字节数
+             * @return 是否继续传输
+             */
             @Override
             public boolean count(long count) {
                 progress.accept(uploaded.addAndGet(count));
                 return !Thread.currentThread().isInterrupted();
             }
 
+            /**
+             * 传输结束时回报最终累计字节数。
+             */
             @Override
             public void end() {
                 progress.accept(uploaded.get());

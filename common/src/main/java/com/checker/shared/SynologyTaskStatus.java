@@ -26,6 +26,11 @@ public enum SynologyTaskStatus {
         this.value = value;
     }
 
+    /**
+     * 返回群晖 API 使用的原始状态值。
+     *
+     * @return 状态值，如 {@code finished}
+     */
     public String getValue() {
         return value;
     }
@@ -33,6 +38,8 @@ public enum SynologyTaskStatus {
     /**
      * 根据群晖 API 返回的原始状态字符串匹配枚举。
      * 匹配规则为值相等（忽略大小写），未命中返回 null。
+     *
+     * @return 匹配到的状态；入参为空或没有匹配项时返回 {@code null}
      */
     public static SynologyTaskStatus fromApiStatus(String apiStatus) {
         if (apiStatus == null) return null;
@@ -46,6 +53,8 @@ public enum SynologyTaskStatus {
 
     /**
      * 判断该状态是否属于"已完成"类（下载成功可取文件）。
+     *
+     * @return 状态为 {@code finished}、{@code seeding} 或 {@code extracted} 时为 {@code true}
      */
     public boolean isCompleted() {
         return this == FINISHED || this == SEEDING || this == EXTRACTED;
@@ -53,6 +62,8 @@ public enum SynologyTaskStatus {
 
     /**
      * 判断该状态是否属于"出错"类（需要重试或放弃）。
+     *
+     * @return 状态为 {@code error}、{@code broken} 或 {@code file_not_found} 时为 {@code true}
      */
     public boolean isError() {
         return this == ERROR || this == BROKEN || this == FILE_NOT_FOUND;

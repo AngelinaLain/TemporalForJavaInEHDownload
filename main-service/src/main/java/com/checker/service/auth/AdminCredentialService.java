@@ -17,13 +17,26 @@ public class AdminCredentialService {
     private final SecurityProperties properties;
     private final PasswordEncoder encoder;
 
+    /**
+     * 注入数据库访问、安全配置与密码编码器。
+     *
+     * @param jdbc       数据库访问模板
+     * @param properties 安全相关配置
+     * @param encoder    密码编码器
+     */
     public AdminCredentialService(JdbcTemplate jdbc, SecurityProperties properties, PasswordEncoder encoder) {
         this.jdbc = jdbc;
         this.properties = properties;
         this.encoder = encoder;
     }
 
-    /** 核对账号和密码，成功时返回当前凭据版本，供签发登录令牌使用。 */
+    /**
+     * 核对账号和密码，成功时返回当前凭据版本，供签发登录令牌使用。
+     *
+     * @param username 管理员账号
+     * @param password 明文密码
+     * @return 校验通过时的凭据版本，失败返回空
+     */
     public OptionalLong authenticate(String username, String password) {
         boolean admin = isAdmin(username);
         Credential credential = admin ? current(username) : bootstrap();
@@ -32,7 +45,13 @@ public class AdminCredentialService {
         return admin && matches ? OptionalLong.of(credential.version()) : OptionalLong.empty();
     }
 
-    /** 按账号查询当前凭据版本，让所有服务实例在改密提交后立即拒绝旧令牌。 */
+    /**
+     * 按账号查询当前凭据版本，让所有服务实例在改密提交后立即拒绝旧令牌。
+     *
+     * @param username 管理员账号
+     * @param version 令牌中携带的凭据版本
+     * @return 版本是否仍为当前版本
+     */
     public boolean isTokenCurrent(String username, long version) {
         if (version < 0 || !isAdmin(username)) return false;
         List<Long> versions = jdbc.query("SELECT credential_version FROM eh_admin_credentials WHERE username = ?",
@@ -40,7 +59,17 @@ public class AdminCredentialService {
         return version == (versions.isEmpty() ? 0L : versions.get(0));
     }
 
-    /** 在同一事务内核对旧密码、保存新密码并增加版本，避免同时改密相互覆盖。 */
+    /**
+     * 在同一事务内核对旧密码、保存新密码并增加版本，避免同时改密相互覆盖。
+     *
+     * @param username 管理员账号
+     * @param currentPassword 当前密码
+     * @param newPassword 新密码
+     * @param confirmation 新密码确认
+     * @throws IllegalArgumentException 新密码为空或两次输入不一致时抛出
+     * @throws InvalidCurrentPasswordException 当前密码不正确时抛出
+     * @throws IllegalStateException 账号不存在时抛出
+     */
     @Transactional
     public void changePassword(String username, String currentPassword, String newPassword, String confirmation) {
         if (!isAdmin(username)) throw new IllegalArgumentException("当前账号不可修改管理员密码");
@@ -85,9 +114,16 @@ public class AdminCredentialService {
     private Credential bootstrap() { return new Credential(properties.getAdmin().getPasswordHash(), 0); }
     private boolean isAdmin(String username) { return username != null && username.equals(properties.getAdmin().getUsername()); }
 
+    /**
+     * 当前管理员凭据。
+     *
+     * @param hash    密码哈希
+     * @param version 凭据版本号，改密后递增以使旧 token 失效
+     */
     private record Credential(String hash, long version) {}
     /** 区分“当前密码错误”和其他输入错误，便于接口单独计入失败次数。 */
     public static final class InvalidCurrentPasswordException extends IllegalArgumentException {
+        /** 构造“当前密码不正确”异常。 */
         public InvalidCurrentPasswordException() { super("当前密码不正确"); }
     }
 }

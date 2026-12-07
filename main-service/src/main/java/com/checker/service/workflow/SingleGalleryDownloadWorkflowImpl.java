@@ -51,7 +51,13 @@ public class SingleGalleryDownloadWorkflowImpl implements SingleGalleryDownloadW
     private final LocalImportActivity localImportActivity = Workflow.newActivityStub(LocalImportActivity.class, WorkflowSteps.LOCAL_IMPORT_OPTIONS);
 
     @Override
-    /** 区分入库补偿与完整下载，在取得执行机会后提取直链，失败时按错误类别决定重试或阻断。 */
+    /**
+     * 区分入库补偿与完整下载，在取得执行机会后提取直链，失败时按错误类别决定重试或阻断。
+     *
+     * @param gallery 待处理画廊
+     * @param compensateOnly 是否只做入库补偿
+     * @param settings 本轮工作流设置
+     */
     public void processSingleGallery(EhGalleriesEntity gallery, boolean compensateOnly, WorkflowSettings settings) {
         int permitVersion = Workflow.getVersion("global-download-permit", Workflow.DEFAULT_VERSION, 1);
         if (permitVersion == Workflow.DEFAULT_VERSION || compensateOnly) {
@@ -158,7 +164,7 @@ public class SingleGalleryDownloadWorkflowImpl implements SingleGalleryDownloadW
                     return true; // 成功，退出 retry 块
                 }
                 // SYNOLOGY_DOWNLOAD_ERROR 已列入 doNotRetry，Activity 内部会直接上抛
-                throw ApplicationFailure.newFailure("Synology returned error or fake file",
+                throw ApplicationFailure.newFailure("Synology 返回错误或伪造文件",
                         ErrorType.SYNOLOGY_DOWNLOAD_ERROR.getCode());
             });
         } catch (TemporalFailure e) {

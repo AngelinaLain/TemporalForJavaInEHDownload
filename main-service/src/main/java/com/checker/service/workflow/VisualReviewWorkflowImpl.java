@@ -27,7 +27,11 @@ public class VisualReviewWorkflowImpl implements VisualReviewWorkflow {
                     .build());
 
     @Override
-    /** 按任务 ID 调用视觉复核活动，超时与重试由本工作流的活动配置控制。 */
+    /**
+     * 按任务 ID 调用视觉复核活动，超时与重试由本工作流的活动配置控制。
+     *
+     * @param jobId 复核任务 ID
+     */
     public void execute(String jobId) {
         activity.execute(jobId);
     }

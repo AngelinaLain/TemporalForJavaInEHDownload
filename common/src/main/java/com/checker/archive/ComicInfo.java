@@ -36,6 +36,8 @@ public class ComicInfo {
 
     /**
      * 按 ComicInfo 格式生成 XML，省略没有值的字段，并转义文本中的特殊字符。
+     *
+     * @return ComicInfo 格式的 XML 文本；没有值的字段不会出现在结果中
      */
     public String toXml() {
         StringBuilder sb = new StringBuilder(512);

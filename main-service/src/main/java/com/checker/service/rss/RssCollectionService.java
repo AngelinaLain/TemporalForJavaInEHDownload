@@ -48,13 +48,59 @@ public class RssCollectionService {
     private final RssConfig config;
     private final AtomicBoolean running = new AtomicBoolean();
 
+    /**
+     * 一次归位任务的目标订阅与目标合集。
+     *
+     * @param subscriptionId 订阅 ID
+     * @param revision       订阅修订版本
+     * @param collectionId   目标合集 ID
+     */
     record Target(String subscriptionId, int revision, long collectionId) {}
+    /**
+     * 任务执行时读到的画廊状态。
+     *
+     * @param status      画廊当前状态
+     * @param duplicateOf 重复画廊指向的 GID
+     */
     record Gallery(String status, Long duplicateOf) {}
+    /**
+     * 画廊与合集的成员关系。
+     *
+     * @param collectionId 合集 ID
+     * @param signature    成员关系签名，用于判断是否需要更新
+     */
     record Membership(long collectionId, String signature) {}
+    /**
+     * 一条待处理的归位任务。
+     *
+     * @param subscriptionId 订阅 ID
+     * @param gid            画廊 GID
+     * @param collectionId   目标合集 ID
+     * @param revision       订阅修订版本
+     * @param status         任务状态
+     * @param attempts       已尝试次数
+     * @param updatedAt      最近更新时间戳
+     * @param signature      任务签名
+     * @param placementGid   归位目标画廊 GID
+     * @param matchSource    匹配来源
+     * @param reviewId       关联的人工复核记录 ID
+     */
     record Task(String subscriptionId, long gid, long collectionId, int revision, String status,
                 int attempts, long updatedAt, String signature,
                 Long placementGid, String matchSource, Long reviewId) {}
+    /**
+     * 写入前已准备好的任务与签名。
+     *
+     * @param task      任务
+     * @param signature 任务签名
+     */
     record Prepared(Task task, String signature) {}
+    /**
+     * 本次任务的归位结论。
+     *
+     * @param status 任务应停留的状态
+     * @param reason 结论说明
+     */
     record Decision(String status, String reason) {}
 
     private static final RowMapper<Task> TASK_ROW = (rs, row) -> new Task(
@@ -63,6 +109,16 @@ public class RssCollectionService {
             rs.getLong("updated_at"), rs.getString("placement_signature"),
             nullableLong(rs, "placement_gid"), rs.getString("match_source"), nullableLong(rs, "review_id"));
 
+    /**
+     * 注入数据库、事务管理器、归档、归位、执行器与 RSS 配置。
+     *
+     * @param db         数据库访问模板
+     * @param manager    平台事务管理器
+     * @param archives   RSS 合集归档服务
+     * @param placements RSS 归位解析器
+     * @param executor   后台任务执行器
+     * @param config     RSS 配置
+     */
     public RssCollectionService(JdbcTemplate db, PlatformTransactionManager manager,
                                 RssCollectionArchiveService archives, RssPlacementResolver placements,
                                 @Qualifier("backgroundTaskExecutor") TaskExecutor executor, RssConfig config) {
@@ -76,8 +132,10 @@ public class RssCollectionService {
     }
 
     /**
-     * Called before local-import placement resolution: database changes only, no storage or Komga calls.
+     * 归位前只改数据库，不调用存储或 Komga 接口。
      * 匹配到既有画廊时直接把该画廊加入合集，重复版本本身不再单独建立归属。
+     *
+     * @param gid 画廊 GID
      */
     public void assignForGallery(long gid) {
         if (!config.isEnabled()) return;
@@ -86,6 +144,9 @@ public class RssCollectionService {
         tx.executeWithoutResult(status -> assign(gid, placement.placementGid()));
     }
 
+    /**
+     * 定时整理已入库但尚未归入合集的订阅画廊，同一时间只允许一个任务运行。
+     */
     @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
     public void schedule() {
         if (!config.isEnabled() || !running.compareAndSet(false, true)) return;

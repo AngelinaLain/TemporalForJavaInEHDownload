@@ -14,19 +14,29 @@ import java.util.regex.Pattern;
  * 判断不同画廊是否属于同一个系列，主要比较去掉卷号后的标题，再参考作者、原作和封面。
  */
 public final class GallerySeriesMatching {
+    /** 匹配标题开头由活动名或社团名构成的括号片段。 */
     private static final Pattern LEADING_EVENT_OR_CREDIT = Pattern.compile(
             "^(?:\\s*(?:\\[[^\\]]{1,120}]|【[^】]{1,120}】|\\([^)]{1,120}\\)|（[^）]{1,120}）)\\s*)+");
+    /** 匹配标题中表示语言、修正状态的括号片段。 */
     private static final Pattern TRANSLATION_BLOCK = Pattern.compile(
             "(?i)[\\[【(（][^\\]】)）]*(?:chinese|english|中文|中國翻譯|中国翻译|中国翻訳|漢化|汉化|翻译|翻譯|無修正|无修正|digital|カラー)[^\\]】)）]*[\\]】)）]");
+    /** 匹配卷号、话号等卷册标识。 */
     private static final Pattern VOLUME_MARKER = Pattern.compile(
             "(?iu)(?:\\b(?:vol(?:ume)?|ch(?:apter)?|part|episode|ep|book|season)\\.?\\s*[-_:]?\\s*(?:\\d+(?:\\.\\d+)?|[ivxlcdm]+)\\b|第\\s*[0-9０-９一二三四五六七八九十百]+\\s*[巻卷話话章节集部]|(?:その|其)\\s*[0-9０-９一二三四五六七八九十百]+)");
+    /** 匹配标题末尾的序号。 */
     private static final Pattern TRAILING_NUMBER = Pattern.compile("(?iu)(?:[-_:# ]+(?:\\d+(?:\\.\\d+)?|[ivxlcdm]+))$");
+    /** 匹配紧贴文字并后接分隔符的系列序号。 */
     private static final Pattern ATTACHED_SERIES_NUMBER = Pattern.compile(
             "(?iu)([\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsLatin}])\\s*[0-9０-９]+(?=\\s*[-_:：])");
+    /** 匹配标题中的分隔符。 */
     private static final Pattern TITLE_DELIMITER = Pattern.compile("\\s*[-_:：]\\s*");
+    /** 匹配标题开头的方括号署名。 */
     private static final Pattern LEADING_CREDIT = Pattern.compile("^\\s*\\[([^\\]]{2,120})]\\s*");
+    /** 匹配标题开头的 Comiket 场次署名。 */
     private static final Pattern EVENT_CREDIT = Pattern.compile("(?iu)^(?:c|comiket|コミケ)\\s*\\d+");
+    /** 匹配非文字字符，用于归一化标题。 */
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsLatin}\\p{IsDigit}]+");
+    /** 参与系列匹配比对的标签命名空间。 */
     private static final Set<String> SUPPORT_NAMESPACES = Set.of("artist", "group", "parody", "character");
 
     private GallerySeriesMatching() {
@@ -34,6 +44,8 @@ public final class GallerySeriesMatching {
 
     /**
      * 汇总系列标题、封面和相关标签的分数，并给出推荐理由；缺少封面时把主要权重交回标题。
+     *
+     * @return 系列匹配分数以及标题、封面、标签各项相似度和推荐理由
      */
     public static SeriesMatch score(EhGalleriesEntity left, String leftCoverHash,
                                     EhGalleriesEntity right, String rightCoverHash) {
@@ -59,6 +71,8 @@ public final class GallerySeriesMatching {
 
     /**
      * 去掉活动与署名前缀、汉化标记和卷章节编号，统一文字形式，提取用于系列比较的标题主体。
+     *
+     * @return 归一化后的标题主干；输入为空时返回空字符串
      */
     public static String baseTitle(String raw) {
         if (raw == null) return "";
@@ -221,11 +235,29 @@ public final class GallerySeriesMatching {
         if (!credit.isBlank() && !EVENT_CREDIT.matcher(credit).find()) result.add("credit:" + credit);
     }
 
+    /**
+     * 系列匹配评分结果。
+     *
+     * @param score              综合分数（0-100）
+     * @param titleSimilarity    标题相似度（0-100）
+     * @param coverSimilarity    封面相似度（0-100），缺少封面指纹时为 {@code null}
+     * @param metadataSimilarity 作者、原作等辅助标签的相似度（0-100）
+     * @param reason             评分理由说明
+     * @param leftBaseTitle      左侧画廊的系列标题主干
+     * @param rightBaseTitle     右侧画廊的系列标题主干
+     */
     public record SeriesMatch(int score, int titleSimilarity, Integer coverSimilarity,
                               int metadataSimilarity, String reason,
                               String leftBaseTitle, String rightBaseTitle) {
     }
 
+    /**
+     * 标题匹配的中间结果。
+     *
+     * @param similarity 标题相似度（0-100）
+     * @param leftBase   左侧画廊的标题主干
+     * @param rightBase  右侧画廊的标题主干
+     */
     private record TitleMatch(int similarity, String leftBase, String rightBase) {
     }
 }

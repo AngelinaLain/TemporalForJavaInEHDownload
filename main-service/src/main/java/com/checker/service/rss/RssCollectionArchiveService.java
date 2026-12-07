@@ -20,6 +20,15 @@ public class RssCollectionArchiveService {
     private final KomgaMediaClient komga;
     private final GalleryMediaService previews;
 
+    /**
+     * 注入系列同步、归位、画廊、Komga 与预览等依赖。
+     *
+     * @param seriesSync Komga 系列同步服务
+     * @param placements 画廊系列归位服务
+     * @param galleries  画廊映射器
+     * @param komga      Komga 媒体客户端
+     * @param previews   画廊媒体预览服务
+     */
     public RssCollectionArchiveService(KomgaSeriesSyncService seriesSync,
                                        GallerySeriesPlacementService placements,
                                        EhGalleriesMapper galleries, KomgaMediaClient komga,
@@ -31,6 +40,15 @@ public class RssCollectionArchiveService {
         this.previews = previews;
     }
 
+    /**
+     * 把入库后的订阅画廊整理进指定合集，并在完成后刷新归档预览。
+     *
+     * @param gid 画廊 GID
+     * @param collectionId 目标合集 ID
+     * @return 归档整理完成时返回 true
+     * @throws IllegalStateException 画廊未入库或不属于指定合集时抛出
+     * @throws Exception 合集同步或文件移动失败时抛出
+     */
     public boolean synchronize(long gid, long collectionId) throws Exception {
         seriesSync.synchronizeOne(gid, collectionId);
         EhGalleriesEntity gallery = galleries.selectById(gid);

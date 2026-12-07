@@ -33,6 +33,15 @@ public class AiVisualReviewJobService {
     private final AiConfigurationService configurationService;
     private final WorkflowClient workflowClient;
 
+    /**
+     * 注入复核任务映射器、结果映射器、画廊映射器、AI 配置服务与工作流客户端。
+     *
+     * @param jobMapper           AI 视觉复核任务映射器
+     * @param resultMapper        AI 视觉复核结果映射器
+     * @param galleriesMapper     画廊映射器
+     * @param configurationService AI 配置服务
+     * @param workflowClient      Temporal 工作流客户端
+     */
     public AiVisualReviewJobService(AiVisualReviewJobMapper jobMapper,
                                     AiVisualReviewResultMapper resultMapper,
                                     EhGalleriesMapper galleriesMapper,
@@ -47,6 +56,12 @@ public class AiVisualReviewJobService {
 
     /**
      * 检查两个画廊及模型配置，再保存本次复核所用的配置快照。
+     *
+     * @param firstGid 左侧画廊 GID
+     * @param secondGid 右侧画廊 GID
+     * @return 新建的复核任务
+     * @throws IllegalArgumentException GID 非正或两侧相同时抛出
+     * @throws IllegalStateException 前置条件（如模型配置或指纹）不满足时抛出
      * */
     @Transactional
     public AiVisualReviewJobEntity create(long firstGid, long secondGid) {
@@ -91,6 +106,10 @@ public class AiVisualReviewJobService {
 
     /**
      * 优先复用同一对画廊尚未完成的任务，避免反复刷新审核页面时重复请求模型。
+     *
+     * @param firstGid 左侧画廊 GID
+     * @param secondGid 右侧画廊 GID
+     * @return 复用或新建的复核任务
      * */
     @Transactional
     public AiVisualReviewJobEntity createOrReuse(long firstGid, long secondGid) {
@@ -105,6 +124,10 @@ public class AiVisualReviewJobService {
 
     /**
      * 建立或复用复核任务后启动工作流，启动失败时记录失败状态。
+     *
+     * @param leftGid 左侧画廊 GID
+     * @param rightGid 右侧画廊 GID
+     * @return 已提交工作流的复核任务
      * */
     public AiVisualReviewJobEntity launch(long leftGid, long rightGid) {
         AiVisualReviewJobEntity job = createOrReuse(leftGid, rightGid);
@@ -124,6 +147,9 @@ public class AiVisualReviewJobService {
     }
     /**
      * 保存任务对应的工作流标识，便于查询和跟踪执行过程。
+     *
+     * @param jobId 复核任务 ID
+     * @param workflowId 工作流 ID
      * */
     public void attachWorkflow(String jobId, String workflowId) {
         AiVisualReviewJobEntity job = require(jobId);
@@ -133,6 +159,9 @@ public class AiVisualReviewJobService {
 
     /**
      * 把启动失败原因写回任务，避免任务一直停在等待状态。
+     *
+     * @param jobId 复核任务 ID
+     * @param failure 启动失败的异常
      * */
     public void markLaunchFailed(String jobId, Throwable failure) {
         AiVisualReviewJobEntity job = require(jobId);
@@ -146,6 +175,10 @@ public class AiVisualReviewJobService {
 
     /**
      * 读取指定复核任务，不存在时返回业务错误。
+     *
+     * @param jobId 复核任务 ID
+     * @return 复核任务
+     * @throws IllegalArgumentException 任务不存在时抛出
      * */
     public AiVisualReviewJobEntity require(String jobId) {
         AiVisualReviewJobEntity job = jobMapper.selectById(jobId);
@@ -155,6 +188,9 @@ public class AiVisualReviewJobService {
 
     /**
      * 组合任务状态与复核结果，供界面统一展示。
+     *
+     * @param jobId 复核任务 ID
+     * @return 任务状态与结果
      * */
     public Map<String, Object> view(String jobId) {
         AiVisualReviewJobEntity job = require(jobId);

@@ -23,6 +23,13 @@ public class VisualFingerprintService {
     private final VisualMatchMapper visualMatchMapper;
     private final DedupeSettingsService settingsService;
 
+    /**
+     * 注入页哈希映射器、视觉匹配映射器与去重设置服务。
+     *
+     * @param pageHashMapper    画廊页哈希映射器
+     * @param visualMatchMapper 视觉匹配映射器
+     * @param settingsService   去重设置服务
+     */
     public VisualFingerprintService(GalleryPageHashMapper pageHashMapper, VisualMatchMapper visualMatchMapper,
                                     DedupeSettingsService settingsService) {
         this.pageHashMapper = pageHashMapper;
@@ -30,7 +37,13 @@ public class VisualFingerprintService {
         this.settingsService = settingsService;
     }
 
-    /** 在事务中替换某画廊当前算法版本的页面指纹；已有归档指纹时不让预览指纹覆盖它。 */
+    /**
+     * 在事务中替换某画廊当前算法版本的页面指纹；已有归档指纹时不让预览指纹覆盖它。
+     *
+     * @param gid 画廊 GID
+     * @param fingerprints 按页顺序排列的指纹
+     * @return 实际写入的指纹数量
+     */
     @Transactional
     public int replace(Long gid, List<GalleryPageFingerprint> fingerprints) {
         if (gid == null || fingerprints == null || fingerprints.isEmpty()) return 0;
@@ -51,14 +64,24 @@ public class VisualFingerprintService {
         return inserted;
     }
 
-    /** 检查画廊是否已有当前算法版本的指纹。 */
+    /**
+     * 检查画廊是否已有当前算法版本的指纹。
+     *
+     * @param gid 画廊 GID
+     * @return 已有当前版本指纹时返回 true
+     */
     public boolean isCurrent(Long gid) {
         QueryWrapper<GalleryPageHashEntity> query = new QueryWrapper<>();
         query.eq("gid", gid).eq("algorithm_version", PerceptualHash.ALGORITHM_VERSION).last("LIMIT 1");
         return pageHashMapper.selectCount(query) > 0;
     }
 
-    /** 检查是否已从真实归档提取过页面指纹，避免把源站预览指纹混用。 */
+    /**
+     * 检查是否已从真实归档提取过页面指纹，避免把源站预览指纹混用。
+     *
+     * @param gid 画廊 GID
+     * @return 存在归档来源指纹时返回 true
+     */
     public boolean hasArchiveFingerprints(Long gid) {
         QueryWrapper<GalleryPageHashEntity> query = new QueryWrapper<>();
         query.eq("gid", gid).eq("algorithm_version", PerceptualHash.ALGORITHM_VERSION)
@@ -66,7 +89,12 @@ public class VisualFingerprintService {
         return pageHashMapper.selectCount(query) > 0;
     }
 
-    /** 按页顺序读取已保存的指纹，并转换为比较用数据。 */
+    /**
+     * 按页顺序读取已保存的指纹，并转换为比较用数据。
+     *
+     * @param gid 画廊 GID
+     * @return 按页顺序排列的指纹
+     */
     public List<GalleryPageFingerprint> find(Long gid) {
         QueryWrapper<GalleryPageHashEntity> query = new QueryWrapper<>();
         query.eq("gid", gid).eq("algorithm_version", PerceptualHash.ALGORITHM_VERSION)
@@ -74,13 +102,26 @@ public class VisualFingerprintService {
         return pageHashMapper.selectList(query).stream().map(this::toDto).toList();
     }
 
-    /** 比较两个画廊的页面指纹并保存匹配证据，供选优和人工审核复用。 */
+    /**
+     * 比较两个画廊的页面指纹并保存匹配证据，供选优和人工审核复用。
+     *
+     * @param firstGid 第一个画廊 GID
+     * @param secondGid 第二个画廊 GID
+     * @return 匹配结果
+     */
     @Transactional
     public GalleryVisualMatch matchAndPersist(Long firstGid, Long secondGid) {
         return matchAndPersist(firstGid, secondGid, settingsService.current());
     }
 
-    /** 调用方可传入本轮参数快照，保证多个画廊对按照同一标准比较。 */
+    /**
+     * 调用方可传入本轮参数快照，保证多个画廊对按照同一标准比较。
+     *
+     * @param firstGid 第一个画廊 GID
+     * @param secondGid 第二个画廊 GID
+     * @param settings 本轮使用的去重参数
+     * @return 匹配结果
+     */
     @Transactional
     public GalleryVisualMatch matchAndPersist(Long firstGid, Long secondGid, DedupeSettings settings) {
         long leftGid = Math.min(firstGid, secondGid);
@@ -104,7 +145,11 @@ public class VisualFingerprintService {
         return match;
     }
 
-    /** 统计具有当前算法版本指纹的画廊数量。 */
+    /**
+     * 统计具有当前算法版本指纹的画廊数量。
+     *
+     * @return 画廊数量
+     */
     public long countCurrentGalleries() {
         return pageHashMapper.countCurrentGalleries(PerceptualHash.ALGORITHM_VERSION);
     }

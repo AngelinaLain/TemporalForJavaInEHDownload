@@ -28,12 +28,25 @@ public class ArchiveVisualFingerprintExtractor {
     private static final int SAMPLE_COUNT = 16;
     private final TaskExecutor fingerprintExecutor;
 
+    /**
+     * 注入视觉指纹计算所用的专用线程池。
+     *
+     * @param fingerprintExecutor 视觉指纹计算线程池
+     */
     public ArchiveVisualFingerprintExtractor(
             @Qualifier("visualFingerprintExecutor") TaskExecutor fingerprintExecutor) {
         this.fingerprintExecutor = fingerprintExecutor;
     }
 
-    /** 边扫描归档边提交选中页的计算任务，最后汇总成功指纹并报告全部失败的情况。 */
+    /**
+     * 边扫描归档边提交选中页的计算任务，最后汇总成功指纹并报告全部失败的情况。
+     *
+     * @param archive 归档输入流
+     * @param gid 画廊 GID
+     * @param expectedPages 归档的预期页数
+     * @return 成功计算出的页面指纹列表
+     * @throws IOException 所有采样页的视觉指纹均计算失败时抛出
+     */
     public List<GalleryPageFingerprint> extract(InputStream archive, Long gid, Integer expectedPages) throws IOException {
         Set<Integer> selected = sampleIndexes(expectedPages, SAMPLE_COUNT);
         List<PendingFingerprint> pending = new ArrayList<>();
@@ -107,7 +120,11 @@ public class ArchiveVisualFingerprintExtractor {
                 || lower.endsWith(".jfif") || lower.endsWith(".tif") || lower.endsWith(".tiff");
     }
 
-    /** 按常见封面文件名补充采样，避免均匀抽样恰好漏掉封面。 */
+    /**
+     * 按常见封面文件名补充采样，避免均匀抽样恰好漏掉封面。
+     *
+     * @return 文件名是否像封面图
+     */
     public static boolean isLikelyCover(String name) {
         if (name == null) return false;
         String normalized = name.replace('\\', '/').toLowerCase(Locale.ROOT);

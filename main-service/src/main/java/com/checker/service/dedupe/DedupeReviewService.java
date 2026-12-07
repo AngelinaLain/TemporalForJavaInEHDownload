@@ -39,6 +39,14 @@ public class DedupeReviewService {
     private final VisualFingerprintService visualFingerprintService;
     private final DedupeSettingsService settingsService;
 
+    /**
+     * 注入复核映射器、画廊映射器、视觉指纹服务与去重设置服务。
+     *
+     * @param reviewMapper             去重复核映射器
+     * @param galleriesMapper          画廊映射器
+     * @param visualFingerprintService 视觉指纹服务
+     * @param settingsService          去重设置服务
+     */
     public DedupeReviewService(DedupeReviewMapper reviewMapper, EhGalleriesMapper galleriesMapper,
                                VisualFingerprintService visualFingerprintService,
                                DedupeSettingsService settingsService) {
@@ -48,12 +56,23 @@ public class DedupeReviewService {
         this.settingsService = settingsService;
     }
 
-    /** 在一次认领或重整开始时读取参数，后续比较复用同一快照，避免中途保存设置改变本次结果。 */
+    /**
+     * 在一次认领或重整开始时读取参数，后续比较复用同一快照，避免中途保存设置改变本次结果。
+     *
+     * @return 本次使用的去重参数
+     */
     public DedupeSettings settingsSnapshot() {
         return settingsService.current();
     }
 
-    /** 分页查询人工审核记录，并附加候选画廊及当前视觉证据。 */
+    /**
+     * 分页查询人工审核记录，并附加候选画廊及当前视觉证据。
+     *
+     * @param page 页码
+     * @param size 每页数量
+     * @param decision 人工结论筛选，可为空
+     * @return 审核记录分页结果
+     */
     public IPage<DedupeReviewEntity> page(int page, int size, String decision) {
         QueryWrapper<DedupeReviewEntity> query = new QueryWrapper<>();
         if (decision != null && !decision.isBlank() && !"ALL".equalsIgnoreCase(decision)) {
@@ -63,21 +82,36 @@ public class DedupeReviewService {
         return reviewMapper.selectPage(new Page<>(Math.max(page, 1), Math.min(Math.max(size, 1), 100)), query);
     }
 
-    /** 统计仍待人工处置的记录数量。 */
+    /**
+     * 统计仍待人工处置的记录数量。
+     *
+     * @return 待处置记录数量
+     */
     public long countPending() {
         QueryWrapper<DedupeReviewEntity> query = new QueryWrapper<>();
         query.eq("decision", PENDING);
         return reviewMapper.selectCount(query);
     }
 
-    /** 读取审核记录，不存在时停止后续处置。 */
+    /**
+     * 读取审核记录，不存在时停止后续处置。
+     *
+     * @param id 审核记录 ID
+     * @return 审核记录
+     * @throws IllegalArgumentException 记录不存在时抛出
+     */
     public DedupeReviewEntity require(Long id) {
         if (id == null) throw new IllegalArgumentException("审核记录不存在");
         DedupeReviewEntity review = reviewMapper.selectById(id);
         if (review == null) throw new IllegalArgumentException("审核记录不存在");
         return review;
     }
-    /** 查找同一候选组的审核记录，避免重复建立同组审核。 */
+    /**
+     * 查找同一候选组的审核记录，避免重复建立同组审核。
+     *
+     * @param candidateKey 候选组标识
+     * @return 该组已有的审核记录
+     */
     public List<DedupeReviewEntity> findByCandidateKey(String candidateKey) {
         if (candidateKey == null || candidateKey.isBlank()) return List.of();
         QueryWrapper<DedupeReviewEntity> query = new QueryWrapper<>();
@@ -85,12 +119,25 @@ public class DedupeReviewService {
         return reviewMapper.selectList(query);
     }
 
-    /** 为同一候选桶中处于灰区的画廊对创建幂等审核记录。 */
+    /**
+     * 为同一候选桶中处于灰区的画廊对创建幂等审核记录。
+     *
+     * @param candidateKey 候选组标识
+     * @param bucket 同一候选组内的画廊
+     * @return 新建的审核记录数量
+     */
     public int ensureGrayZoneReviews(String candidateKey, List<EhGalleriesEntity> bucket) {
         return ensureGrayZoneReviews(candidateKey, bucket, settingsSnapshot());
     }
 
-    /** 按同一份参数建立审核；已有记录不重复读指纹、写证据，人工结论始终保留。 */
+    /**
+     * 按同一份参数建立审核；已有记录不重复读指纹、写证据，人工结论始终保留。
+     *
+     * @param candidateKey 候选组标识
+     * @param bucket 同一候选组内的画廊
+     * @param settings 本轮使用的去重参数
+     * @return 新建的审核记录数量
+     */
     public int ensureGrayZoneReviews(String candidateKey, List<EhGalleriesEntity> bucket, DedupeSettings settings) {
         if (candidateKey == null || bucket == null || bucket.size() < 2) return 0;
         Map<PairKey, DedupeReviewEntity> existing = index(findByCandidateKey(candidateKey));
@@ -129,7 +176,11 @@ public class DedupeReviewService {
         return created;
     }
 
-    /** 画廊指纹变化后刷新它涉及的审核证据。 */
+    /**
+     * 画廊指纹变化后刷新它涉及的审核证据。
+     *
+     * @param gid 画廊 GID
+     */
     public void refreshVisualEvidenceForGid(Long gid) {
         if (gid == null) return;
         QueryWrapper<DedupeReviewEntity> query = new QueryWrapper<>();
@@ -138,7 +189,13 @@ public class DedupeReviewService {
         reviewMapper.selectList(query).forEach(review -> refreshVisualEvidence(review, settings));
     }
 
-    /** 按当前设置重新比较已保存的页面指纹，方便调参后核对效果，不改变人工审核结论。 */
+    /**
+     * 按当前设置重新比较已保存的页面指纹，方便调参后核对效果，不改变人工审核结论。
+     *
+     * @param reviewId 审核记录 ID
+     * @return 更新证据后的审核记录
+     * @throws IllegalArgumentException 记录不存在时抛出
+     */
     @Transactional
     public DedupeReviewEntity refreshVisualEvidence(Long reviewId) {
         DedupeReviewEntity review = require(reviewId);
@@ -170,7 +227,12 @@ public class DedupeReviewService {
         reviewMapper.update(null, update);
     }
 
-    /** 收集仍被人工审核占用的画廊，避免自动选优提前处理这些记录。 */
+    /**
+     * 收集仍被人工审核占用的画廊，避免自动选优提前处理这些记录。
+     *
+     * @param reviews 待审核记录
+     * @return 被占用的画廊 GID
+     */
     public Set<Long> heldGids(List<DedupeReviewEntity> reviews) {
         Set<Long> held = new HashSet<>();
         for (DedupeReviewEntity review : reviews) {
@@ -193,12 +255,23 @@ public class DedupeReviewService {
 
     /**
      * 在待审核端点基础上继续扩展自动同组成员，避免 A-C 待审时与 A 自动匹配的 B 抢先下载。
+     *
+     * @param bucket 同一候选组内的画廊
+     * @param reviews 待审核记录
+     * @return 被占用的画廊 GID
      */
     public Set<Long> heldGids(List<EhGalleriesEntity> bucket, List<DedupeReviewEntity> reviews) {
         return heldGids(bucket, reviews, settingsSnapshot());
     }
 
-    /** 从待审端点逐层扩展，每个新成员只入队一次，避免反复全桶扫描或保存平方数量的匹配缓存。 */
+    /**
+     * 从待审端点逐层扩展，每个新成员只入队一次，避免反复全桶扫描或保存平方数量的匹配缓存。
+     *
+     * @param bucket 同一候选组内的画廊
+     * @param reviews 待审核记录
+     * @param settings 本轮使用的去重参数
+     * @return 被占用的画廊 GID
+     */
     public Set<Long> heldGids(List<EhGalleriesEntity> bucket, List<DedupeReviewEntity> reviews, DedupeSettings settings) {
         Set<Long> held = heldGids(reviews);
         Map<PairKey, DedupeReviewEntity> decisions = index(reviews);
@@ -223,13 +296,26 @@ public class DedupeReviewService {
         return held;
     }
 
-    /** 根据候选证据和已确认关系整理需要一起比较的版本组。 */
+    /**
+     * 根据候选证据和已确认关系整理需要一起比较的版本组。
+     *
+     * @param bucket 同一候选组内的画廊
+     * @param reviews 待审核记录
+     * @return 需要一起比较的版本组
+     */
     public List<List<EhGalleriesEntity>> cluster(
             List<EhGalleriesEntity> bucket, List<DedupeReviewEntity> reviews) {
         return cluster(bucket, reviews, settingsSnapshot());
     }
 
-    /** 人工相同、不同和版本差异优先；其余记录按本次参数进行保守的全组匹配。 */
+    /**
+     * 人工相同、不同和版本差异优先；其余记录按本次参数进行保守的全组匹配。
+     *
+     * @param bucket 同一候选组内的画廊
+     * @param reviews 待审核记录
+     * @param settings 本轮使用的去重参数
+     * @return 需要一起比较的版本组
+     */
     public List<List<EhGalleriesEntity>> cluster(
             List<EhGalleriesEntity> bucket, List<DedupeReviewEntity> reviews, DedupeSettings settings) {
         Map<PairKey, DedupeReviewEntity> decisions = index(reviews);
@@ -237,7 +323,13 @@ public class DedupeReviewService {
                 (left, right) -> effectiveMatch(left, right, decisions, settings));
     }
 
-    /** 在候选组中确定首选版本，并保留当前健康或正在处理的记录。 */
+    /**
+     * 在候选组中确定首选版本，并保留当前健康或正在处理的记录。
+     *
+     * @param candidates 候选画廊
+     * @param reviews 待审核记录
+     * @return 选出的首选画廊
+     */
     public EhGalleriesEntity choosePreferred(
             List<EhGalleriesEntity> candidates, List<DedupeReviewEntity> reviews) {
         Set<Long> candidateGids = new HashSet<>();
@@ -259,7 +351,16 @@ public class DedupeReviewService {
         return GalleryDeduplication.choosePreferred(candidates);
     }
 
-    /** 锁定候选组后保存人工结论，重算版本关系并返回需要继续处理的画廊。 */
+    /**
+     * 锁定候选组后保存人工结论，重算版本关系并返回需要继续处理的画廊。
+     *
+     * @param reviewId 审核记录 ID
+     * @param requestedDecision 人工选择：相同、不同或版本差异
+     * @param preferredGid 首选画廊 GID，可为空
+     * @param reviewedBy 审核人
+     * @return 结论与需要继续处理的画廊
+     * @throws IllegalArgumentException 记录不存在或结论非法时抛出
+     */
     @Transactional
     public ResolutionOutcome resolve(Long reviewId, String requestedDecision,
                                      Long preferredGid, String reviewedBy) {
@@ -413,15 +514,34 @@ public class DedupeReviewService {
         return decision == null ? "" : decision.trim().toUpperCase();
     }
 
-    /** 固定较小 GID 在左，使同一对画廊不会因传参顺序不同形成两份索引。 */
+    /**
+     * 固定较小 GID 在左，使同一对画廊不会因传参顺序不同形成两份索引。
+     *
+     * @param left 较小的一侧 GID
+     * @param right 较大的一侧 GID
+     */
     public record PairKey(Long left, Long right) {
+        /**
+         * 按由小到大的顺序构造键，调用方无需自行排序。
+         *
+         * @param first 第一个画廊 GID
+         * @param second 第二个画廊 GID
+         * @return 规范化后的键
+         * @throws IllegalArgumentException 任一 GID 为空时抛出
+         */
         public static PairKey of(Long first, Long second) {
             if (first == null || second == null) throw new IllegalArgumentException("GID 不能为空");
             return first <= second ? new PairKey(first, second) : new PairKey(second, first);
         }
     }
 
-    /** 返回人工结论和需要继续下载处理的首选画廊，供调用方接续工作流。 */
+    /**
+     * 返回人工结论和需要继续下载处理的首选画廊，供调用方接续工作流。
+     *
+     * @param reviewId 审核记录 ID
+     * @param decision 人工结论
+     * @param dispatchGids 需要继续处理的画廊 GID
+     */
     public record ResolutionOutcome(Long reviewId, String decision, List<Long> dispatchGids) {
     }
 }

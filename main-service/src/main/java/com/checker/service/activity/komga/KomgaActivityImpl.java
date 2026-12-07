@@ -57,7 +57,12 @@ public class KomgaActivityImpl implements KomgaActivity {
             .build();
 
     @Override
-    /** 向源站读取当前画廊的标签并更新数据库，供后续 ComicInfo 和阅读元数据使用。 */
+    /**
+     * 向源站读取当前画廊的标签并更新数据库，供后续 ComicInfo 和阅读元数据使用。
+     *
+     * @param gid 画廊 GID
+     * @param token 源站访问令牌
+     */
     public void fetchAndSaveMetadata(Long gid, String token) {
         List<String> tags = gallerySource.fetchTags(gid, token);
         if (tags == null) {
@@ -72,7 +77,12 @@ public class KomgaActivityImpl implements KomgaActivity {
     }
 
     @Override
-    /** 保留旧流程的全文搜索入口，命中首条结果即返回；新入库确认使用物理身份精确匹配方法。 */
+    /**
+     * 保留旧流程的全文搜索入口，命中首条结果即返回；新入库确认使用物理身份精确匹配方法。
+     *
+     * @param gid 画廊 GID
+     * @return 命中的 Komga Book ID，未命中返回 {@code null}
+     */
     public String findBookInKomga(Long gid) {
         String komgaUrl = netConfig.getKomga().getUrl() + "/api/v1/books/list";
         JSONObject searchBody = new JSONObject();
@@ -109,7 +119,13 @@ public class KomgaActivityImpl implements KomgaActivity {
     }
 
     @Override
-    /** 读取目标图库的物理文件信息，只在唯一匹配时确认书籍，多个候选明确返回歧义。 */
+    /**
+     * 读取目标图库的物理文件信息，只在唯一匹配时确认书籍，多个候选明确返回歧义。
+     *
+     * @param gid 画廊 GID
+     * @return 匹配结果，含状态与候选 Book ID
+     * @throws ApplicationFailure Komga 图书查询异常时抛出
+     */
     public KomgaBookMatchResult findExactBookInKomga(Long gid) {
         EhGalleriesEntity gallery = galleriesMapper.selectById(gid);
         if (gallery == null) {
@@ -150,7 +166,13 @@ public class KomgaActivityImpl implements KomgaActivity {
 
 
     @Override
-    /** 写入前比较现有阅读元数据，更新成功后再保存 Book ID 并标记已入库。 */
+    /**
+     * 写入前比较现有阅读元数据，更新成功后再保存 Book ID 并标记已入库。
+     *
+     * @param bookId Komga Book ID
+     * @param gid 画廊 GID
+     * @throws ApplicationFailure Komga 元数据补丁异常时抛出
+     */
     public void pushMetadataToKomga(String bookId, Long gid) {
         EhGalleriesEntity gallery = galleriesMapper.selectById(gid);
         Map<String, Object> metadata = komgaApiClient.buildBookMetadata(gallery);
@@ -161,7 +183,7 @@ public class KomgaActivityImpl implements KomgaActivity {
         } catch (Exception e) {
             log.error("❌ Komga PATCH 异常, GID: {}, BookID: {}", gid, bookId, e);
             throw ApplicationFailure.newFailure(
-                    "Komga metadata patch exception: " + e.getMessage(), ErrorType.KOMGA_METADATA_PATCH_EXCEPTION.getCode());
+                    "Komga 元数据补丁异常: " + e.getMessage(), ErrorType.KOMGA_METADATA_PATCH_EXCEPTION.getCode());
         }
 
         EhGalleriesEntity updateEntity = new EhGalleriesEntity();
@@ -174,7 +196,11 @@ public class KomgaActivityImpl implements KomgaActivity {
 
 
     @Override
-    /** 请求 Komga 扫描图库，并清理短期书籍缓存，让后续轮询能够看到新结果。 */
+    /**
+     * 请求 Komga 扫描图库，并清理短期书籍缓存，让后续轮询能够看到新结果。
+     *
+     * @throws ApplicationFailure 未配置 Komga Library ID 或触发扫描失败时抛出
+     */
     public void triggerKomgaLibraryScan() {
         String libraryId = netConfig.getKomga().getLibraryId();
         if (StrUtil.isBlank(libraryId)) {

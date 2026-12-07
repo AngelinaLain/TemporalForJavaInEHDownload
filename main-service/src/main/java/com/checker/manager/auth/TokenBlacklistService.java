@@ -32,6 +32,11 @@ public class TokenBlacklistService {
 
     private final StringRedisTemplate redisTemplate;
 
+    /**
+     * 取得 Redis 客户端，未配置时退化为本地黑名单。
+     *
+     * @param redisTemplateProvider Redis 客户端提供者，缺失时返回空实现
+     */
     public TokenBlacklistService(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this.redisTemplate = redisTemplateProvider.getIfAvailable();
     }
@@ -60,6 +65,8 @@ public class TokenBlacklistService {
 
     /**
      * 判断 Token 是否已被注销（黑名单命中）。
+     *
+     * @return 该令牌编号已被注销时返回 {@code true}
      */
     public boolean isBlacklisted(String jti) {
         if (jti == null || jti.isBlank()) return false;

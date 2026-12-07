@@ -39,6 +39,14 @@ public class ArchiveSyncController {
     private final WorkflowClient workflowClient;
     private final EhWorkflowConfig workflowConfig;
 
+    /**
+     * 注入归档同步、画廊查询与工作流相关依赖。
+     *
+     * @param syncService     归档同步服务
+     * @param galleriesService 画廊查询服务
+     * @param workflowClient   Temporal 工作流客户端
+     * @param workflowConfig   工作流配置
+     */
     public ArchiveSyncController(ArchiveSyncService syncService,
                                  EhGalleriesService galleriesService,
                                  WorkflowClient workflowClient,
@@ -51,6 +59,8 @@ public class ArchiveSyncController {
 
     /**
      * 返回归档扫描和封面匹配任务的当前进度。
+     *
+     * @return 含进度信息的统一响应
      */
     @GetMapping("/status")
     public Result<Map<String, Object>> status() {
@@ -59,6 +69,8 @@ public class ArchiveSyncController {
 
     /**
      * 启动后台扫描，核对群晖文件与数据库记录之间的对应关系。
+     *
+     * @return 扫描启动结果；已有任务在运行时返回 409 错误
      */
     @PostMapping("/scan")
     public Result<Map<String, Object>> scan() {
@@ -71,6 +83,9 @@ public class ArchiveSyncController {
 
     /**
      * 为指定或待处理的归档记录启动封面对比，补充人工核对证据。
+     *
+     * @param request 封面匹配请求，可为 null；gids 为空时处理全部待处理记录
+     * @return 任务启动结果；已有任务在运行时返回 409 错误
      */
     @PostMapping("/cover-match")
     public Result<Map<String, Object>> coverMatch(@RequestBody(required = false) CoverMatchRequest request) {
@@ -83,6 +98,11 @@ public class ArchiveSyncController {
 
     /**
      * 按条件分页返回需要人工确认的归档匹配记录。
+     *
+     * @param page   页码，从 1 开始
+     * @param size   每页数量
+     * @param status 审核状态，默认取 ACTIVE
+     * @return 含分页记录的统一响应
      */
     @GetMapping("/reviews")
     public Result<Map<String, Object>> reviews(@RequestParam(defaultValue = "1") int page,
@@ -93,6 +113,10 @@ public class ArchiveSyncController {
 
     /**
      * 按用户选定的文件执行元数据与归档同步，不靠候选顺序随意选文件。
+     *
+     * @param gid     画廊 GID
+     * @param request 指定文件名的请求体，可为 null
+     * @return 同步后的审核记录；参数非法返回 400，状态冲突返回 409
      */
     @PostMapping("/{gid}/synchronize")
     public Result<ArchiveSyncReviewEntity> synchronize(@PathVariable Long gid,
@@ -108,6 +132,9 @@ public class ArchiveSyncController {
 
     /**
      * 认领可重下的画廊并启动单本下载工作流，启动失败时保留可继续处理的状态。
+     *
+     * @param gid 画廊 GID
+     * @return 含 GID、工作流 ID 与运行 ID 的结果；画廊不存在返回 404，启动失败返回错误响应
      */
     @PostMapping("/{gid}/redownload")
     public Result<Map<String, String>> redownload(@PathVariable Long gid) {
@@ -152,9 +179,19 @@ public class ArchiveSyncController {
                 .build();
     }
 
+    /**
+     * 人工指定归档文件的请求体。
+     *
+     * @param filename 选定的归档文件名，可为 null
+     */
     public record FilenameRequest(String filename) {
     }
 
+    /**
+     * 封面匹配请求体。
+     *
+     * @param gids 需要比对的画廊 GID 列表，为空表示处理全部待处理记录
+     */
     public record CoverMatchRequest(List<Long> gids) {
     }
 }

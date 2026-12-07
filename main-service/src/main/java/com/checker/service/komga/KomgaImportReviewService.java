@@ -34,6 +34,13 @@ public class KomgaImportReviewService {
     private final WorkflowClient workflowClient;
     private final EhWorkflowConfig workflowConfig;
 
+    /**
+     * 注入画廊映射器、工作流客户端与导入工作流配置。
+     *
+     * @param galleriesMapper 画廊映射器
+     * @param workflowClient  Temporal 工作流客户端
+     * @param workflowConfig  导入工作流配置
+     */
     public KomgaImportReviewService(EhGalleriesMapper galleriesMapper,
                                     WorkflowClient workflowClient,
                                     EhWorkflowConfig workflowConfig) {
@@ -45,6 +52,10 @@ public class KomgaImportReviewService {
     /**
      * 分页读取复核记录，同时返回失败与等待数量，兼容中英文历史状态。
      *
+     * @param page 页码
+     * @param size 每页数量
+     * @param status 复核状态筛选，可为空
+     * @return 记录分页结果与各状态数量
      * @throws IllegalArgumentException 复核状态不受支持时抛出
      */
     public Map<String, Object> listReviews(int page, int size, String status) {
@@ -78,6 +89,9 @@ public class KomgaImportReviewService {
 
     /**
      * 先按当前状态认领画廊，再启动只做 Komga 确认的工作流；启动失败时还原为可重试状态。
+     *
+     * @param gid 画廊 GID
+     * @return 补偿结果
      */
     public RetryOutcome retry(Long gid) {
         EhGalleriesEntity gallery = galleriesMapper.selectById(gid);
@@ -213,6 +227,10 @@ public class KomgaImportReviewService {
 
     /**
      * 补偿结果：成功时携带工作流标识，失败时携带提示信息。
+     *
+     * @param status 补偿状态
+     * @param message 提示信息
+     * @param payload 附加数据，如工作流标识
      */
     public record RetryOutcome(RetryStatus status, String message, Map<String, String> payload) {
 

@@ -35,6 +35,14 @@ public class KomgaIdRefreshService {
     private final TaskExecutor executor;
     private volatile Job current = new Job();
 
+    /**
+     * 注入画廊映射器、Komga 媒体客户端、预览缓存服务与后台执行器。
+     *
+     * @param galleries 画廊映射器
+     * @param komga     Komga 媒体客户端
+     * @param previews  画廊媒体预览服务
+     * @param executor  后台任务执行器
+     */
     public KomgaIdRefreshService(EhGalleriesMapper galleries, KomgaMediaClient komga,
                                  GalleryMediaService previews,
                                  @Qualifier("backgroundTaskExecutor") TaskExecutor executor) {
@@ -44,7 +52,14 @@ public class KomgaIdRefreshService {
         this.executor = executor;
     }
 
-    /** 校验刷新范围并只启动一个后台任务，立即返回任务状态供页面轮询。 */
+    /**
+     * 校验刷新范围并只启动一个后台任务，立即返回任务状态供页面轮询。
+     *
+     * @param requestedGids 指定的画廊 GID，为空时刷新全部
+     * @return 任务状态快照
+     * @throws IllegalArgumentException Komga 未配置或 GID 非法时抛出
+     * @throws IllegalStateException 已有任务在运行时抛出
+     */
     public synchronized Map<String, Object> start(List<Long> requestedGids) {
         List<Long> gids = normalizeGids(requestedGids);
         if (!komga.configured()) throw new IllegalArgumentException("请先配置 Komga 地址、API Key 和目标图库");
@@ -63,13 +78,27 @@ public class KomgaIdRefreshService {
         return snapshot(job);
     }
 
-    /** 返回当前任务的一致状态快照，避免界面读到更新到一半的计数。 */
+    /**
+     * 返回当前任务的一致状态快照，避免界面读到更新到一半的计数。
+     *
+     * @return 任务状态快照
+     */
     public Map<String, Object> status() { return snapshot(current); }
 
-    /** 标记任务停止；携带任务 ID 时先核对，防止旧页面取消刚启动的新任务。 */
+    /**
+     * 标记任务停止；携带任务 ID 时先核对，防止旧页面取消刚启动的新任务。
+     *
+     * @return 取消后的任务状态快照
+     */
     public Map<String, Object> cancel() { return cancel(null); }
 
-    /** 标记任务停止；携带任务 ID 时先核对，防止旧页面取消刚启动的新任务。 */
+    /**
+     * 标记任务停止；携带任务 ID 时先核对，防止旧页面取消刚启动的新任务。
+     *
+     * @param expectedJobId 期望的任务 ID，为空时不核对
+     * @return 取消后的任务状态快照
+     * @throws IllegalStateException 任务 ID 与当前任务不一致时抛出
+     */
     public synchronized Map<String, Object> cancel(String expectedJobId) {
         Job job = current;
         if (expectedJobId != null && !expectedJobId.equals(job.jobId))

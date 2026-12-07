@@ -37,6 +37,8 @@ public class TemporalMonitorController {
 
     /**
      * 读取工作流运行信息并按父子关系整理成树，方便查看整批采集及其子任务。
+     *
+     * @return 根节点列表；查询失败时返回 500 错误
      */
     @GetMapping("/workflows")
     public Result<List<Map<String, Object>>> listWorkflows() {
@@ -102,6 +104,10 @@ public class TemporalMonitorController {
 
     /**
      * 读取指定工作流的完整事件历史，并整理成页面可读的事件描述。
+     *
+     * @param workflowId 工作流 ID
+     * @param runId      运行 ID，为空时使用默认运行
+     * @return 事件描述列表；获取失败时返回 500 错误
      */
     @GetMapping("/workflows/{workflowId}/history")
     public Result<List<Map<String, Object>>> getHistory(@PathVariable String workflowId,
@@ -126,6 +132,11 @@ public class TemporalMonitorController {
 
     /**
      * 根据用户提供的原因终止指定工作流，供人工处理卡住或不再需要的任务。
+     *
+     * @param workflowId 工作流 ID
+     * @param runId      运行 ID，为空时使用默认运行
+     * @param reason     终止原因
+     * @return 终止结果提示；终止失败时返回 500 错误
      */
     @PostMapping("/workflows/{workflowId}/terminate")
     public Result<String> terminate(@PathVariable String workflowId,

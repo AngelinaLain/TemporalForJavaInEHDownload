@@ -31,6 +31,13 @@ public class EmailNotificationService {
     private final NotificationEmailComposer composer;
     private final NotificationEmailRenderer renderer;
 
+    /**
+     * 注入邮件配置、内容组装器与渲染器。
+     *
+     * @param netConfig 网络与邮件服务配置
+     * @param composer 通知邮件内容组装器
+     * @param renderer 通知邮件渲染器
+     */
     public EmailNotificationService(EhNetworkConfig netConfig, NotificationEmailComposer composer,
                                     NotificationEmailRenderer renderer) {
         this.netConfig = netConfig;
@@ -53,7 +60,15 @@ public class EmailNotificationService {
         return sendEmail(subject, content, NotificationContext.now());
     }
 
-    /** 在异步线程整理和渲染通知，工作流只发布事件，不等待画廊概况查询或 Graph 请求。 */
+    /**
+     * 在异步线程整理和渲染通知，工作流只发布事件，不等待画廊概况查询或 Graph 请求。
+     *
+     * @param subject 邮件主题
+     * @param content 邮件正文
+     * @param context 通知上下文
+     * @return true 表示邮件已发送；配置或令牌不完整时返回 false
+     * @throws IllegalStateException 邮件发送请求失败时抛出
+     */
     public boolean sendEmail(String subject, String content, NotificationContext context) {
         EhNetworkConfig.Notification notifConfig = netConfig.getNotification();
         if (StrUtil.hasBlank(notifConfig.getAdminEmail(), notifConfig.getTenantId(), notifConfig.getClientId(),

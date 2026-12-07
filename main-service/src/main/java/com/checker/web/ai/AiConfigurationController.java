@@ -33,6 +33,12 @@ public class AiConfigurationController {
     private final AiConfigurationService configurationService;
     private final AiInternalClient internalClient;
 
+    /**
+     * 注入配置服务与内部模型客户端。
+     *
+     * @param configurationService AI 配置服务
+     * @param internalClient       内部模型客户端，用于连接测试
+     */
     public AiConfigurationController(AiConfigurationService configurationService,
                                      AiInternalClient internalClient) {
         this.configurationService = configurationService;
@@ -41,6 +47,8 @@ public class AiConfigurationController {
 
     /**
      * 列出可展示的供应商配置，不返回保存的密钥。
+     *
+     * @return 供应商配置视图列表
      */
     @GetMapping("/providers")
     public Result<List<AiProviderView>> providers() {
@@ -49,6 +57,9 @@ public class AiConfigurationController {
 
     /**
      * 校验并新增一个模型供应商配置。
+     *
+     * @param request 供应商请求体
+     * @return 新建的供应商配置视图；校验失败时返回 400 错误
      */
     @PostMapping("/providers")
     public Result<AiProviderView> createProvider(@Valid @RequestBody AiProviderRequest request) {
@@ -61,6 +72,10 @@ public class AiConfigurationController {
 
     /**
      * 更新指定供应商的连接和权限设置。
+     *
+     * @param id      供应商主键
+     * @param request 供应商请求体
+     * @return 更新后的供应商配置视图；校验失败时返回 400 错误
      */
     @PutMapping("/providers/{id}")
     public Result<AiProviderView> updateProvider(@PathVariable long id,
@@ -74,6 +89,9 @@ public class AiConfigurationController {
 
     /**
      * 删除指定供应商，不存在时返回明确错误。
+     *
+     * @param id 供应商主键
+     * @return 成功时无数据；不存在时返回 404 错误
      */
     @DeleteMapping("/providers/{id}")
     public Result<Void> deleteProvider(@PathVariable long id) {
@@ -87,6 +105,9 @@ public class AiConfigurationController {
 
     /**
      * 测试供应商连接并获取可选模型，失败时返回可读的连接原因。
+     *
+     * @param id 供应商主键
+     * @return 含连接状态与模型列表的结果；连接失败时返回 503 错误
      */
     @PostMapping("/providers/{id}/models")
     public Result<Map<String, Object>> models(@PathVariable long id) {
@@ -101,6 +122,8 @@ public class AiConfigurationController {
 
     /**
      * 读取各种 AI 任务当前使用的模型和分析策略。
+     *
+     * @return 用途配置视图列表
      */
     @GetMapping("/use-cases")
     public Result<List<Map<String, Object>>> useCases() {
@@ -109,6 +132,10 @@ public class AiConfigurationController {
 
     /**
      * 保存某种 AI 任务的策略，并处理提示词版本等关联配置。
+     *
+     * @param useCase 用途标识
+     * @param request 用途配置请求体
+     * @return 保存后的用途配置视图；校验失败时返回 400 错误
      */
     @PutMapping("/use-cases/{useCase}")
     public Result<Map<String, Object>> updateUseCase(@PathVariable String useCase,
@@ -122,6 +149,9 @@ public class AiConfigurationController {
 
     /**
      * 读取指定 AI 用途的默认提示词，供用户在设置页面选择恢复。
+     *
+     * @param useCase 用途标识
+     * @return 含默认提示词的统一响应；用途不存在时返回 404 错误
      */
     @GetMapping("/use-cases/{useCase}/default-prompt")
     public Result<Map<String, String>> defaultPrompt(@PathVariable String useCase) {

@@ -16,7 +16,14 @@ import java.util.zip.ZipInputStream;
 public class ArchiveSampleImageExtractor {
     private static final int MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
-    /** 只读取要求的采样页，凑齐后停止扫描；单张图片超过限制时明确失败。 */
+    /**
+     * 只读取要求的采样页，凑齐后停止扫描；单张图片超过限制时明确失败。
+     *
+     * @param archive 归档输入流
+     * @param pageIndexes 需要采样的页序号集合
+     * @return 页序号到采样图片的映射
+     * @throws IOException 读取归档失败或单张图片超过大小限制时抛出
+     */
     public Map<Integer, SampleImage> extract(InputStream archive, Set<Integer> pageIndexes) throws IOException {
         Map<Integer, SampleImage> result = new LinkedHashMap<>();
         if (pageIndexes == null || pageIndexes.isEmpty()) return result;

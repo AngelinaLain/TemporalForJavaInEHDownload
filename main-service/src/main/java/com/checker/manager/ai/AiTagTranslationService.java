@@ -27,6 +27,12 @@ public class AiTagTranslationService {
     private final RestTemplate loadBalancedRestTemplate;
     private final CircuitBreaker circuitBreaker;
 
+    /**
+     * 注入负载均衡请求模板并注册标签翻译断路器。
+     *
+     * @param loadBalancedRestTemplate 访问 AI 服务的负载均衡请求模板
+     * @param circuitBreakerRegistry 断路器注册表，用于取得标签翻译断路器
+     */
     @Autowired
     public AiTagTranslationService(RestTemplate loadBalancedRestTemplate,
                                    CircuitBreakerRegistry circuitBreakerRegistry) {

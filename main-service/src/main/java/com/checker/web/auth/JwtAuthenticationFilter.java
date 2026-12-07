@@ -29,6 +29,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final TokenBlacklistService tokenBlacklistService;
     private final AdminCredentialService credentials;
 
+    /**
+     * 注入令牌解析、黑名单与凭据服务。
+     *
+     * @param jwtTokenProvider      JWT 令牌提供者
+     * @param tokenBlacklistService 令牌黑名单服务
+     * @param credentials           管理员凭据服务
+     */
     public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider,
                                    TokenBlacklistService tokenBlacklistService,
                                    AdminCredentialService credentials) {
@@ -41,6 +48,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      * 依次检查令牌签名和过期时间、注销黑名单，以及账号当前的密码版本。
      * 修改密码后旧版本令牌不能继续认证；账号存储不可用时返回服务暂不可用，不绕过验证。
      * 验证通过后才把用户名和角色放入当前请求的安全上下文，无效令牌由后续权限规则处理。
+     *
+     * @param request     HTTP 请求
+     * @param response    HTTP 响应
+     * @param filterChain 过滤器链
+     * @throws ServletException 下游过滤器抛出时传递
+     * @throws IOException      写出响应失败时抛出
      */
     @Override
     protected void doFilterInternal(@NotNull HttpServletRequest request,

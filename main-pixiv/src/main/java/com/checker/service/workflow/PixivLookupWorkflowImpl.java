@@ -12,6 +12,9 @@ import io.temporal.spring.boot.WorkflowImpl;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
 
+/**
+ * Pixiv 关键词检索工作流实现，按限流与凭证过期情况轮换账号。
+ */
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
     private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
@@ -20,6 +23,13 @@ public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
     private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,
             ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofSeconds(30)).build());
 
+    /**
+     * 按检索条件分页搜索作品。
+     *
+     * @param filter 检索条件
+     * @return 检索结果
+     * @throws ApplicationFailure 重试耗尽仍无可用账号时抛出
+     */
     @Override
     public PixivCrawlActivity.SearchResult search(PixivSearchFilterRequest filter) {
         for (int attempt = 0; attempt < 10; attempt++) {
@@ -39,6 +49,6 @@ public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
                 Workflow.sleep(Duration.ofSeconds(Math.min(120, 5L << attempt)));
             }
         }
-        throw ApplicationFailure.newNonRetryableFailure("No available Pixiv account", "AccountsExhausted");
+        throw ApplicationFailure.newNonRetryableFailure("无可用 Pixiv 账号", "AccountsExhausted");
     }
 }

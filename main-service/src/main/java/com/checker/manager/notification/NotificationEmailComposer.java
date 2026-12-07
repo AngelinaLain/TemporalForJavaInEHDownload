@@ -42,12 +42,22 @@ public class NotificationEmailComposer {
     private final EhNetworkConfig config;
     private final NotificationGalleryMapper galleries;
 
+    /**
+     * 注入配置与画廊查询接口。
+     *
+     * @param config 网络与通知相关配置
+     * @param galleries 用于补全画廊信息的查询接口
+     */
     public NotificationEmailComposer(EhNetworkConfig config, NotificationGalleryMapper galleries) {
         this.config = config;
         this.galleries = galleries;
     }
 
-    /** 新汇总只使用本批快照；旧文本只有明确 GID 或已知单本工作流身份时才查画廊。 */
+    /**
+     * 新汇总只使用本批快照；旧文本只有明确 GID 或已知单本工作流身份时才查画廊。
+     *
+     * @return 可直接发送的通知邮件，含主题、正文与统计明细
+     */
     public NotificationEmail compose(String subject, String content, NotificationContext context) {
         NotificationContext actual = context == null ? NotificationContext.now() : context;
         String safeSubject = text(subject == null || subject.isBlank() ? "GalleryImport 系统通知" : subject, 200).replaceAll("[\\r\\n]+", " ");

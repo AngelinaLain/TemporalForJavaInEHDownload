@@ -100,6 +100,14 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
             Map.entry("temp", "临时")
     );
 
+    /**
+     * 构造标签翻译服务，并尽力装配可选的 Redis 与 AI 翻译能力。
+     *
+     * @param netConfig Eh 网络配置，用于拉取远端标签词库
+     * @param backgroundTaskExecutor 后台任务线程池，用于异步刷新词库
+     * @param redisTemplateProvider Redis 模板提供者，未配置时降级为纯内存缓存
+     * @param aiTagTranslationServiceProvider AI 标签翻译服务提供者，未配置时仅使用本地词表
+     */
     public EhTagTranslationServiceImpl(EhNetworkConfig netConfig,
                                        @Qualifier("backgroundTaskExecutor") TaskExecutor backgroundTaskExecutor,
                                        ObjectProvider<StringRedisTemplate> redisTemplateProvider,
@@ -117,7 +125,11 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
         scheduleRefresh("启动时加载 EhTag 翻译数据库失败，标签将保持英文显示");
     }
 
-    /** 依次尝试本地词典、共享缓存和可用回退，不让单个缺词阻塞页面。 */
+    /**
+     * 依次尝试本地词典、共享缓存和可用回退，不让单个缺词阻塞页面。
+     *
+     * @return 标签的中文译名；词典与缓存未命中时返回命名空间已汉化的回退值或英文原文
+     */
     @Override
     public String translate(String tag) {
         ensureFresh();
@@ -145,7 +157,11 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
         return buildFallback(tag);
     }
 
-    /** 合并处理多个标签，批量补齐词典未命中的结果。 */
+    /**
+     * 合并处理多个标签，批量补齐词典未命中的结果。
+     *
+     * @return 原始标签名到中文译名的映射；入参为空时返回空映射
+     */
     @Override
     public Map<String, String> translateBatch(List<String> tags) {
         ensureFresh();
@@ -251,13 +267,22 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
         }
     }
 
+    /**
+     * 获取标签翻译映射，必要时先触发一次词库刷新。
+     *
+     * @return 原始标签名到中文译名的不可变映射
+     */
     @Override
     public Map<String, String> getTranslationMap() {
         ensureFresh();
         return Map.copyOf(tagMap);
     }
 
-    /** 翻译标签分类名称，未知分类保留原值，确保界面仍能展示。 */
+    /**
+     * 翻译标签分类名称，未知分类保留原值，确保界面仍能展示。
+     *
+     * @return 分类的中文名称；未知分类返回原值
+     */
     @Override
     public String translateNamespace(String namespace) {
         return NS_CHINESE.getOrDefault(namespace.toLowerCase(), namespace);
@@ -273,7 +298,11 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
         }
     }
 
-    /** 从当前描述快照读取标签释义，词典需要刷新时先触发后台检查。 */
+    /**
+     * 从当前描述快照读取标签释义，词典需要刷新时先触发后台检查。
+     *
+     * @return 标签的中文描述；没有描述时返回空字符串
+     */
     @Override
     public String getDescription(String tag) {
         ensureFresh();
@@ -282,6 +311,11 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
         return result != null ? result : "";
     }
 
+    /**
+     * 获取标签描述映射，必要时先触发一次词库刷新。
+     *
+     * @return 原始标签名到中文描述的不可变映射
+     */
     @Override
     public Map<String, String> getDescriptionMap() {
         ensureFresh();
@@ -364,7 +398,7 @@ public class EhTagTranslationServiceImpl implements EhTagTranslationService {
 
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new IOException("HTTP " + response.code());
+                throw new IOException("翻译数据库请求失败：HTTP " + response.code());
             }
 
             JsonNode root = objectMapper.readTree(response.body().byteStream());

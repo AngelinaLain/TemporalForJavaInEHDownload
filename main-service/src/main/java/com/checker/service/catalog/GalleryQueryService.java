@@ -26,9 +26,20 @@ public class GalleryQueryService {
             "g.komga_book_id, g.file_size_mb, g.downloaded_bytes, g.summary, g.updated_at";
     private final JdbcTemplate jdbc;
 
+    /**
+     * 注入数据库访问模板。
+     *
+     * @param jdbc 数据库访问模板
+     */
     public GalleryQueryService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    /** 按受支持的排序和筛选分页读取轻量记录，避免列表请求加载大字段和图片。 */
+    /**
+     * 按受支持的排序和筛选分页读取轻量记录，避免列表请求加载大字段和图片。
+     *
+     * @param query 查询条件
+     * @return 分页后的轻量记录
+     * @throws IllegalArgumentException 排序字段不受支持时抛出
+     */
     public IPage<Map<String, Object>> search(GallerySearchRequest query) {
         GalleryFilterBuilder.SqlFilter filter = GalleryFilterBuilder.build(query);
         String sort = SORTS.get(query.getSortBy());

@@ -291,11 +291,14 @@ class WorkflowSteps {
      * 保留旧流程的异步入库等待入口，按传入设置决定轮询次数与间隔。
      * 旧历史保留单条超时通知，新流程由父工作流统一汇总。
      *
-     * @param gallery            目标画廊实体（需要 gid、title）
-     * @param timeoutSubject     超时邮件主题
-     * @param timeoutContent     超时邮件正文
-     * @param maxRetries         最大轮询次数（来自 WorkflowSettings）
-     * @param pollIntervalSeconds 轮询间隔秒数（来自 WorkflowSettings）
+     * @param komgaActivity         Komga 活动实现，用于抓取元数据并触发库扫描
+     * @param notificationActivity  通知活动实现，用于发送超时提醒
+     * @param gallery               目标画廊实体（需要 gid、title）
+     * @param log                   日志记录器
+     * @param timeoutSubject        超时邮件主题
+     * @param timeoutContent        超时邮件正文
+     * @param maxRetries            最大轮询次数（来自 WorkflowSettings）
+     * @param pollIntervalSeconds   轮询间隔秒数（来自 WorkflowSettings）
      * @return Promise&lt;Void&gt; 供调用方加入 {@code Promise.allOf()} 等待
      */
     @Deprecated(since = "0.1", forRemoval = false)

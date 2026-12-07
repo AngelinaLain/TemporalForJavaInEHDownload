@@ -48,6 +48,14 @@ public class GalleryCollectionService {
     private final GalleryPageHashMapper pageHashMapper;
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 注入合集映射器、画廊服务、页哈希映射器与数据库访问模板。
+     *
+     * @param collectionMapper 合集映射器
+     * @param galleriesService 画廊查询服务
+     * @param pageHashMapper   画廊页哈希映射器
+     * @param jdbcTemplate     数据库访问模板
+     */
     public GalleryCollectionService(GalleryCollectionMapper collectionMapper,
                                     EhGalleriesService galleriesService,
                                     GalleryPageHashMapper pageHashMapper,
@@ -60,6 +68,8 @@ public class GalleryCollectionService {
 
     /**
      * 汇总合集及成员数量，按最近更新时间展示。
+     *
+     * @return 合集摘要列表
      * */
     public List<GalleryCollectionSummary> listCollections() {
         return jdbcTemplate.query("""
@@ -76,6 +86,10 @@ public class GalleryCollectionService {
 
     /**
      * 清理名称和说明后创建合集，避免同名合集。
+     *
+     * @param request 创建请求
+     * @return 新建的合集
+     * @throws IllegalArgumentException 名称为空或已存在时抛出
      * */
     @Transactional
     public GalleryCollectionEntity create(GalleryCollectionRequest request) {
@@ -92,6 +106,11 @@ public class GalleryCollectionService {
 
     /**
      * 更新合集基本信息，同时检查名称冲突。
+     *
+     * @param id 合集 ID
+     * @param request 更新请求
+     * @return 更新后的合集
+     * @throws IllegalArgumentException 合集不存在或名称冲突时抛出
      * */
     @Transactional
     public GalleryCollectionEntity update(long id, GalleryCollectionRequest request) {
@@ -108,6 +127,8 @@ public class GalleryCollectionService {
 
     /**
      * 删除合集记录，由数据库关系约束处理对应成员关系。
+     *
+     * @param id 合集 ID
      * */
     @Transactional
     public void delete(long id) {
@@ -117,6 +138,9 @@ public class GalleryCollectionService {
 
     /**
      * 按合集内顺序读取成员，并补齐用于列表展示的画廊信息。
+     *
+     * @param collectionId 合集 ID
+     * @return 按顺序排列的成员
      * */
     public List<GalleryCollectionCandidate> listItems(long collectionId) {
         requireCollection(collectionId);
@@ -132,6 +156,11 @@ public class GalleryCollectionService {
 
     /**
      * 按关键词和归组范围查找可加入合集的首选画廊。
+     *
+     * @param keyword 标题关键词
+     * @param scope 归组范围
+     * @param limit 返回条数上限
+     * @return 候选画廊列表
      * */
     public List<GalleryCollectionCandidate> searchGalleries(String keyword, String scope, int limit) {
         int safeLimit = Math.min(Math.max(limit, 1), 100);
@@ -157,6 +186,11 @@ public class GalleryCollectionService {
 
     /**
      * 在事务中添加或调整成员，保持合集关系和成员顺序一致。
+     *
+     * @param collectionId 合集 ID
+     * @param gids 待加入的画廊 GID
+     * @param source 成员来源标记
+     * @throws IllegalArgumentException 合集不存在或成员无效时抛出
      * */
     @Transactional
     public void addItems(long collectionId, List<Long> gids, String source) {
@@ -183,6 +217,9 @@ public class GalleryCollectionService {
 
     /**
      * 从指定合集中移除画廊，不删除画廊本身。
+     *
+     * @param collectionId 合集 ID
+     * @param gid 画廊 GID
      * */
     @Transactional
     public void removeItem(long collectionId, long gid) {
@@ -192,7 +229,13 @@ public class GalleryCollectionService {
         jdbcTemplate.update("UPDATE eh_gallery_collections SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", collectionId);
     }
 
-    /** 综合同作者、标签和视觉证据，给出可继续加入合集的候选。 */
+    /**
+     * 综合同作者、标签和视觉证据，给出可继续加入合集的候选。
+     *
+     * @param collectionId 合集 ID
+     * @param limit 返回条数上限
+     * @return 候选画廊列表
+     */
     public List<GalleryCollectionCandidate> suggestions(long collectionId, int limit) {
         List<GalleryCollectionCandidate> current = listItems(collectionId);
         if (current.isEmpty()) return List.of();
@@ -313,6 +356,12 @@ public class GalleryCollectionService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /**
+     * 画廊所属合集的信息。
+     *
+     * @param collectionId   合集 ID
+     * @param collectionName 合集名称
+     */
     private record Membership(Long collectionId, String collectionName) {
     }
 }

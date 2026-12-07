@@ -27,17 +27,53 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.stream.Stream;
 
+/**
+ * Pixiv 归档管理器，把抓取到的小说打包成 EPUB 并写入挂载盘、SMB 或 SFTP。
+ *
+ * <p>写入完成后统一交由 {@link PixivKomgaManager} 扫描确认；只有全部分卷都被 Komga 确认，
+ * 才会清理旧的合并版 EPUB。</p>
+ */
 @Component
 public class PixivArchiveManager {
+    /** 归档目标配置，含挂载路径、远端目录与 Komga 库 ID。 */
     private final ArchiveTargetConfig target;
+    /** SMB 连接参数：主机、共享名、用户名、密码与域。 */
     private final String smbHost, smbShare, smbUser, smbPassword, smbDomain;
+    /** SFTP 连接参数：主机、用户名、密码与 known_hosts 路径。 */
     private final String sftpHost, sftpUser, sftpPassword, knownHosts;
+    /** SFTP 端口。 */
     private final int sftpPort;
+    /** 系列归档策略。 */
     private final String seriesStrategy;
+    /** EPUB 打包器。 */
     private final PixivEpubPackager packager;
+    /** 封面与内嵌图片下载器。 */
     private final PixivCoverClient covers;
+    /** Komga 扫描确认客户端。 */
     private final PixivKomgaManager komga;
 
+    /**
+     * 构造归档管理器，入参均为 Spring 注入的归档配置。
+     *
+     * @param mount          本地挂载根目录，为空时回退 SMB 或 SFTP
+     * @param remote         远端目标目录，SMB 下为共享内相对路径、SFTP 下为绝对路径
+     * @param library        Komga 库 ID
+     * @param smbHost        SMB 主机
+     * @param smbShare       SMB 共享名
+     * @param smbUser        SMB 用户名
+     * @param smbPassword    SMB 密码
+     * @param smbDomain      SMB 域
+     * @param sftpHost       SFTP 主机
+     * @param sftpPort       SFTP 端口
+     * @param sftpUser       SFTP 用户名
+     * @param sftpPassword   SFTP 密码
+     * @param knownHosts     known_hosts 文件路径
+     * @param seriesStrategy 系列归档策略，目前仅支持 BY_AUTHOR_OR_SERIES
+     * @param packager       EPUB 打包器
+     * @param covers         封面与内嵌图片下载器
+     * @param komga          Komga 扫描确认客户端
+     * @throws IllegalArgumentException 系列策略不受支持时抛出
+     */
     public PixivArchiveManager(@Value("${pixiv.archive.mount-path:}") String mount,
                                @Value("${pixiv.archive.remote-target-dir:}") String remote,
                                @Value("${pixiv.archive.komga-library-id:}") String library,
@@ -58,17 +94,36 @@ public class PixivArchiveManager {
         this.smbPassword = smbPassword; this.smbDomain = smbDomain;
         this.sftpHost = sftpHost; this.sftpPort = sftpPort; this.sftpUser = sftpUser;
         this.sftpPassword = sftpPassword; this.knownHosts = knownHosts;
-        if (!"BY_AUTHOR_OR_SERIES".equals(seriesStrategy)) throw new IllegalArgumentException("Unsupported Pixiv series strategy");
+        if (!"BY_AUTHOR_OR_SERIES".equals(seriesStrategy)) throw new IllegalArgumentException("不支持的 Pixiv 系列归档策略");
         this.seriesStrategy = seriesStrategy;
         this.packager = packager; this.covers = covers; this.komga = komga;
     }
 
+    /**
+     * 以合并模式归档，系列多章合并为单本 EPUB。
+     *
+     * @param novels         章节列表
+     * @param seriesTitle    系列标题，可为 {@code null}
+     * @param collectionName 合集名，可为 {@code null}
+     * @return 归档结果
+     */
     public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName) {
         return archive(novels, seriesTitle, collectionName, false);
     }
 
+    /**
+     * 归档并写入配置的存储通道，再由 Komga 扫描确认。
+     *
+     * @param novels         章节列表
+     * @param seriesTitle    系列标题，可为 {@code null}
+     * @param collectionName 合集名，可为 {@code null}
+     * @param split          是否按卷拆分，{@code true} 时每章一本
+     * @return 归档结果，含相对路径、Komga 书目 ID 与合集 ID
+     * @throws IllegalArgumentException 章节列表为空时抛出
+     * @throws IllegalStateException    打包、写入或 Komga 确认失败时抛出
+     */
     public Result archive(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName, boolean split) {
-        if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("No novels to archive");
+        if (novels == null || novels.isEmpty()) throw new IllegalArgumentException("没有可归档的小说");
         PixivCrawlActivity.Novel first = novels.get(0);
         boolean series = first.seriesId() != null && seriesTitle != null;
         String title = series && !split ? seriesTitle : first.title();
@@ -93,21 +148,31 @@ public class PixivArchiveManager {
                     prefix, title, PixivBookMetadata.aggregate(novels), collectionName);
             return new Result(relativeDir + "/" + filename, book.bookId(), book.collectionId());
         } catch (Exception e) {
-            throw new IllegalStateException("Pixiv archive failed: " + e.getMessage(), e);
+            throw new IllegalStateException("Pixiv 归档失败：" + e.getMessage(), e);
         } finally {
             if (temp != null) try { Files.deleteIfExists(temp); } catch (Exception ignored) { }
         }
     }
 
+    /**
+     * 以分卷模式归档，每章单独成书并统一在系列目录下。
+     *
+     * @param novels         章节列表，必须同属一个系列
+     * @param seriesTitle    系列标题，不可为空
+     * @param collectionName 合集名，可为 {@code null}
+     * @return 每章一条归档结果，顺序与入参一致
+     * @throws IllegalArgumentException 章节为空、系列标题缺失或章节系列 ID 不一致时抛出
+     * @throws IllegalStateException    打包、写入或 Komga 批量确认失败时抛出
+     */
     public List<Result> archiveSplit(List<PixivCrawlActivity.Novel> novels, String seriesTitle, String collectionName) {
         if (novels == null || novels.isEmpty() || seriesTitle == null || seriesTitle.isBlank())
-            throw new IllegalArgumentException("A series title and chapters are required");
+            throw new IllegalArgumentException("需要系列标题与章节");
         List<PixivKomgaManager.BatchBook> books = new ArrayList<>(novels.size());
         List<Path> temporary = new ArrayList<>(novels.size());
         try {
             for (PixivCrawlActivity.Novel novel : novels) {
                 if (novel.seriesId() == null || !novel.seriesId().equals(novels.get(0).seriesId()))
-                    throw new IllegalArgumentException("Mixed Pixiv series IDs");
+                    throw new IllegalArgumentException("章节所属的 Pixiv 系列 ID 不一致");
                 String prefix = "[pixiv-" + novel.novelId() + "]";
                 String title = novel.title();
                 String filename = prefix + " " + safe(title) + ".epub";
@@ -133,21 +198,28 @@ public class PixivArchiveManager {
             }
             return results;
         } catch (Exception e) {
-            throw new IllegalStateException("Pixiv split archive failed: " + e.getMessage(), e);
+            throw new IllegalStateException("Pixiv 分卷归档失败：" + e.getMessage(), e);
         } finally {
             for (Path file : temporary) try { Files.deleteIfExists(file); } catch (Exception ignored) { }
         }
     }
 
-    /** Deletes only this series' old combined EPUB, after every split book was confirmed by Komga. */
+    /**
+     * 删除该系列旧的合并版 EPUB，且仅在分卷全部被 Komga 确认后调用。
+     *
+     * @param seriesId 系列 ID
+     * @param path     旧合并版 EPUB 的相对路径
+     * @throws IllegalArgumentException 系列 ID 或路径非法、路径越界、缺少目录时抛出
+     * @throws IllegalStateException    删除或 Komga 确认失败时抛出
+     */
     public void removeMergedSeries(long seriesId, String path) {
-        if (seriesId <= 0 || path == null || path.isBlank()) throw new IllegalArgumentException("Invalid series cleanup path");
+        if (seriesId <= 0 || path == null || path.isBlank()) throw new IllegalArgumentException("系列清理路径非法");
         String prefix = "[pixiv-s" + seriesId + "]";
         Path relative = Path.of(path).normalize();
-        if (relative.isAbsolute() || relative.startsWith("..")) throw new IllegalArgumentException("Unsafe series cleanup path");
+        if (relative.isAbsolute() || relative.startsWith("..")) throw new IllegalArgumentException("系列清理路径越界");
         String name = relative.getFileName().toString();
         Path directory = relative.getParent();
-        if (directory == null) throw new IllegalArgumentException("Missing series directory");
+        if (directory == null) throw new IllegalArgumentException("缺少系列目录");
         try {
             if (target.localMountPath() != null && !target.localMountPath().isBlank()) {
                 Path root = Path.of(target.localMountPath()).toRealPath();
@@ -168,20 +240,38 @@ public class PixivArchiveManager {
                 komga.scanAndConfirmRemoved(target, directory.toString().replace('\\', '/'), name, prefix);
             }
         } catch (Exception e) {
-            throw new IllegalStateException("Cannot remove old combined Pixiv EPUB: " + e.getMessage(), e);
+            throw new IllegalStateException("无法删除旧的合并版 Pixiv EPUB：" + e.getMessage(), e);
         }
     }
 
+    /**
+     * 删除挂载盘内的旧合并版 EPUB，并让 Komga 确认其已消失。
+     *
+     * @param root   挂载根目录的真实路径
+     * @param file   待删除文件
+     * @param prefix 文件名前缀（系列标识）
+     * @throws IllegalArgumentException 文件越出挂载根目录或不是普通文件时抛出
+     * @throws Exception                删除或 Komga 确认失败时抛出
+     */
     private void removeMounted(Path root, Path file, String prefix) throws Exception {
         if (!Files.exists(file)) return;
         if (!file.toRealPath().startsWith(root) || !Files.isRegularFile(file))
-            throw new IllegalArgumentException("Unsafe combined EPUB path");
+            throw new IllegalArgumentException("合并版 EPUB 路径越界");
         Files.delete(file);
         Path relative = root.relativize(file);
         komga.scanAndConfirmRemoved(target, relative.getParent().toString().replace('\\', '/'),
                 relative.getFileName().toString(), prefix);
     }
 
+    /**
+     * 通过 SMB 或 SFTP 删除远端文件，目标通道按配置自动选择。
+     *
+     * @param directory 相对目录，使用 {@code /} 分隔
+     * @param filename  文件名
+     * @throws IllegalArgumentException SFTP 目标不是绝对路径时抛出
+     * @throws IllegalStateException    既未配置 SMB 也未配置 SFTP 时抛出
+     * @throws Exception                连接、鉴权或删除失败时抛出
+     */
     private void removeRemote(String directory, String filename) throws Exception {
         if (smbHost != null && !smbHost.isBlank() && smbShare != null && !smbShare.isBlank()) {
             String root = target.remoteTargetDir() == null ? "" : target.remoteTargetDir().replace('/', '\\').replaceAll("^\\\\+|\\\\+$", "");
@@ -195,15 +285,16 @@ public class PixivArchiveManager {
             return;
         }
         if (sftpHost == null || sftpHost.isBlank() || knownHosts == null || knownHosts.isBlank())
-            throw new IllegalStateException("No configured archive transport");
-        JSch jsch = new JSch(); jsch.setKnownHosts(knownHosts);
+            throw new IllegalStateException("未配置任何归档传输通道");
+        JSch jsch = new JSch();
+        jsch.setKnownHosts(knownHosts);
         com.jcraft.jsch.Session session = jsch.getSession(sftpUser, sftpHost, sftpPort);
         session.setPassword(sftpPassword); session.setConfig("StrictHostKeyChecking", "yes"); session.connect(30_000);
         try {
             ChannelSftp channel = (ChannelSftp) session.openChannel("sftp"); channel.connect(30_000);
             try {
                 String root = target.remoteTargetDir();
-                if (root == null || !root.startsWith("/")) throw new IllegalArgumentException("SFTP target must be absolute");
+                if (root == null || !root.startsWith("/")) throw new IllegalArgumentException("SFTP 目标必须是绝对路径");
                 String file = root.replaceAll("/+$", "") + "/" + directory + "/" + filename;
                 try { channel.rm(file); }
                 catch (com.jcraft.jsch.SftpException missing) { if (missing.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw missing; }
@@ -211,10 +302,19 @@ public class PixivArchiveManager {
         } finally { session.disconnect(); }
     }
 
+    /**
+     * 把 EPUB 写入本地挂载盘，先写临时文件再原子移动，避免半成品被 Komga 扫到。
+     *
+     * @param source   本地 EPUB 临时文件
+     * @param directory 目标相对目录
+     * @param filename  目标文件名
+     * @throws IllegalArgumentException 目标路径越出挂载根目录时抛出
+     * @throws Exception                创建目录、复制或移动失败时抛出
+     */
     private void writeMounted(Path source, String directory, String filename) throws Exception {
         Path root = Path.of(target.localMountPath()).toAbsolutePath().normalize();
         Path dir = root.resolve(directory).normalize();
-        if (!dir.startsWith(root)) throw new IllegalArgumentException("Archive path escaped mount");
+        if (!dir.startsWith(root)) throw new IllegalArgumentException("归档路径越出挂载根目录");
         Files.createDirectories(dir);
         Path staged = Files.createTempFile(dir, ".pixiv-", ".uploading");
         try {
@@ -223,6 +323,16 @@ public class PixivArchiveManager {
         } finally { Files.deleteIfExists(staged); }
     }
 
+    /**
+     * 把 EPUB 写入 SMB 共享，逐级建目录后先写临时文件并校验大小，再重命名发布。
+     *
+     * @param source    本地 EPUB 临时文件
+     * @param directory 相对目录，{@code /} 分隔
+     * @param filename  目标文件名
+     * @throws IllegalArgumentException 目录段非法时抛出
+     * @throws IllegalStateException    写入后大小与源文件不一致时抛出
+     * @throws Exception                连接、鉴权或读写失败时抛出
+     */
     private void writeSmb(Path source, String directory, String filename) throws Exception {
         String path = target.remoteTargetDir() == null ? "" : target.remoteTargetDir().replace('/', '\\');
         path = path.replaceAll("^\\\\+|\\\\+$", "");
@@ -233,7 +343,7 @@ public class PixivArchiveManager {
             try (DiskShare share = (DiskShare) session.connectShare(smbShare)) {
                 StringBuilder current = new StringBuilder();
                 for (String segment : folder.split("\\\\")) {
-                    if (segment.isBlank() || segment.equals(".") || segment.equals("..")) throw new IllegalArgumentException("Invalid SMB path");
+                    if (segment.isBlank() || segment.equals(".") || segment.equals("..")) throw new IllegalArgumentException("SMB 路径非法");
                     if (current.length() > 0) current.append('\\');
                     current.append(segment);
                     if (!share.folderExists(current.toString())) share.mkdir(current.toString());
@@ -249,20 +359,30 @@ public class PixivArchiveManager {
                     }
                     file.flush();
                     if (file.getFileInformation().getStandardInformation().getEndOfFile() != Files.size(source))
-                        throw new IllegalStateException("SMB size mismatch");
+                        throw new IllegalStateException("SMB 写入大小不一致");
                     file.rename(destination, true);
                 }
             }
         }
     }
 
+    /**
+     * 把 EPUB 写入 SFTP，逐级建目录后上传临时文件、校验大小并重命名发布。
+     *
+     * @param source    本地 EPUB 临时文件
+     * @param directory 相对目录，{@code /} 分隔
+     * @param filename  目标文件名
+     * @throws IllegalStateException    缺 SFTP 主机或 known_hosts 时抛出
+     * @throws IllegalArgumentException 目标不是绝对路径或目录段非法时抛出
+     * @throws Exception                连接、鉴权或传输失败时抛出
+     */
     private void writeSftp(Path source, String directory, String filename) throws Exception {
         if (sftpHost == null || sftpHost.isBlank() || sftpUser == null || sftpUser.isBlank()
                 || knownHosts == null || knownHosts.isBlank()) {
-            throw new IllegalStateException("Configure Pixiv mount, SMB, or SFTP with known_hosts");
+            throw new IllegalStateException("请配置 Pixiv 挂载、SMB 或带 known_hosts 的 SFTP");
         }
         String root = target.remoteTargetDir();
-        if (root == null || !root.startsWith("/")) throw new IllegalArgumentException("SFTP target must be absolute");
+        if (root == null || !root.startsWith("/")) throw new IllegalArgumentException("SFTP 目标必须是绝对路径");
         String path = root.replaceAll("/+$", "") + "/" + directory;
         JSch jsch = new JSch();
         jsch.setKnownHosts(knownHosts);
@@ -277,13 +397,13 @@ public class PixivArchiveManager {
                 channel.cd("/");
                 for (String segment : path.split("/")) {
                     if (segment.isEmpty()) continue;
-                    if (segment.equals(".") || segment.equals("..")) throw new IllegalArgumentException("Invalid SFTP path");
+                    if (segment.equals(".") || segment.equals("..")) throw new IllegalArgumentException("SFTP 路径非法");
                     try { channel.cd(segment); }
                     catch (com.jcraft.jsch.SftpException missing) { channel.mkdir(segment); channel.cd(segment); }
                 }
                 String staged = "." + filename + ".uploading";
                 try (InputStream in = Files.newInputStream(source)) { channel.put(in, staged); }
-                if (channel.lstat(staged).getSize() != Files.size(source)) throw new IllegalStateException("SFTP size mismatch");
+                if (channel.lstat(staged).getSize() != Files.size(source)) throw new IllegalStateException("SFTP 写入大小不一致");
                 try { channel.rename(staged, filename); }
                 catch (com.jcraft.jsch.SftpException cannotOverwrite) {
                     String backup = "." + filename + ".previous";
@@ -302,5 +422,12 @@ public class PixivArchiveManager {
         if (cleaned.isBlank() || cleaned.equals(".") || cleaned.equals("..")) cleaned = "Untitled";
         return cleaned.length() > 120 ? cleaned.substring(0, 120).trim() : cleaned;
     }
+    /**
+     * 单次归档（合并版或单卷）的结果。
+     *
+     * @param path              EPUB 相对路径，{@code /} 分隔
+     * @param bookId            Komga 书目 ID
+     * @param komgaCollectionId Komga 合集 ID，未归入合集时为 {@code null}
+     */
     public record Result(String path, String bookId, String komgaCollectionId) { }
 }

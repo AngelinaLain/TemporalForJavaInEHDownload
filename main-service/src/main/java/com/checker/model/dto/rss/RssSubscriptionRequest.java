@@ -4,22 +4,42 @@ import com.checker.dto.SearchOptions;
 import lombok.Data;
 import java.util.List;
 
+/**
+ * RSS 订阅的保存请求参数，负责校验名称、检索表达式与补查节奏，并把关键词标签合并写入检索选项。
+ */
 @Data
 public class RssSubscriptionRequest {
+    /** 订阅名称，1–100 个字符。 */
     private String name;
+    /** 附加关键词，与标签合并成检索表达式。 */
     private String keyword = "";
+    /** 检索标签列表。 */
     private List<String> tags = List.of();
+    /** 合并后写入的检索选项。 */
     private SearchOptions searchOptions = new SearchOptions();
+    /** 检查间隔（分钟），取值 5–1440。 */
     private int intervalMinutes = 15;
     private boolean enabled = true;
+    /** 是否自动下载检索到的画廊。 */
     private boolean autoDownload = true;
+    /** 是否把结果收进画廊合集。 */
     private boolean collectionEnabled;
+    /** 目标画廊合集主键，未启用合集时置空。 */
     private Long collectionId;
+    /** 首次抓取策略，取值 NEW_ONLY 或 CURRENT。 */
     private String initialMode = "NEW_ONLY";
+    /** 首次抓取回溯的历史天数，取值 1–365。 */
     private int historyDays = 7;
+    /** 补查间隔（小时），取值 1–168。 */
     private int backfillIntervalHours = 6;
+    /** 单次补查最大页数，取值 1–100。 */
     private int maxBackfillPages = 10;
 
+    /**
+     * 校验并规范化订阅参数，把标签与关键词合并写入检索选项。
+     *
+     * @throws IllegalArgumentException 名称、合集、检索表达式、检查间隔、补查参数、分类评分、页数范围或语言不合法时抛出
+     */
     public void validate() {
         if (name == null || name.isBlank() || name.length() > 100) throw new IllegalArgumentException("订阅名称需为 1–100 个字符");
         name = name.trim();

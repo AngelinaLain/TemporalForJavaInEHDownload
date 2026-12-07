@@ -52,6 +52,16 @@ public class DedupeReviewController {
     private final EhWorkflowConfig workflowConfig;
     private final AiVisualReviewJobService visualReviewJobService;
 
+    /**
+     * 注入审核、画廊、数据库活动、工作流客户端、工作流配置与 AI 复核任务服务。
+     *
+     * @param reviewService           去重审核服务
+     * @param galleriesService        画廊数据服务
+     * @param databaseActivity        数据库活动实现
+     * @param workflowClient          Temporal 工作流客户端
+     * @param workflowConfig          工作流配置
+     * @param visualReviewJobService  AI 视觉复核任务服务
+     */
     public DedupeReviewController(DedupeReviewService reviewService,
                                   EhGalleriesService galleriesService,
                                   DatabaseActivityImpl databaseActivity,
@@ -68,6 +78,11 @@ public class DedupeReviewController {
 
     /**
      * 分页返回审核记录，并批量补充左右两本画廊的信息，方便并排比较。
+     *
+     * @param page     页码，从 1 开始
+     * @param size     每页数量
+     * @param decision 审核状态过滤，默认 PENDING
+     * @return 含记录、总数与待处理数量的分页数据
      */
     @GetMapping
     public Result<Map<String, Object>> list(
@@ -97,6 +112,9 @@ public class DedupeReviewController {
 
     /**
      * 为当前审核记录的候选对启动 AI 视觉复核，只提供辅助证据，不自动提交人工结论。
+     *
+     * @param id 审核记录 ID
+     * @return 含任务 ID 与工作流 ID 的映射；参数错误返回 400，工作流启动失败返回 503
      */
     @PostMapping("/{id}/ai-review")
     public Result<Map<String, Object>> startAiReview(@PathVariable Long id) {
@@ -110,7 +128,12 @@ public class DedupeReviewController {
             return Result.error(503, "Temporal 工作流启动失败: " + exception.getMessage());
         }
     }
-    /** 使用当前参数更新这对画廊的视觉证据，只读取已有指纹，不重新读归档或修改人工结论。 */
+    /**
+     * 使用当前参数更新这对画廊的视觉证据，只读取已有指纹，不重新读归档或修改人工结论。
+     *
+     * @param id 审核记录 ID
+     * @return 更新后的审核记录；记录不存在时返回 404 错误
+     */
     @PostMapping("/{id}/refresh-visual")
     public Result<DedupeReviewEntity> refreshVisual(@PathVariable Long id) {
         try {
@@ -122,6 +145,11 @@ public class DedupeReviewController {
 
     /**
      * 保存人工结论，再为需要继续处理的画廊启动下载工作流。
+     *
+     * @param id             审核记录 ID
+     * @param request        人工结论与首选画廊
+     * @param authentication 当前登录管理员，为 null 时记为 admin
+     * @return 含审核 ID、结论与派发工作流的映射；参数非法返回 400 错误
      */
     @PostMapping("/{id}/resolve")
     public Result<Map<String, Object>> resolve(@PathVariable Long id,

@@ -34,10 +34,10 @@
     </el-card>
 
     <el-card shadow="never" class="results-card">
-      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span><el-button size="small" :disabled="!selected.length" @click="importSelected">导入选中 {{ selected.length }} 篇</el-button><el-button v-if="resultMode === 'series'" size="small" type="primary" :disabled="!firstChapterId" @click="importWholeSeries('MERGED')">合并为一本</el-button><el-button v-if="resultMode === 'series'" size="small" :disabled="!firstChapterId" @click="importWholeSeries('SPLIT')">按章节分册导入</el-button><el-button v-if="resultMode === 'series'" size="small" @click="subscribeSeries">订阅此系列</el-button><el-button v-if="resultMode === 'filtered'" size="small" type="primary" @click="subscribe">订阅此检索</el-button></div></template>
+      <template #header><div class="card-heading"><strong>搜索结果</strong><span>仅显示元数据，导入时才抓取正文。</span><el-button size="small" :disabled="!selected.length || loading" @click="importSelected">导入选中 {{ selected.length }} 篇</el-button><el-button v-if="resultMode === 'series' && !isMerged(currentSeriesId)" size="small" type="primary" :disabled="!firstChapterId || loading" @click="importWholeSeries('MERGED')">合并为一本</el-button><el-tag v-if="resultMode === 'series' && isMerged(currentSeriesId)" type="success">已合并入库</el-tag><el-button v-if="resultMode === 'series'" size="small" :disabled="!firstChapterId || loading" @click="importWholeSeries('SPLIT')">按章节分册导入</el-button><el-button v-if="resultMode === 'series'" size="small" @click="subscribeSeries">订阅此系列</el-button><el-button v-if="resultMode === 'filtered'" size="small" type="primary" @click="subscribe">订阅此检索</el-button></div></template>
       <el-alert v-if="resultMode === 'series'" class="series-summary" type="info" :closable="false" :title="`${seriesTitle || `系列 #${currentSeriesId}`} · 共 ${seriesTotal} 章`" />
       <el-table :data="novels" v-loading="loading" row-key="novel_id" empty-text="输入关键词、标签或作者 ID 开始检索" @selection-change="selected = $event">
-        <el-table-column type="selection" width="44" />
+        <el-table-column type="selection" width="44" :selectable="selectableNovel" />
         <el-table-column label="小说" min-width="300">
           <template #default="{ row }">
             <div class="novel-name"><a :href="pixivUrl(row.novel_id)" target="_blank" rel="noopener noreferrer">{{ row.title || `Pixiv #${row.novel_id}` }}</a></div>
@@ -51,9 +51,11 @@
         <el-table-column label="系列" min-width="130"><template #default="{ row }">{{ row.series_id ? `系列 #${row.series_id}` : '单篇' }}</template></el-table-column>
         <el-table-column label="操作" width="310" fixed="right">
           <template #default="{ row }"><div class="row-actions">
-            <el-button size="small" type="primary" :loading="importingKey === `n${row.novel_id}`" :disabled="!!importingKey" @click="startImport(row, false)">导入单篇</el-button>
-            <el-button v-if="row.series_id" size="small" :loading="importingKey === `s${row.series_id}`" :disabled="!!importingKey" @click="startImport(row, true, 'MERGED')">合并一本</el-button>
-            <el-button v-if="row.series_id" size="small" :loading="importingKey === `s${row.series_id}`" :disabled="!!importingKey" @click="startImport(row, true, 'SPLIT')">分册导入</el-button>
+            <el-tag v-if="novelStatus(row) === 'IMPORTED'" size="small" type="success">已入库</el-tag>
+            <el-button v-else size="small" type="primary" :loading="importingKey === `n${row.novel_id}`" :disabled="!!importingKey || loading" @click="startImport(row, false)">导入单篇</el-button>
+            <el-button v-if="row.series_id && !isMerged(row.series_id)" size="small" :loading="importingKey === `s${row.series_id}`" :disabled="!!importingKey || loading" @click="startImport(row, true, 'MERGED')">合并一本</el-button>
+            <el-tag v-if="row.series_id && isMerged(row.series_id)" size="small" type="success">已合并</el-tag>
+            <el-button v-if="row.series_id" size="small" :loading="importingKey === `s${row.series_id}`" :disabled="!!importingKey || loading" @click="startImport(row, true, 'SPLIT')">分册导入</el-button>
           </div></template>
         </el-table-column>
       </el-table>
@@ -89,7 +91,21 @@ const hasNext = ref(false)
 const nextOffset = ref(0)
 const searched = ref(false)
 const importingKey = ref('')
+const novelStatuses = ref({})
+const mergedSeriesIds = ref(new Set())
 const tagOptions = computed(() => [...new Set(novels.value.flatMap(n => n.tags || []))].slice(0, 100))
+const novelStatus = row => novelStatuses.value[row.novel_id]
+const isMerged = id => mergedSeriesIds.value.has(Number(id))
+const selectableNovel = row => novelStatus(row) !== 'IMPORTED'
+
+async function loadImportStatus(rows, seriesId = null, reset = true) {
+  const novelIds = [...new Set(rows.map(row => Number(row.novel_id)).filter(Boolean))]
+  const seriesIds = [...new Set([...rows.map(row => Number(row.series_id)), Number(seriesId)].filter(Boolean))]
+  const result = (await pixiv.importStatus(novelIds, seriesIds)).data || {}
+  novelStatuses.value = reset ? (result.novels || {}) : { ...novelStatuses.value, ...(result.novels || {}) }
+  mergedSeriesIds.value = new Set([...(reset ? [] : mergedSeriesIds.value), ...(result.mergedSeriesIds || [])].map(Number))
+  selected.value = reset ? [] : selected.value.filter(selectableNovel)
+}
 
 const pixivUrl = id => `https://www.pixiv.net/novel/show.php?id=${Number(id)}`
 const stripHtml = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -110,6 +126,7 @@ async function search(offset) {
   try {
     const response = await pixiv.searchNovels({ keyword: query, tags: tags.value, authorId: authorId.value.trim(), authorName: authorName.value.trim(), searchTarget: searchTarget.value, sort: sort.value, offset })
     const result = response.data || {}
+    await loadImportStatus(result.novels || [])
     novels.value = result.novels || []
     hasNext.value = Boolean(result.has_next ?? result.hasNext)
     nextOffset.value = Number(result.next_offset ?? result.nextOffset ?? 0)
@@ -128,6 +145,7 @@ async function lookupDirect() {
   try {
     if (directType.value === 'novel') {
       const novel = (await pixiv.lookupNovel(id)).data
+      await loadImportStatus(novel ? [novel] : [])
       novels.value = novel ? [novel] : []
       resultMode.value = 'novel'; hasNext.value = false; searched.value = true
     } else {
@@ -141,6 +159,7 @@ async function lookupSeriesPage(cursor) {
   try {
     const result = (await pixiv.lookupSeries(currentSeriesId.value, cursor)).data || {}
     const chapters = (result.chapters || []).map(chapter => ({ ...chapter, series_id: currentSeriesId.value, tags: [] }))
+    await loadImportStatus(chapters, currentSeriesId.value, cursor == null)
     if (cursor == null) { novels.value = chapters; firstChapterId.value = chapters[0]?.novel_id || null }
     else { const seen = new Set(novels.value.map(item => item.novel_id)); novels.value = [...novels.value, ...chapters.filter(item => !seen.has(item.novel_id))] }
     seriesTitle.value = result.series_title ?? result.seriesTitle ?? ''
@@ -161,6 +180,7 @@ function subscribeSeries() {
 }
 
 async function startImport(novel, series, mode = 'MERGED') {
+  if (series ? (mode === 'MERGED' && isMerged(novel.series_id)) : novelStatus(novel) === 'IMPORTED') return
   const label = series ? (mode === 'SPLIT' ? '按章节分册' : '合并为一本') : '单篇小说'
   try {
     await ElMessageBox.confirm(`将“${novel.title}”作为${label}导入 Pixiv 小说书库？${mode === 'SPLIT' ? '全部分册入库成功后将移除旧合并版。' : ''}`, '确认导入', { type: 'info' })
@@ -173,8 +193,10 @@ async function startImport(novel, series, mode = 'MERGED') {
 }
 
 async function importSelected() {
-  try { await ElMessageBox.confirm(`导入选中的 ${selected.value.length} 篇小说？`, '批量导入') } catch { return }
-  for (const item of selected.value) await pixiv.importNovel(item.novel_id, null, collectionId.value)
+  const toImport = selected.value.filter(selectableNovel)
+  if (!toImport.length) return
+  try { await ElMessageBox.confirm(`导入选中的 ${toImport.length} 篇小说？`, '批量导入') } catch { return }
+  for (const item of toImport) await pixiv.importNovel(item.novel_id, null, collectionId.value)
   ElMessage.success('已提交选中小说的导入任务')
 }
 function subscribe() {

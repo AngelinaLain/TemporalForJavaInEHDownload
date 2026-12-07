@@ -15,6 +15,8 @@ public class BatchSqlInjector extends DefaultSqlInjector {
 
     /**
      * 保留框架原有的数据库操作，并注册批量插入方法；插入字段按定义的策略过滤。
+     *
+     * @return 框架原有方法追加批量插入方法后的方法列表
      */
     @Override
     public List<AbstractMethod> getMethodList(Class<?> mapperClass, TableInfo tableInfo) {

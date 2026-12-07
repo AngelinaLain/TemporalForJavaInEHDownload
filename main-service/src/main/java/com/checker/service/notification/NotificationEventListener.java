@@ -23,6 +23,12 @@ public class NotificationEventListener {
     private final StringRedisTemplate redisTemplate;
 
     @Autowired
+    /**
+     * 注入邮件通知服务与 Redis 模板提供者。
+     *
+     * @param emailNotificationService 邮件通知服务
+     * @param redisTemplateProvider    Redis 模板提供者
+     */
     public NotificationEventListener(EmailNotificationService emailNotificationService,
                                      ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this.emailNotificationService = emailNotificationService;
@@ -31,6 +37,8 @@ public class NotificationEventListener {
 
     /**
      * 异步发送事件中的邮件，发送失败记录错误，再尝试向 Redis 发布通知，不阻塞原工作流。
+     *
+     * @param event 通知事件，包含标题、正文与上下文
      */
     @Async("backgroundTaskExecutor")
     @EventListener

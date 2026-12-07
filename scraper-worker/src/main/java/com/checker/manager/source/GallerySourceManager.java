@@ -27,17 +27,34 @@ import java.util.regex.Pattern;
 /** 将源站网络读取留在抓取节点；调用方负责数据库更新和本地归档比较。 */
 @Component
 public class GallerySourceManager {
+    /** 解析源站内嵌 JSON 数据用的序列化器。 */
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** 校验画廊访问 token 的格式。 */
     private static final Pattern TOKEN = Pattern.compile("[a-zA-Z0-9]+");
+    /** 从 URL 路径中捕获画廊 GID 与 token。 */
     private static final Pattern GALLERY_PATH = Pattern.compile("/g/([1-9][0-9]*)/([a-zA-Z0-9]+)/?");
+    /** 从样式表中提取封面图片 URL。 */
     private static final Pattern CSS_URL = Pattern.compile("(?i)url\\(\\s*['\"]?([^'\")]+)");
+    /** 封面图片允许下载的最大字节数（10 MB）。 */
     private static final long MAX_COVER_BYTES = 10L * 1024 * 1024;
     private final EhNetworkClient client;
 
+    /**
+     * 注入 EH 网络客户端。
+     *
+     * @param client EH 网络客户端
+     */
     public GallerySourceManager(EhNetworkClient client) {
         this.client = client;
     }
 
+    /**
+     * 读取指定画廊的标签或封面指纹。
+     *
+     * @param request 源站读取请求
+     * @return 标签列表或封面指纹，另一项为空
+     * @throws IOException 源站响应格式无效或读取失败时抛出
+     */
     public GallerySourceResult collectGallerySource(GallerySourceRequest request) throws IOException {
         Source source = validate(request);
         return switch (request.kind()) {
@@ -150,5 +167,12 @@ public class GallerySourceManager {
         return new Source(request.gid(), path.group(2), "https://" + host + "/g/" + request.gid() + "/" + path.group(2) + "/");
     }
 
+    /**
+     * 校验并规范化后的画廊定位信息。
+     *
+     * @param gid   画廊 GID
+     * @param token 画廊 URL 中的访问 token
+     * @param url   画廊详情页 URL
+     */
     private record Source(long gid, String token, String url) {}
 }

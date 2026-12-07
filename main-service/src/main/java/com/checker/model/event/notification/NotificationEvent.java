@@ -12,10 +12,25 @@ public class NotificationEvent extends ApplicationEvent {
     private final String content;
     private final NotificationContext context;
 
+    /**
+     * 以当前时间作为触发时间发布通知事件。
+     *
+     * @param source 事件来源
+     * @param subject 邮件主题
+     * @param content 邮件正文
+     */
     public NotificationEvent(Object source, String subject, String content) {
         this(source, subject, content, NotificationContext.now());
     }
 
+    /**
+     * 携带指定通知上下文发布通知事件。
+     *
+     * @param source 事件来源
+     * @param subject 邮件主题
+     * @param content 邮件正文
+     * @param context 通知上下文，为空时使用当前时间
+     */
     public NotificationEvent(Object source, String subject, String content, NotificationContext context) {
         super(source);
         this.subject = subject;
@@ -23,14 +38,29 @@ public class NotificationEvent extends ApplicationEvent {
         this.context = context == null ? NotificationContext.now() : context;
     }
 
+    /**
+     * 获取邮件主题。
+     *
+     * @return 邮件主题
+     */
     public String getSubject() {
         return subject;
     }
 
+    /**
+     * 获取邮件正文。
+     *
+     * @return 邮件正文
+     */
     public String getContent() {
         return content;
     }
 
+    /**
+     * 获取通知上下文。
+     *
+     * @return 通知上下文
+     */
     public NotificationContext getContext() {
         return context;
     }

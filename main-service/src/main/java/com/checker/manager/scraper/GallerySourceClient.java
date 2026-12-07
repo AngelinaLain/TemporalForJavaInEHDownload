@@ -24,14 +24,36 @@ public class GallerySourceClient {
 
     private final WorkflowClient workflows;
 
+    /**
+     * 注入工作流客户端。
+     *
+     * @param workflows 用于调用抓取工作流的客户端
+     */
     public GallerySourceClient(WorkflowClient workflows) {
         this.workflows = workflows;
     }
 
+    /**
+     * 通过抓取工作流读取画廊标签。
+     *
+     * @param gid 画廊 GID
+     * @param token 访问源站所需的登录令牌
+     * @return 标签列表，未抓取到时为空列表
+     * @throws IllegalStateException 抓取工作流未在时限内返回时抛出
+     */
     public List<String> fetchTags(long gid, String token) {
         return collect(new GallerySourceRequest(gid, token, null, GallerySourceRequest.Kind.TAGS)).tags();
     }
 
+    /**
+     * 通过抓取工作流读取画廊封面指纹。
+     *
+     * @param gid 画廊 GID
+     * @param token 访问源站所需的登录令牌
+     * @param galleryUrl 画廊页面地址
+     * @return 封面指纹，未抓取到时为 {@code null}
+     * @throws IllegalStateException 抓取工作流未在时限内返回时抛出
+     */
     public GalleryPageFingerprint fetchCover(long gid, String token, String galleryUrl) {
         return collect(new GallerySourceRequest(gid, token, galleryUrl, GallerySourceRequest.Kind.COVER)).cover();
     }

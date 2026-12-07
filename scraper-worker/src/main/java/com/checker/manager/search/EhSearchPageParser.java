@@ -11,12 +11,21 @@ import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.regex.Pattern;
 
-/** Only extracts the source listing; an error/login page must never advance the coverage cursor. */
+/** 只提取源站检索列表；错误页或登录页绝不能推进补查游标。 */
 public final class EhSearchPageParser {
+    /** 从检索结果中匹配画廊详情页 URL，捕获 GID 与 token。 */
     private static final Pattern GALLERY = Pattern.compile("https://e-hentai\\.org/g/(\\d+)/([a-zA-Z0-9]+)/?");
+    /** 解析列表发布时间所用的日期格式。 */
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private EhSearchPageParser() {}
 
+    /**
+     * 校验分页地址必须是 EH 本站的 HTTPS 首页地址，并返回其 ASCII 形式。
+     *
+     * @param url 待校验的分页地址
+     * @return 规范化后的 ASCII 地址
+     * @throws IllegalArgumentException 地址协议、主机、端口、路径或片段不符合要求时抛出
+     */
     public static String validateCursor(String url) {
         URI uri = URI.create(url);
         if (!"https".equals(uri.getScheme()) || !"e-hentai.org".equals(uri.getHost())
@@ -26,6 +35,15 @@ public final class EhSearchPageParser {
         return uri.toASCIIString();
     }
 
+    /**
+     * 解析检索结果页，提取条目与下一页地址；无法确认结果时抛错以阻止推进游标。
+     *
+     * @param html 页面 HTML
+     * @param url  当前页地址
+     * @return 本页条目与下一页信息，没有下一页时下一页地址为空
+     * @throws IllegalArgumentException 当前页或下一页地址非法时抛出
+     * @throws IllegalStateException    缺少发布时间、无法识别结果或分页游标重复时抛出
+     */
     public static RssSearchPage parse(String html, String url) {
         validateCursor(url);
         var doc = Jsoup.parse(html, url);

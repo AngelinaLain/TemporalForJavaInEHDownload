@@ -9,6 +9,9 @@ public final class VectorSimilarity {
 
     /**
      * 校验向量维度和数值后计算余弦相似度，零向量不能比较，结果限制在合法范围以消除浮点误差。
+     *
+     * @return 两组向量的余弦相似度，取值范围为 {@code -1.0} 到 {@code 1.0}
+     * @throws IllegalArgumentException 向量为空、维度不一致、包含非有限数值或为零向量时抛出
      */
     public static double cosine(float[] left, float[] right) {
         if (left == null || right == null || left.length == 0 || left.length != right.length) {

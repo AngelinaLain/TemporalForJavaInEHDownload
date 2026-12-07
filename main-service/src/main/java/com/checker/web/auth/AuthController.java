@@ -37,6 +37,14 @@ public class AuthController {
     private final LoginAttemptService loginAttemptService;
     private final TokenBlacklistService tokenBlacklistService;
 
+    /**
+     * 注入签发令牌、校验凭据所需的认证组件。
+     *
+     * @param jwtTokenProvider      JWT 令牌提供者
+     * @param credentials           管理员凭据服务
+     * @param loginAttemptService   登录失败计数服务
+     * @param tokenBlacklistService 令牌黑名单服务
+     */
     public AuthController(JwtTokenProvider jwtTokenProvider,
                           AdminCredentialService credentials,
                           LoginAttemptService loginAttemptService,
@@ -50,6 +58,10 @@ public class AuthController {
     /**
      * 先检查账号和来源地址的失败次数，再验证密码；成功后签发当前密码版本的令牌。
      * 账号存储不可用时返回服务错误，密码错误则累计失败次数，避免把临时故障当成有效登录。
+     *
+     * @param loginRequest 登录表单，包含用户名与密码
+     * @param request      当前 HTTP 请求，用于取客户端地址
+     * @return 含 token 与用户名的统一响应；失败时为对应状态码的错误响应
      */
     @PostMapping("/login")
     public Result<Map<String, String>> login(@Valid @RequestBody LoginRequest loginRequest,
@@ -82,6 +94,11 @@ public class AuthController {
     /**
      * 验证当前登录身份和旧密码，再持久保存新密码并要求重新登录。
      * 改密校验单独计数；旧密码输入错误返回参数错误，避免普通输入错误触发前端退出登录。
+     *
+     * @param body           改密表单，包含当前密码、新密码与确认密码
+     * @param request        当前 HTTP 请求，用于取客户端地址
+     * @param authentication 当前登录身份，可为空
+     * @return 成功时含提示文案与重新登录标记；失败时为对应状态码的错误响应
      */
     @PostMapping("/change-password")
     @PreAuthorize("hasRole('ADMIN')")
@@ -112,6 +129,9 @@ public class AuthController {
 
     /**
      * 把当前有效令牌加入黑名单，保留到自然过期，使退出后的令牌不能继续请求接口。
+     *
+     * @param request 当前 HTTP 请求，从认证头读取令牌
+     * @return 成功时提示注销结果；未携带有效 Token 时返回 400 错误
      */
     @PostMapping("/logout")
     public Result<String> logout(HttpServletRequest request) {

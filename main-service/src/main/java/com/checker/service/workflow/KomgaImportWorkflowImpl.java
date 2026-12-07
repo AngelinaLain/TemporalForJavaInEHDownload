@@ -32,7 +32,15 @@ public class KomgaImportWorkflowImpl implements KomgaImportWorkflow {
     private final AiActivity aiActivity = Workflow.newActivityStub(AiActivity.class, WorkflowSteps.AI_OPTIONS);
 
     @Override
-    /** 准备文件与扫描后按配置轮询，唯一命中才写入库状态；歧义、访问失败和超时分别留痕。 */
+    /**
+     * 准备文件与扫描后按配置轮询，唯一命中才写入库状态；歧义、访问失败和超时分别留痕。
+     *
+     * @param gallery 待入库的画廊
+     * @param maxRetries 轮询次数上限
+     * @param pollIntervalSeconds 轮询间隔秒数
+     * @param timeoutSubject 超时通知标题
+     * @param timeoutContent 超时通知正文
+     */
     public void waitForImport(EhGalleriesEntity gallery, int maxRetries, int pollIntervalSeconds, String timeoutSubject, String timeoutContent) {
         // 重放时按历史中的版本进入原分支，避免升级后新增或删除已经记录的活动调用。
         int batchNotificationVersion = Workflow.getVersion(

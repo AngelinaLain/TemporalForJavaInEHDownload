@@ -20,7 +20,11 @@ public record DedupeSettings(int reviewScore, int autoMatchScore, int titleSimil
         requireRange(visualQualityDelta, 1, 30, "画质推荐差距");
     }
 
-    /** 返回默认去重规则，新安装或尚未保存设置时使用。 */
+    /**
+     * 返回默认去重规则，新安装或尚未保存设置时使用。
+     *
+     * @return 默认去重规则快照，各阈值均落在允许区间内
+     */
     public static DedupeSettings defaults() {
         return new DedupeSettings(65, 85, 88, 18, 3, 70, 3);
     }

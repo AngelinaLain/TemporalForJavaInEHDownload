@@ -9,6 +9,11 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class AiWebConfig implements WebMvcConfigurer {
     private final InternalAiApiInterceptor interceptor;
 
+    /**
+     * 注入内部调用凭据检查拦截器。
+     *
+     * @param interceptor 内部接口凭据拦截器
+     */
     public AiWebConfig(InternalAiApiInterceptor interceptor) {
         this.interceptor = interceptor;
     }

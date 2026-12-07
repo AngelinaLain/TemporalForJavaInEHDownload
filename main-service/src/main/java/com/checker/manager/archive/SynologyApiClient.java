@@ -36,6 +36,9 @@ public class SynologyApiClient {
 
     /**
      * 登录群晖 DSM 获取会话 SID
+     *
+     * @return 群晖登录会话 SID
+     * @throws RuntimeException 群晖登录失败时抛出
      */
     public String getSynologySid() {
         String authUrl = netConfig.getSynology().getUrl() + Constants.SYNO_AUTH_PATH;
@@ -59,6 +62,11 @@ public class SynologyApiClient {
 
     /**
      * 向群晖 API 发送 POST 表单请求，并返回响应体
+     *
+     * @param url 群晖接口地址
+     * @param form 表单参数
+     * @return 群晖接口返回的响应体
+     * @throws RuntimeException 群晖接口返回非成功状态时抛出
      */
     public String postSynologyForm(String url, Map<String, Object> form) {
         HttpRequest req = HttpRequest.post(url)
@@ -78,6 +86,8 @@ public class SynologyApiClient {
 
     /**
      * 检查群晖下载队列中是否已存在相同 downloadUrl 的任务（幂等性保护）
+     *
+     * @return 下载队列中是否已存在相同下载地址的任务
      */
     public boolean isTaskAlreadyInQueue(String sid, String downloadUrl) {
         Map<String, Object> form = new HashMap<>();
@@ -134,6 +144,8 @@ public class SynologyApiClient {
 
     /**
      * 根据 GID 通过 SSH 通配符获取群晖文件的实际大小（MB）
+     *
+     * @return 文件大小，单位 MB；GID 为空、文件不存在或 SSH 读取失败时返回 {@code null}
      */
     public Double getFileSizeMbViaSSH(Long gid) {
         if (gid == null) return null;
@@ -172,6 +184,8 @@ public class SynologyApiClient {
      * 批量通过 SSH 获取多个 GID 对应文件的实际大小（MB）。
      * 只建立一次 SSH 连接，将所有 GID 拼成一条 for 循环命令一次性执行，
      * 输出格式为每行 "GID SIZE_BYTES"，解析后返回 Map。
+     *
+     * @return GID 到文件大小（MB）的映射；没有取到大小的 GID 不出现在映射中
      */
     public Map<Long, Double> batchGetFileSizeViaSSH(List<Long> gids) {
         Map<Long, Double> result = new HashMap<>();
@@ -226,6 +240,8 @@ public class SynologyApiClient {
 
     /**
      * 通过 SSH 执行 mv 命令进行文件重命名（FileStation API 失败的兜底方案）
+     *
+     * @return 文件是否重命名成功
      */
     public boolean renameViaSSH(String safePrefix, String newFilename) {
         String host = parseSynologyHost();
@@ -266,6 +282,8 @@ public class SynologyApiClient {
 
     /**
      * 安全的 Bash 字符串转义方法
+     *
+     * @return 用单引号包裹并转义后的字符串；输入为空时返回 {@code ''}
      */
     public String escapeBash(String input) {
         if (StrUtil.isBlank(input)) return "''";
@@ -295,6 +313,8 @@ public class SynologyApiClient {
 
     /**
      * 获取群晖逻辑目标路径（用于 FileStation API）
+     *
+     * @return 以斜杠开头的群晖逻辑目标路径
      */
     public String getDestination() {
         String dest = netConfig.getSynology().getDestination();

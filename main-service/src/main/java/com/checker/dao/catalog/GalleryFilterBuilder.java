@@ -25,7 +25,13 @@ public final class GalleryFilterBuilder {
 
     private GalleryFilterBuilder() {}
 
-    /** 先校验请求字段，再生成带独立参数的 SQL 条件，避免直接拼入用户输入。 */
+    /**
+     * 先校验请求字段，再生成带独立参数的 SQL 条件，避免直接拼入用户输入。
+     *
+     * @param query 画廊检索请求
+     * @return 含 where 子句、绑定参数与日期范围的筛选结果
+     * @throws IllegalArgumentException 任一筛选条件取值非法时抛出
+     */
     public static SqlFilter build(GallerySearchRequest query) {
         List<String> clauses = new ArrayList<>();
         List<Object> args = new ArrayList<>();
@@ -123,7 +129,13 @@ public final class GalleryFilterBuilder {
         return new SqlFilter(clauses.isEmpty() ? "" : " WHERE " + String.join(" AND ", clauses), List.copyOf(args), from, to);
     }
 
-    /** 把界面标签和英文状态统一为查询使用的状态值。 */
+    /**
+     * 把界面标签和英文状态统一为查询使用的状态值。
+     *
+     * @param value 状态英文值或中文标签
+     * @return 统一后的英文状态值；入参为空时返回 {@code null}
+     * @throws IllegalArgumentException 状态取值不在允许清单内时抛出
+     */
     public static String normalizeStatus(String value) {
         if (!notBlank(value)) return null;
         String status = value.trim();
@@ -132,14 +144,25 @@ public final class GalleryFilterBuilder {
                 .orElseThrow(() -> new IllegalArgumentException("不支持的下载状态"));
     }
 
-    /** 生成统计和列表共用的状态转换表达式，让历史中文状态也能按同一维度聚合。 */
+    /**
+     * 生成统计和列表共用的状态转换表达式，让历史中文状态也能按同一维度聚合。
+     *
+     * @return 把下载状态归一为英文枚举值的 SQL CASE 表达式
+     */
     public static String statusCase() {
         StringBuilder sql = new StringBuilder("CASE g.download_status ");
         STATUS_LABELS.forEach((value, label) -> sql.append("WHEN '").append(label).append("' THEN '").append(value).append("' "));
         return sql.append("ELSE COALESCE(NULLIF(g.download_status, ''), 'UNKNOWN') END").toString();
     }
 
-    /** 按日期格式读取筛选值，错误时使用对应字段名给出说明。 */
+    /**
+     * 按日期格式读取筛选值，错误时使用对应字段名给出说明。
+     *
+     * @param value 日期文本，格式为 yyyy-MM-dd
+     * @param label 字段中文名，用于拼接错误消息
+     * @return 解析后的日期；入参为空时返回 {@code null}
+     * @throws IllegalArgumentException 格式错误或年份越界时抛出
+     */
     public static LocalDate date(String value, String label) {
         if (!notBlank(value)) return null;
         try {
@@ -149,14 +172,28 @@ public final class GalleryFilterBuilder {
         }
         catch (DateTimeParseException failure) { throw new IllegalArgumentException(label + "必须使用 yyyy-MM-dd 格式"); }
     }
-    /** 对枚举筛选使用允许值清单，空值才回到默认值。 */
+    /**
+     * 对枚举筛选使用允许值清单，空值才回到默认值。
+     *
+     * @param value    用户传入的选项，可为空
+     * @param fallback 未传入时使用的默认选项
+     * @param options  允许的选项集合
+     * @param label    选项中文名，用于拼接错误消息
+     * @return 校验后的选项值
+     * @throws IllegalArgumentException 选项不在允许清单内时抛出
+     */
     public static String option(String value, String fallback, Set<String> options, String label) {
         String selected = notBlank(value) ? value.trim() : fallback;
         if (!options.contains(selected) && options.contains(selected.toLowerCase(Locale.ROOT))) selected = selected.toLowerCase(Locale.ROOT);
         if (!options.contains(selected)) throw new IllegalArgumentException("不支持的" + label);
         return selected;
     }
-    /** 按数量生成参数占位符，实际值由数据库驱动绑定。 */
+    /**
+     * 按数量生成参数占位符，实际值由数据库驱动绑定。
+     *
+     * @param count 占位符数量
+     * @return 以逗号分隔的占位符串
+     */
     public static String placeholders(int count) { return String.join(",", Collections.nCopies(count, "?")); }
     private static boolean notBlank(String value) { return value != null && !value.isBlank(); }
     private static String escapeLike(String value) { return value.replace("=", "==").replace("%", "=%").replace("_", "=_"); }
@@ -197,6 +234,13 @@ public final class GalleryFilterBuilder {
         clauses.add("(" + predicate + ")");
     }
 
-    /** 保存筛选条件、独立参数及日期范围，供列表与聚合查询复用。 */
+    /**
+     * 保存筛选条件、独立参数及日期范围，供列表与聚合查询复用。
+     *
+     * @param where 生成的 WHERE 子句，无筛选条件时为空串
+     * @param args  与占位符一一对应的绑定参数
+     * @param from  抓取时间下界（含），可为空
+     * @param to    抓取时间上界（含），可为空
+     */
     public record SqlFilter(String where, List<Object> args, LocalDate from, LocalDate to) {}
 }

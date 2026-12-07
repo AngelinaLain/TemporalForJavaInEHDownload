@@ -14,10 +14,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenApiConfig {
 
+    /** 接口文档中登录令牌认证方案在组件内的名称。 */
     private static final String BEARER_AUTH = "BearerAuth";
 
     /**
      * 生成接口文档的基础信息，并声明请求头中使用的 JWT 认证方式。
+     *
+     * @return 带基础信息与 JWT 认证声明的接口文档定义
      */
     @Bean
     public OpenAPI galleryImportOpenApi() {

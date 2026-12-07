@@ -12,7 +12,12 @@ import java.util.List;
 /** 为旧版单条通知补充少量画廊概况，只查询允许出现在邮件中的字段。 */
 @Mapper
 public interface NotificationGalleryMapper {
-    /** 按明确 GID 一次批量查询，不读取下载令牌、归档路径、请求追踪或完整实体。 */
+    /**
+     * 按明确 GID 一次批量查询，不读取下载令牌、归档路径、请求追踪或完整实体。
+     *
+     * @param gids 画廊 GID 列表
+     * @return 邮件中可展示的画廊概况，最多 10 条
+     */
     @Select("<script>SELECT gid, title, original_title, download_status AS status, page_count, rating, file_size_mb, "
             + "duplicate_of_gid, komga_confirmation_attempts AS confirmation_attempts, "
             + "CASE WHEN download_status IN ('REVIEW_REQUIRED','IGNORED','待去重审核','已忽略') "

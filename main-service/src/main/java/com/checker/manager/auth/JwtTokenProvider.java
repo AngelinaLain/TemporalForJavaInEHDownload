@@ -23,6 +23,12 @@ public class JwtTokenProvider {
     private final SecretKey key;
     private final long expiration;
 
+    /**
+     * 根据配置的签名密钥和有效期初始化令牌签发器。
+     *
+     * @param secret 令牌签名密钥，长度需满足 HMAC 要求
+     * @param expiration 令牌有效期（毫秒）
+     */
     public JwtTokenProvider(
             @Value("${security.jwt.secret}") String secret,
             @Value("${security.jwt.expiration:86400000}") long expiration) {
@@ -32,6 +38,8 @@ public class JwtTokenProvider {
 
     /**
      * 为管理员签发带过期时间、角色和凭据版本的登录令牌；兼容调用使用初始凭据版本。
+     *
+     * @return 签发好的 JWT 字符串
      */
     public String generateToken(String username) {
         return generateToken(username, 0);
@@ -39,6 +47,8 @@ public class JwtTokenProvider {
 
     /**
      * 为管理员签发带过期时间、角色和凭据版本的登录令牌；兼容调用使用初始凭据版本。
+     *
+     * @return 携带过期时间、角色与凭据版本的 JWT 字符串
      */
     public String generateToken(String username, long credentialVersion) {
         Date now = new Date();
@@ -59,6 +69,8 @@ public class JwtTokenProvider {
 
     /**
      * 从已签名的令牌中读取用户名，供请求认证使用。
+     *
+     * @return 令牌中的用户名
      */
     public String getUsernameFromToken(String token) {
         return parseClaims(token).getSubject();
@@ -66,6 +78,8 @@ public class JwtTokenProvider {
 
     /**
      * 读取令牌的唯一编号，供注销黑名单精确失效某个令牌。
+     *
+     * @return 令牌的唯一编号
      */
     public String getJtiFromToken(String token) {
         return parseClaims(token).getId();
@@ -73,6 +87,8 @@ public class JwtTokenProvider {
 
     /**
      * 读取令牌自然过期的时间，用于设置黑名单的保留期限。
+     *
+     * @return 令牌的过期时间
      */
     public Date getExpirationFromToken(String token) {
         return parseClaims(token).getExpiration();
@@ -80,6 +96,8 @@ public class JwtTokenProvider {
 
     /**
      * 读取签发时的密码版本；旧令牌没有该字段时按初始版本处理，不能跨越改密继续使用。
+     *
+     * @return 令牌中的凭据版本；旧令牌缺少该字段时返回 {@code 0}，字段类型异常时返回 {@code -1}
      */
     public long getCredentialVersionFromToken(String token) {
         Object version = parseClaims(token).get("credentialVersion");
@@ -88,6 +106,8 @@ public class JwtTokenProvider {
 
     /**
      * 读取令牌中的角色并统一补齐权限前缀，没有角色字段时返回空列表供兼容逻辑处理。
+     *
+     * @return 补齐 {@code ROLE_} 前缀后的角色列表；令牌没有角色字段时为空列表
      */
     @SuppressWarnings("unchecked")
     public List<String> getRolesFromToken(String token) {
@@ -100,6 +120,8 @@ public class JwtTokenProvider {
 
     /**
      * 检查令牌签名、格式和过期时间，验证失败时返回否，避免异常直接打断请求处理。
+     *
+     * @return 签名、格式与过期时间均有效时返回 {@code true}
      */
     public boolean validateToken(String token) {
         try {

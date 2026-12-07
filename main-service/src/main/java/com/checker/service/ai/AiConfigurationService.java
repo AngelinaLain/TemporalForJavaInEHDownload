@@ -38,6 +38,14 @@ public class AiConfigurationService {
     private final AiPromptVersionMapper promptMapper;
     private final AiProviderSecretCipher cipher;
 
+    /**
+     * 注入配置服务所需的 Mapper 与密钥加解密器。
+     *
+     * @param providerMapper 供应商配置 Mapper
+     * @param useCaseMapper  用途配置 Mapper
+     * @param promptMapper   提示词版本 Mapper
+     * @param cipher         供应商密钥加解密器
+     */
     public AiConfigurationService(AiProviderConfigMapper providerMapper,
                                   AiUseCaseConfigMapper useCaseMapper,
                                   AiPromptVersionMapper promptMapper,
@@ -48,20 +56,36 @@ public class AiConfigurationService {
         this.cipher = cipher;
     }
 
-    /** 返回可展示的供应商配置，不把已加密密钥当作明文返回。 */
+    /**
+     * 返回可展示的供应商配置，不把已加密密钥当作明文返回。
+     *
+     * @return 供应商配置视图列表，按名称升序排列
+     */
     public List<AiProviderView> providers() {
         return providerMapper.selectList(new QueryWrapper<AiProviderConfigEntity>().orderByAsc("name"))
                 .stream().map(AiProviderView::from).toList();
     }
 
-    /** 读取指定供应商，不存在时返回可理解的业务错误。 */
+    /**
+     * 读取指定供应商，不存在时返回可理解的业务错误。
+     *
+     * @param id 供应商主键
+     * @return 供应商配置实体
+     * @throws IllegalArgumentException 供应商不存在时抛出
+     */
     public AiProviderConfigEntity requireProvider(long id) {
         AiProviderConfigEntity provider = providerMapper.selectById(id);
         if (provider == null) throw new IllegalArgumentException("AI 供应商不存在");
         return provider;
     }
 
-    /** 补齐默认用途后读取用途配置，确保调用方拿到受支持的配置。 */
+    /**
+     * 补齐默认用途后读取用途配置，确保调用方拿到受支持的配置。
+     *
+     * @param useCase 用途标识，忽略大小写
+     * @return 用途配置实体
+     * @throws IllegalArgumentException 用途不受支持时抛出
+     */
     public AiUseCaseConfigEntity requireUseCase(String useCase) {
         ensureDefaults();
         AiUseCaseConfigEntity config = useCaseMapper.selectOne(
@@ -70,14 +94,26 @@ public class AiConfigurationService {
         return config;
     }
 
-    /** 按版本读取提示词，缺失时终止当前操作。 */
+    /**
+     * 按版本读取提示词，缺失时终止当前操作。
+     *
+     * @param id 提示词版本主键，可为空
+     * @return 提示词版本实体
+     * @throws IllegalArgumentException 版本不存在时抛出
+     */
     public AiPromptVersionEntity requirePrompt(Long id) {
         AiPromptVersionEntity prompt = id == null ? null : promptMapper.selectById(id);
         if (prompt == null) throw new IllegalArgumentException("提示词版本不存在");
         return prompt;
     }
 
-    /** 校验并加密新供应商配置，重名时返回业务错误。 */
+    /**
+     * 校验并加密新供应商配置，重名时返回业务错误。
+     *
+     * @param request 供应商请求体
+     * @return 新建的供应商配置视图
+     * @throws IllegalArgumentException 地址非法或名称重复时抛出
+     */
     @Transactional
     public AiProviderView create(AiProviderRequest request) {
         AiProviderConfigEntity entity = new AiProviderConfigEntity();
@@ -90,7 +126,14 @@ public class AiConfigurationService {
         return AiProviderView.from(entity);
     }
 
-    /** 更新供应商配置；未提供新密钥时由配置处理逻辑保留旧密钥。 */
+    /**
+     * 更新供应商配置；未提供新密钥时由配置处理逻辑保留旧密钥。
+     *
+     * @param id      供应商主键
+     * @param request 供应商请求体
+     * @return 更新后的供应商配置视图
+     * @throws IllegalArgumentException 供应商不存在、地址非法或名称重复时抛出
+     */
     @Transactional
     public AiProviderView update(long id, AiProviderRequest request) {
         AiProviderConfigEntity entity = requireProvider(id);
@@ -103,20 +146,36 @@ public class AiConfigurationService {
         return AiProviderView.from(entity);
     }
 
-    /** 删除指定供应商；记录不存在时给出说明。 */
+    /**
+     * 删除指定供应商；记录不存在时给出说明。
+     *
+     * @param id 供应商主键
+     * @throws IllegalArgumentException 供应商不存在时抛出
+     */
     @Transactional
     public void delete(long id) {
         if (providerMapper.deleteById(id) == 0) throw new IllegalArgumentException("AI 供应商不存在");
     }
 
-    /** 列出用途配置及其模型、权限和当前提示词版本。 */
+    /**
+     * 列出用途配置及其模型、权限和当前提示词版本。
+     *
+     * @return 用途配置视图列表，按用途标识升序排列
+     */
     public List<Map<String, Object>> useCases() {
         ensureDefaults();
         return useCaseMapper.selectList(new QueryWrapper<AiUseCaseConfigEntity>().orderByAsc("use_case"))
                 .stream().map(this::view).toList();
     }
 
-    /** 检查模式、阈值和图片发送权限，再保存用途配置及新的提示词版本。 */
+    /**
+     * 检查模式、阈值和图片发送权限，再保存用途配置及新的提示词版本。
+     *
+     * @param useCase 用途标识，忽略大小写
+     * @param request 用途配置请求体
+     * @return 保存后的用途配置视图
+     * @throws IllegalArgumentException 模式非法、阈值区间错误或供应商不允许视觉输入时抛出
+     */
     @Transactional
     public Map<String, Object> updateUseCase(String useCase, AiUseCaseRequest request) {
         String normalized = normalizeUseCase(useCase);
@@ -152,7 +211,13 @@ public class AiConfigurationService {
         return view(config);
     }
 
-    /** 取得指定用途的内置提示词，用于初始化或恢复。 */
+    /**
+     * 取得指定用途的内置提示词，用于初始化或恢复。
+     *
+     * @param useCase 用途标识，忽略大小写
+     * @return 内置提示词文本
+     * @throws IllegalArgumentException 用途不受支持时抛出
+     */
     public String defaultPrompt(String useCase) {
         String prompt = DEFAULT_PROMPTS.get(normalizeUseCase(useCase));
         if (prompt == null) throw new IllegalArgumentException("不支持的 AI 用例");

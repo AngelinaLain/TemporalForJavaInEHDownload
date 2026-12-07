@@ -46,7 +46,15 @@ public class SynologyActivityImpl implements SynologyActivity {
 
 
     @Override
-    /** 先查同一下载地址是否已排队，避免活动重试时重复创建任务。 */
+    /**
+     * 先查同一下载地址是否已排队，避免活动重试时重复创建任务。
+     *
+     * @param downloadUrl 下载地址
+     * @param gid 画廊 GID
+     * @param destination 归档目标目录
+     * @return 远端任务 ID，已有排队任务时返回既有任务
+     * @throws ApplicationFailure 群晖任务创建失败时抛出
+     */
     public Long pushToSynology(String downloadUrl, Long gid, String destination) {
         String sid = synologyApiClient.getSynologySid();
 
@@ -76,7 +84,13 @@ public class SynologyActivityImpl implements SynologyActivity {
     }
 
     @Override
-    /** 按下载地址找到任务并检查完成大小；任务被清除时再检查物理文件是否存在。 */
+    /**
+     * 按下载地址找到任务并检查完成大小；任务被清除时再检查物理文件是否存在。
+     *
+     * @param gid 画廊 GID
+     * @param downloadUrl 下载地址
+     * @return 归一化后的任务状态
+     */
     public SynologyTaskStatus checkSynologyTaskStatus(Long gid, String downloadUrl) {
         String sid = synologyApiClient.getSynologySid();
         Map<String, Object> form = new HashMap<>();
@@ -152,7 +166,15 @@ public class SynologyActivityImpl implements SynologyActivity {
 
 
     @Override
-    /** 分段等待并持续心跳，再轮询下载结果，让长时间等待留在活动内而不膨胀工作流历史。 */
+    /**
+     * 分段等待并持续心跳，再轮询下载结果，让长时间等待留在活动内而不膨胀工作流历史。
+     *
+     * @param gid 画廊 GID
+     * @param downloadUrl 下载地址
+     * @param estimatedWaitSeconds 预估等待秒数，用于拆分心跳间隔
+     * @return 下载结果，包含文件名与大小
+     * @throws ApplicationFailure 等待或轮询期间线程被中断、群晖返回错误或伪造文件时抛出
+     */
     public SynologyDownloadResult waitForDownloadComplete(Long gid, String downloadUrl, long estimatedWaitSeconds) {
         ActivityExecutionContext context = Activity.getExecutionContext();
         context.heartbeat("任务已推送，等待下载完成");
@@ -185,7 +207,7 @@ public class SynologyActivityImpl implements SynologyActivity {
             }
             if (status == SynologyTaskStatus.ERROR) {
                 log.warn("⚠️ 拦截到群晖异常或伪装文件，抛出异常触发 Temporal 重试, GID: {}", gid);
-                throw ApplicationFailure.newFailure("Synology returned error or fake file",
+                throw ApplicationFailure.newFailure("Synology 返回错误或伪造文件",
                         ErrorType.SYNOLOGY_DOWNLOAD_ERROR.getCode());
             }
             try {
@@ -199,7 +221,13 @@ public class SynologyActivityImpl implements SynologyActivity {
 
 
     @Override
-    /** 根据数据库标题生成带 GID 的安全归档名，远端重命名成功后更新本地记录。 */
+    /**
+     * 根据数据库标题生成带 GID 的安全归档名，远端重命名成功后更新本地记录。
+     *
+     * @param gid 画廊 GID
+     * @param oldFilename 远端原有文件名，可为空
+     * @return 重命名后的归档文件名
+     */
     public String renameSynologyFile(Long gid, String oldFilename) {
         if (StrUtil.isBlank(oldFilename)) return null;
 

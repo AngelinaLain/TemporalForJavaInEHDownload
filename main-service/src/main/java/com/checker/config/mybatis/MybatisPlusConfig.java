@@ -15,6 +15,8 @@ public class MybatisPlusConfig {
 
     /**
      * 启用 MySQL 分页拦截，把分页查询转换为数据库侧的分页语句。
+     *
+     * @return 已注册 MySQL 分页拦截器的插件实例
      */
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
@@ -25,6 +27,8 @@ public class MybatisPlusConfig {
 
     /**
      * 注册批量插入扩展，使画廊数据接口可以一次写入多条记录。
+     *
+     * @return 注册了批量插入方法的 SQL 注入器
      */
     @Bean
     public ISqlInjector batchSqlInjector() {

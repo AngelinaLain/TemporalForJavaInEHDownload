@@ -24,6 +24,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * RSS 订阅的调度运行时：建立 Temporal 定时调度，按订阅修订号启动轮询与下载工作流。
+ */
 @Slf4j
 @Service
 public class RssRuntime {
@@ -33,9 +36,21 @@ public class RssRuntime {
     private final EhGalleriesMapper galleries;
     private final DownloadPermitService permits;
     private volatile boolean scheduleReady;
+    /**
+     * 注入 RSS 存储、工作流客户端、配置、画廊映射器与下载许可服务。
+     *
+     * @param store     RSS 持久化存储
+     * @param client    Temporal 工作流客户端
+     * @param config    RSS 配置
+     * @param galleries 画廊映射器
+     * @param permits   下载许可服务
+     */
     public RssRuntime(RssStore store,WorkflowClient client,RssConfig config,EhGalleriesMapper galleries,DownloadPermitService permits) {
         this.store=store;this.client=client;this.config=config;this.galleries=galleries;this.permits=permits;
     }
+    /**
+     * 定时确保 RSS 定时调度已建立，创建失败时记录告警并在下一轮重试。
+     */
     @Scheduled(fixedDelay=60000,initialDelay=15000)
     public void ensureSchedule() {
         if (!config.isEnabled() || scheduleReady) return;
@@ -50,6 +65,9 @@ public class RssRuntime {
         } catch (ScheduleAlreadyRunningException e) { scheduleReady=true; }
         catch (Exception e) { log.warn("RSS 调度创建失败，将自动重试: {}",e.getMessage()); }
     }
+    /**
+     * 每次调度触发时挑选一个到期的订阅，交由工作流执行轮询。
+     */
     public void tick() {
         if (!config.isEnabled()) return;
         for (var row:store.due()) {
@@ -74,6 +92,12 @@ public class RssRuntime {
         RssStore.Batch next=store.prepareBatch();
         if (next!=null) dispatch(next);
     }
+    /**
+     * 按订阅当前修订号启动一次轮询；修订号变化后旧任务的结果不再写回新配置。
+     *
+     * @param id 订阅 ID
+     * @param revision 订阅修订号
+     */
     public void startPoll(String id,int revision) {
         if (!config.isEnabled() || store.load(id,revision)==null) return;
         var workflow=client.newWorkflowStub(RssPollWorkflow.class,WorkflowOptions.newBuilder().setTaskQueue(Constants.TASK_QUEUE)

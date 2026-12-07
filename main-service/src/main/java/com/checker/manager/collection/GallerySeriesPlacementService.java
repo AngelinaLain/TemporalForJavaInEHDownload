@@ -11,11 +11,20 @@ import java.util.List;
 public class GallerySeriesPlacementService {
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 注入数据库访问模板。
+     *
+     * @param jdbcTemplate 用于读取合集关系的数据库模板
+     */
     public GallerySeriesPlacementService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    /** 读取画廊的合集关系，计算目标系列目录、编号及用于判断是否需要同步的签名。 */
+    /**
+     * 读取画廊的合集关系，计算目标系列目录、编号及用于判断是否需要同步的签名。
+     *
+     * @return 画廊的系列定位结果；没有合集关系时返回未分配结果
+     */
     public SeriesPlacement resolve(Long gid) {
         List<SeriesPlacement> rows = jdbcTemplate.query("""
                 SELECT c.id, c.name, i.sort_order
@@ -31,7 +40,13 @@ public class GallerySeriesPlacementService {
                 : rows.get(0);
     }
 
-    /** 拒绝路径分隔符、越界名称和不兼容字符，使合集名称可安全用作单个目录名。 */
+    /**
+     * 拒绝路径分隔符、越界名称和不兼容字符，使合集名称可安全用作单个目录名。
+     *
+     * @param name 合集名称
+     * @return 可安全用作目录名的合集名称
+     * @throws IllegalArgumentException 名称为空、包含不支持字符或长度超过限制时抛出
+     */
     public static String safeDirectory(String name) {
         if (name == null || name.isBlank()) throw new IllegalArgumentException("合集名称不能为空");
         String value = name.trim();

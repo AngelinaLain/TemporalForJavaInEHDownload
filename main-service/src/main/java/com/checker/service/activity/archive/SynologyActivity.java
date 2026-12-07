@@ -49,6 +49,7 @@ public interface SynologyActivity {
     /**
      * 通过 FileStation API（失败则 SSH）对物理文件重命名为 [GID] 标题格式
      *
+     * @param gid         画廊 ID
      * @param oldFilename 群晖下载生成的原始文件名（含后缀）
      * @return 重命名后的新文件名
      */

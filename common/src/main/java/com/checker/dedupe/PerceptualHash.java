@@ -24,11 +24,17 @@ import java.util.Iterator;
  * 在限制图片解码尺寸的前提下计算页面感知哈希，并兼容部分颜色配置异常的图片。
  */
 public final class PerceptualHash {
+    /** 当前感知哈希算法版本号，写入指纹后用于识别是否需要重算。 */
     public static final int ALGORITHM_VERSION = 2;
+    /** 感知哈希的位数。 */
     private static final int HASH_BITS = 64;
+    /** 感知哈希十六进制字符串的长度。 */
     private static final int HASH_HEX_LENGTH = HASH_BITS / 4;
+    /** 计算感知哈希的算法实例。 */
     private static final HashingAlgorithm HASHER = createHasher();
+    /** 解码图片时允许的最大边长度（像素），超出则先缩放。 */
     private static final int MAX_DECODE_DIMENSION = 1600;
+    /** JPEG 文件内 ICC 配置块的标识前缀。 */
     private static final byte[] JPEG_ICC_SIGNATURE = "ICC_PROFILE\0".getBytes(StandardCharsets.US_ASCII);
 
     private PerceptualHash() {
@@ -36,6 +42,8 @@ public final class PerceptualHash {
 
     /**
      * 读取图片并计算整页与中心区域指纹，附带原始尺寸、画质和算法版本，供画廊视觉匹配复用。
+     *
+     * @return 页面指纹；图片无法解码时返回 {@code null}
      */
     public static GalleryPageFingerprint fingerprint(InputStream input, Long gid, int pageIndex,
                                                      String pageName, String source) throws IOException {
@@ -66,6 +74,8 @@ public final class PerceptualHash {
 
     /**
      * 计算两个有效哈希有多少位不同；格式无效时按最大差异处理，避免误判为相同图片。
+     *
+     * @return 不同的位数，取值范围为 {@code 0} 到 {@code 64}；哈希格式无效时返回 {@code 64}
      */
     public static int distance(String left, String right) {
         if (left == null || right == null || left.length() != 16 || right.length() != 16) return 64;
@@ -311,6 +321,13 @@ public final class PerceptualHash {
         return (int) Math.round(Math.max(0, Math.min(100, Math.sqrt(Math.max(0, variance)) * 1.4 + edgeMean * 1.2)));
     }
 
+    /**
+     * 解码后的图片及其原始尺寸。
+     *
+     * @param image         解码得到的图片
+     * @param originalWidth  原始宽度（像素）
+     * @param originalHeight 原始高度（像素）
+     */
     private record DecodedImage(BufferedImage image, int originalWidth, int originalHeight) {
     }
 }

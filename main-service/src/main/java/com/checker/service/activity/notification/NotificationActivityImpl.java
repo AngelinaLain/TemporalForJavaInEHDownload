@@ -23,7 +23,12 @@ public class NotificationActivityImpl implements NotificationActivity {
     private ApplicationEventPublisher eventPublisher;
 
     @Override
-    /** 发布一条带主题和正文的通知事件，由后台监听器完成邮件发送。 */
+    /**
+     * 发布一条带主题和正文的通知事件，由后台监听器完成邮件发送。
+     *
+     * @param subject 邮件主题
+     * @param content 邮件正文
+     */
     public void sendEmailAlert(String subject, String content) {
         log.info("📢 发布通知事件（异步发送邮件）: {}", subject);
         NotificationContext context = NotificationContext.now();

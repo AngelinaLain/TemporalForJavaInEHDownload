@@ -12,12 +12,14 @@ services:
       - "8001:8001"
     # .env is Git-ignored; host environment variables override values in it.
     env_file:
-      - .env
+      - path: .env
+        format: raw
     environment:
       # 断点文件必须跨容器重启保留；可通过 .env 覆盖为宿主机挂载路径。
       DOWNLOAD_TEMP_DIR: ${DOWNLOAD_TEMP_DIR:-/data/download-cache}
       RSS_ENABLED: ${RSS_ENABLED:-true}
       RSS_HUB_URL: http://rsshub:1200
+      REDIS_HOST: redis
     volumes:
       - download-cache:/data/download-cache
     networks:
@@ -71,7 +73,8 @@ services:
     ports:
       - "8081:8081"
     env_file:
-      - .env
+      - path: .env
+        format: raw
     networks:
       - eh-net
 
@@ -87,7 +90,8 @@ services:
     ports:
       - "8082:8082"
     env_file:
-      - .env
+      - path: .env
+        format: raw
     volumes:
       - ./models:/models:ro
     networks:
@@ -105,7 +109,10 @@ services:
     ports:
       - "8003:8003"
     env_file:
-      - .env
+      - path: .env
+        format: raw
+    environment:
+      REDIS_HOST: redis
     volumes:
       - download-cache:/data/download-cache
     networks:
@@ -121,6 +128,11 @@ services:
       TEMPORAL_HOST: ${TEMPORAL_HOST}
       TEMPORAL_PORT: ${TEMPORAL_PORT:-7233}
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      AI_CONFIG_MASTER_KEY: ${AI_CONFIG_MASTER_KEY:?Set the shared AI_CONFIG_MASTER_KEY in .env}
+      REDIS_HOST: redis
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       PIXIV_PROXY: ${PIXIV_PROXY:?Set PIXIV_PROXY to the LAN proxy for Pixiv API traffic}
       PIXIV_PROXY_USERNAME: ${PIXIV_PROXY_USERNAME:-${PROXY_USERNAME:-}}
       PIXIV_PROXY_PASSWORD: ${PIXIV_PROXY_PASSWORD:-${PROXY_PASSWORD:-}}

@@ -11,6 +11,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.util.List;
 
+/**
+ * 本地活动实现，将工作流的状态流转委托给各管理器。
+ */
 @Component
 @ActivityImpl(taskQueues = PixivTasks.JAVA_QUEUE)
 public class PixivLocalActivityImpl implements PixivLocalActivity {
@@ -18,13 +21,24 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
     private final PixivNovelManager novels;
     private final PixivArchiveManager archive;
     private final PixivCollectionManager collections;
+    /** 系列导入允许的最大章节数。 */
     private final int maxSeriesChapters;
 
+    /**
+     * 构造本地活动实现并校验系列章节数上限。
+     *
+     * @param accounts          账号管理器
+     * @param novels            作品管理器
+     * @param archive           归档管理器
+     * @param collections       收藏夹管理器
+     * @param maxSeriesChapters 系列导入允许的最大章节数
+     * @throws IllegalArgumentException 章节数上限不在 1 到 5000 之间时抛出
+     */
     public PixivLocalActivityImpl(PixivAccountManager accounts, PixivNovelManager novels,
                                   PixivArchiveManager archive, PixivCollectionManager collections,
                                   @Value("${pixiv.max-series-chapters:500}") int maxSeriesChapters) {
         if (maxSeriesChapters < 1 || maxSeriesChapters > 5_000)
-            throw new IllegalArgumentException("PIXIV_MAX_SERIES_CHAPTERS must be between 1 and 5000");
+            throw new IllegalArgumentException("PIXIV_MAX_SERIES_CHAPTERS 必须在 1-5000 之间");
         this.accounts = accounts;
         this.novels = novels;
         this.archive = archive;

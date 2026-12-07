@@ -24,6 +24,8 @@ public class KomgaBookMatchResult {
 
     /**
      * 生成唯一找到书籍的结果，携带后续更新元数据所需的书籍 ID。
+     *
+     * @return 状态为已找到的结果，携带书籍 ID 与候选列表
      */
     public static KomgaBookMatchResult found(String bookId, String reason) {
         return new KomgaBookMatchResult(FOUND, bookId, reason, List.of(bookId));
@@ -31,6 +33,8 @@ public class KomgaBookMatchResult {
 
     /**
      * 生成尚未找到书籍的结果，保留原因，供工作流决定是否继续等待扫描。
+     *
+     * @return 状态为未找到的结果，书籍 ID 为空
      */
     public static KomgaBookMatchResult notFound(String reason) {
         return new KomgaBookMatchResult(NOT_FOUND, null, reason, List.of());
@@ -38,6 +42,8 @@ public class KomgaBookMatchResult {
 
     /**
      * 生成多个候选的结果，阻止自动选取第一本书，并保留可供人工核对的信息。
+     *
+     * @return 状态为多候选的结果，候选书籍 ID 为空列表
      */
     public static KomgaBookMatchResult ambiguous(String reason) {
         return new KomgaBookMatchResult(AMBIGUOUS, null, reason, List.of());
@@ -45,6 +51,8 @@ public class KomgaBookMatchResult {
 
     /**
      * 生成多个候选的结果，阻止自动选取第一本书，并保留可供人工核对的信息。
+     *
+     * @return 状态为多候选的结果，携带全部候选书籍 ID
      */
     public static KomgaBookMatchResult ambiguous(String reason, List<String> candidateBookIds) {
         return new KomgaBookMatchResult(AMBIGUOUS, null, reason,

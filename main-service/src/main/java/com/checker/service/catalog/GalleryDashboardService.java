@@ -30,6 +30,14 @@ public class GalleryDashboardService {
     private final EhTagTranslationService tagTranslationService;
     private final JdbcTemplate jdbcTemplate;
 
+    /**
+     * 注入画廊映射器、画廊服务、标签翻译服务与数据库访问模板。
+     *
+     * @param galleriesMapper       画廊映射器
+     * @param galleriesService      画廊查询服务
+     * @param tagTranslationService 标签翻译服务
+     * @param jdbcTemplate          数据库访问模板
+     */
     public GalleryDashboardService(EhGalleriesMapper galleriesMapper,
                                    EhGalleriesService galleriesService,
                                    EhTagTranslationService tagTranslationService,
@@ -42,6 +50,8 @@ public class GalleryDashboardService {
 
     /**
      * 返回画廊状态及容量的基础汇总，不逐条加载全部画廊。
+     *
+     * @return 总数、状态与容量等汇总指标
      */
     public Map<String, Object> overview() {
         Map<String, Object> overview = galleriesMapper.getDashboardOverview();
@@ -57,6 +67,8 @@ public class GalleryDashboardService {
 
     /**
      * 把数据库聚合的下载状态整理为状态分布数据。
+     *
+     * @return 状态及其数量的列表
      */
     public List<Map<String, Object>> statusDistribution() {
         List<Map<String, Object>> result = new ArrayList<>();
@@ -71,6 +83,8 @@ public class GalleryDashboardService {
 
     /**
      * 返回当前下载中的画廊及其下载进度，供概览实时展示。
+     *
+     * @return 下载中画廊的进度列表
      */
     public List<Map<String, Object>> downloadProgress() {
         QueryWrapper<EhGalleriesEntity> wrapper = new QueryWrapper<>();
@@ -98,6 +112,8 @@ public class GalleryDashboardService {
 
     /**
      * 查询数据库连接及容量等信息，失败时返回可识别的服务状态。
+     *
+     * @return 数据库状态信息
      */
     public Map<String, Object> databaseStatus() {
         Map<String, Object> status = new LinkedHashMap<>();
@@ -121,6 +137,8 @@ public class GalleryDashboardService {
 
     /**
      * 返回画廊文件体积的区间分布，用于容量图表。
+     *
+     * @return 体积区间及其数量
      */
     public Map<String, Object> fileSizeDistribution() {
         Map<String, Object> buckets = galleriesMapper.getFileSizeBuckets();
@@ -142,6 +160,8 @@ public class GalleryDashboardService {
 
     /**
      * 按抓取时间统计画廊数量，供历史趋势图展示。
+     *
+     * @return 时间点及其数量的列表
      */
     public Map<String, Object> crawlTimeline() {
         QueryWrapper<EhGalleriesEntity> wrapper = new QueryWrapper<>();
@@ -168,6 +188,8 @@ public class GalleryDashboardService {
 
     /**
      * 汇总标签分类数量，供概览查看内容组成。
+     *
+     * @return 标签分类及其数量
      */
     public List<Map<String, Object>> tagStatistics() {
         List<Map<String, Object>> rows = galleriesMapper.countTagNamespaces();
@@ -183,6 +205,11 @@ public class GalleryDashboardService {
 
     /**
      * 为标题或标签输入返回数量受限的检索建议，帮助用户快速选择条件。
+     *
+     * @param keyword 输入的关键词
+     * @param limit 返回条数上限
+     * @param type 联想类型，支持 title 与 tag
+     * @return 建议项列表
      *
      * @throws IllegalArgumentException 联想类型不在支持范围内时抛出
      */

@@ -52,17 +52,29 @@ public class ScraperManager {
     @Autowired
     private EhNetworkClient ehNetworkClient;
 
+    /** 待下载状态的显示值，写入实体前统一取值来源。 */
     private static final String STATUS_PENDING = DownloadStatus.PENDING.getValue();
+    /** 匹配标准画廊详情页 URL。 */
     private static final Pattern GALLERY_PATTERN = Pattern.compile("https://e-hentai\\.org/g/(\\d+)/([a-z0-9]+)/");
+    /** 从用户输入中识别画廊 GID 与 token 引用。 */
     private static final Pattern GALLERY_REFERENCE_PATTERN = Pattern.compile(
             "(?i)(?:https?://(?:e-hentai|exhentai)\\.org/)?(?:g/)?(\\d+)[/:]([a-z0-9]+)(?:/.*)?");
+    /** 两次源站请求之间的固定间隔（毫秒）。 */
     private static final int DELAY_MS = 3000;
-    private static final int MAX_SAFE_PAGES = 100; // 页面结构变化或游标异常时，最多抓取到此页数。
-    private static final int METADATA_BATCH_SIZE = 25; // 每批元数据查询不超过源站接口允许的条数。
+    /** 页面结构变化或游标异常时，最多抓取到此页数。 */
+    private static final int MAX_SAFE_PAGES = 100;
+    /** 每批元数据查询不超过源站接口允许的条数。 */
+    private static final int METADATA_BATCH_SIZE = 25;
+    /** 每个画廊用于生成视觉指纹的预览图采样张数。 */
     private static final int VISUAL_SAMPLE_COUNT = 16;
+    /** 单张预览图允许下载的最大字节数（10 MB）。 */
     private static final long MAX_PREVIEW_BYTES = 10L * 1024 * 1024;
 
-    /** 为每个画廊均匀采样少量预览图生成指纹，单个画廊失败不会阻断其他画廊。 */
+    /**
+     * 为每个画廊均匀采样少量预览图生成指纹，单个画廊失败不会阻断其他画廊。
+     *
+     * @return GID 到该画廊预览图指纹列表的映射；分析失败的画廊对应空列表
+     */
     public Map<Long, List<GalleryPageFingerprint>> analyzeGalleryPreviews(List<EhGalleriesEntity> galleries, Consumer<Object> progress) {
         Map<Long, List<GalleryPageFingerprint>> result = new LinkedHashMap<>();
         if (galleries == null) return result;
@@ -116,7 +128,11 @@ public class ScraperManager {
         return indexes.stream().map(images::get).toList();
     }
 
-    /** 持续抓取检索页并汇总记录，停止后补齐作品识别需要的元数据。 */
+    /**
+     * 持续抓取检索页并汇总记录，停止后补齐作品识别需要的元数据。
+     *
+     * @return 抓取到的画廊列表；没有结果或达到翻页上限时可能为空列表
+     */
     public List<EhGalleriesEntity> scrapeGalleries(SearchOptions searchOptions, Consumer<Object> progress) {
         List<EhGalleriesEntity> allResults = new ArrayList<>();
         String currentUrl = buildInitialSearchUrl(searchOptions);
@@ -168,6 +184,8 @@ public class ScraperManager {
     /**
      * 每次只返回一页结果，避免一次把全部画廊放入任务响应而超过载荷大小限制。
      * 后续翻页、汇总和入库由工作流安排，本方法同时补齐当前页的元数据。
+     *
+     * @return 当前页的画廊数据，以及是否还有下一页、下一页地址和停止原因
      */
     public GalleryScrapePage scrapeGalleryPage(SearchOptions searchOptions, String currentUrl, int pageNo, Consumer<Object> progress) {
         String url = StrUtil.blankToDefault(currentUrl, buildInitialSearchUrl(searchOptions));
@@ -193,7 +211,11 @@ public class ScraperManager {
         return response;
     }
 
-    /** 从完整链接或 GID/token 输入构造记录，补齐元数据后丢弃仍无法识别标题的项。 */
+    /**
+     * 从完整链接或 GID/token 输入构造记录，补齐元数据后丢弃仍无法识别标题的项。
+     *
+     * @return 成功识别的画廊列表；格式无效或缺少标题的输入会被丢弃
+     */
     public List<EhGalleriesEntity> scrapeGalleriesByUrls(List<String> galleryUrls) {
         List<EhGalleriesEntity> galleries = new ArrayList<>();
         if (galleryUrls == null) return galleries;
@@ -359,7 +381,15 @@ public class ScraperManager {
         return result;
     }
 
-    /** 先读取归档页面估算大小，再提交下载表单，解析跳转地址并补齐启动参数。 */
+    /**
+     * 先读取归档页面估算大小，再提交下载表单，解析跳转地址并补齐启动参数。
+     *
+     * @param gid 画廊 GID
+     * @param token 画廊令牌
+     * @param progress 阶段进度回调
+     * @return 归档下载地址及估算大小
+     * @throws ApplicationFailure 无法提取下载链接时抛出
+     */
     public ArchiveDownloadInfo extractDownloadUrl(Long gid, String token, Consumer<Object> progress) {
         String archiveUrl = String.format("%s?gid=%d&token=%s", Constants.EHENTAI_ARCHIVER_URL, gid, token);
         ArchiveDownloadInfo info = new ArchiveDownloadInfo();

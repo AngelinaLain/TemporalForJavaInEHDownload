@@ -80,6 +80,18 @@ public class ArchiveSyncService {
     private volatile Long coverCurrentGid;
     private volatile String coverError;
 
+    /**
+     * 注入存档同步所需的映射器、归档读写组件与后台执行器。
+     *
+     * @param galleriesMapper 画廊映射器
+     * @param reviewMapper    存档同步复核映射器
+     * @param archiveReader   Synology 归档读取器
+     * @param uploadService   Synology 上传服务
+     * @param networkConfig   网络配置
+     * @param gallerySource   画廊来源客户端
+     * @param coverExtractor  封面指纹提取器
+     * @param executor        后台任务执行器
+     */
     public ArchiveSyncService(EhGalleriesMapper galleriesMapper,
                               ArchiveSyncReviewMapper reviewMapper,
                               SynologyArchiveReader archiveReader,
@@ -98,7 +110,14 @@ public class ArchiveSyncService {
         this.executor = executor;
     }
 
-    /** 分页读取归档复核记录，并补充候选文件归属和画廊链接。 */
+    /**
+     * 分页读取归档复核记录，并补充候选文件归属和画廊链接。
+     *
+     * @param page 页码，从 1 开始
+     * @param size 每页数量
+     * @param status 状态筛选，为空表示全部
+     * @return 分页结果，含记录列表与总数
+     */
     public Map<String, Object> reviews(int page, int size, String status) {
         QueryWrapper<ArchiveSyncReviewEntity> query = new QueryWrapper<>();
         if ("ACTIVE".equalsIgnoreCase(status)) {
@@ -160,7 +179,12 @@ public class ArchiveSyncService {
         return view;
     }
 
-    /** 启动差异扫描；与封面比对和文件修复互斥，避免扫描到操作中的半成品。 */
+    /**
+     * 启动差异扫描；与封面比对和文件修复互斥，避免扫描到操作中的半成品。
+     *
+     * @return 扫描任务的启动结果
+     * @throws IllegalStateException 已有封面比对或文件修复在运行时抛出
+     */
     public synchronized Map<String, Object> startScan() {
         if (!scanning.compareAndSet(false, true)) {
             throw new IllegalStateException("已有群晖归档同步扫描正在运行");
@@ -187,7 +211,11 @@ public class ArchiveSyncService {
         return scanStatus();
     }
 
-    /** 汇总扫描、封面比对和当前修复数量，供界面轮询任务进度。 */
+    /**
+     * 汇总扫描、封面比对和当前修复数量，供界面轮询任务进度。
+     *
+     * @return 各任务的进度与计数
+     */
     public Map<String, Object> scanStatus() {
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("running", scanning.get());
@@ -258,7 +286,15 @@ public class ArchiveSyncService {
         }
     }
 
-    /** 先校验用户选中的归档，再认领审核记录并启动后台修复，避免重复操作同一文件。 */
+    /**
+     * 先校验用户选中的归档，再认领审核记录并启动后台修复，避免重复操作同一文件。
+     *
+     * @param gid 画廊 GID
+     * @param requestedFilename 用户选中的归档文件名
+     * @return 认领成功后的审核记录
+     * @throws IllegalStateException 已有修复任务占用该记录时抛出
+     * @throws IllegalArgumentException 归档文件不属于该画廊或不可用时抛出
+     */
     public synchronized ArchiveSyncReviewEntity synchronize(Long gid, String requestedFilename) {
         if (scanning.get()) throw new IllegalStateException("扫描进行中，请等待扫描完成后再处理");
         if (coverMatching.get()) throw new IllegalStateException("封面比对进行中，请等待完成后再处理");
@@ -352,7 +388,12 @@ public class ArchiveSyncService {
         }
     }
 
-    /** 保存已启动的重下工作流标识，让审核页面能说明记录当前交给谁处理。 */
+    /**
+     * 保存已启动的重下工作流标识，让审核页面能说明记录当前交给谁处理。
+     *
+     * @param gid 画廊 GID
+     * @param workflowId 重下工作流 ID
+     */
     public void markRedownloadStarted(Long gid, String workflowId) {
         requireReview(gid);
         ArchiveSyncReviewEntity update = new ArchiveSyncReviewEntity();
@@ -362,7 +403,13 @@ public class ArchiveSyncService {
         reviewMapper.updateById(update);
     }
 
-    /** 用状态条件原子认领重下记录，防止多次点击或并发任务同时启动同一画廊。 */
+    /**
+     * 用状态条件原子认领重下记录，防止多次点击或并发任务同时启动同一画廊。
+     *
+     * @param gid 画廊 GID
+     * @return 认领到的审核记录
+     * @throws IllegalStateException 记录状态不允许重下时抛出
+     */
     public synchronized ArchiveSyncReviewEntity claimRedownload(Long gid) {
         if (scanning.get()) throw new IllegalStateException("扫描进行中，请等待扫描完成后再处理");
         if (coverMatching.get()) throw new IllegalStateException("封面比对进行中，请等待完成后再处理");
@@ -376,7 +423,12 @@ public class ArchiveSyncService {
         return review;
     }
 
-    /** 重下任务未能启动时恢复失败说明，允许之后重新操作。 */
+    /**
+     * 重下任务未能启动时恢复失败说明，允许之后重新操作。
+     *
+     * @param gid 画廊 GID
+     * @param failure 启动失败的原因
+     */
     public void markRedownloadFailed(Long gid, Throwable failure) {
         ArchiveSyncReviewEntity update = new ArchiveSyncReviewEntity();
         update.setGid(gid);
@@ -385,14 +437,24 @@ public class ArchiveSyncService {
         reviewMapper.updateById(update);
     }
 
-    /** 读取必须存在的同步审核记录，避免对未扫描的画廊直接修复文件。 */
+    /**
+     * 读取必须存在的同步审核记录，避免对未扫描的画廊直接修复文件。
+     *
+     * @param gid 画廊 GID
+     * @return 审核记录
+     * @throws IllegalArgumentException 记录不存在时抛出
+     */
     public ArchiveSyncReviewEntity requireReview(Long gid) {
         ArchiveSyncReviewEntity review = gid == null ? null : reviewMapper.selectById(gid);
         if (review == null) throw new IllegalArgumentException("同步审核记录不存在，请先重新扫描");
         return review;
     }
 
-    /** 建立数据库文件名到 GID 的归属表，避免把其他记录已有的文件误当作候选。 */
+    /**
+     * 建立数据库文件名到 GID 的归属表，避免把其他记录已有的文件误当作候选。
+     *
+     * @return 文件名到画廊 GID 的映射
+     */
     public Map<String, Long> databaseFilenameOwners() {
         QueryWrapper<EhGalleriesEntity> query = new QueryWrapper<>();
         query.select("gid", "filename").isNotNull("filename").ne("filename", "");
@@ -403,7 +465,13 @@ public class ArchiveSyncService {
         return owners;
     }
 
-    /** 为尚未确认的归档候选启动封面比对，与扫描和文件修复互斥。 */
+    /**
+     * 为尚未确认的归档候选启动封面比对，与扫描和文件修复互斥。
+     *
+     * @param gids 需要比对的画廊 GID，为空表示处理全部候选
+     * @return 任务启动结果
+     * @throws IllegalStateException 与扫描或文件修复冲突时抛出
+     */
     public synchronized Map<String, Object> startCoverMatch(List<Long> gids) {
         if (scanning.get()) throw new IllegalStateException("扫描进行中，请等待扫描完成后再比对封面");
         if (!activeRepairs.isEmpty()) throw new IllegalStateException("仍有归档正在同步，请等待完成后再比对封面");
@@ -718,9 +786,22 @@ public class ArchiveSyncService {
         return value == null ? "unknown" : value.substring(0, Math.min(950, value.length()));
     }
 
+    /**
+     * 归档文件名匹配结果。
+     *
+     * @param type      匹配类型
+     * @param filenames 候选归档文件名
+     * @param message   附加提示信息
+     */
     record MatchResult(String type, List<String> filenames, String message) {
     }
 
+    /**
+     * 带相似度分值的归档文件名候选。
+     *
+     * @param filename 归档文件名
+     * @param score    相似度分值，越高越接近
+     */
     private record ScoredFilename(String filename, double score) {
     }
 }

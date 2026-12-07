@@ -73,34 +73,74 @@ public class EhGalleriesEntity implements Serializable {
     private Integer dedupeAlgorithmVersion;
 
     // 本组访问器显式声明，避免部分 IDE 未刷新 Lombok 索引时误报“无法解析方法”。
+    /**
+     * 返回用于去重匹配的候选键。
+     *
+     * @return 候选键
+     */
     public String getCandidateKey() {
         return candidateKey;
     }
 
+    /**
+     * 设置用于去重匹配的候选键。
+     *
+     * @param candidateKey 候选键
+     */
     public void setCandidateKey(String candidateKey) {
         this.candidateKey = candidateKey;
     }
 
+    /**
+     * 返回当前首选版本与该记录之间的自动匹配分数。
+     *
+     * @return 匹配分数（0-100），未计算时为空
+     */
     public Integer getDedupeMatchScore() {
         return dedupeMatchScore;
     }
 
+    /**
+     * 设置自动匹配分数。
+     *
+     * @param dedupeMatchScore 匹配分数（0-100）
+     */
     public void setDedupeMatchScore(Integer dedupeMatchScore) {
         this.dedupeMatchScore = dedupeMatchScore;
     }
 
+    /**
+     * 返回自动匹配的可解释理由。
+     *
+     * @return 匹配理由，供前端展示和人工复核
+     */
     public String getDedupeMatchReason() {
         return dedupeMatchReason;
     }
 
+    /**
+     * 设置自动匹配的可解释理由。
+     *
+     * @param dedupeMatchReason 匹配理由
+     */
     public void setDedupeMatchReason(String dedupeMatchReason) {
         this.dedupeMatchReason = dedupeMatchReason;
     }
 
+    /**
+     * 返回生成候选键和匹配结果时使用的算法版本。
+     *
+     * @return 算法版本号
+     */
     public Integer getDedupeAlgorithmVersion() {
         return dedupeAlgorithmVersion;
     }
 
+    /**
+     * 设置去重算法版本。
+     *
+     * @param dedupeAlgorithmVersion 算法版本号
+     */
     public void setDedupeAlgorithmVersion(Integer dedupeAlgorithmVersion) {
         this.dedupeAlgorithmVersion = dedupeAlgorithmVersion;
     }

@@ -39,6 +39,18 @@ public class VisualHistoryRefreshService {
     private final TaskExecutor executor;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    /**
+     * 注入画廊映射器、刷新任务与失败映射器、指纹与归档组件及后台执行器。
+     *
+     * @param galleriesMapper    画廊映射器
+     * @param jobMapper          视觉刷新任务映射器
+     * @param failureMapper      视觉刷新失败映射器
+     * @param fingerprintService 视觉指纹服务
+     * @param extractor          归档视觉指纹提取器
+     * @param archiveReader      Synology 归档读取器
+     * @param reviewService      去重复核服务
+     * @param executor           后台任务执行器
+     */
     public VisualHistoryRefreshService(EhGalleriesMapper galleriesMapper,
                                        VisualRefreshJobMapper jobMapper,
                                        VisualRefreshFailureMapper failureMapper,
@@ -57,7 +69,13 @@ public class VisualHistoryRefreshService {
         this.executor = executor;
     }
 
-    /** 创建历史指纹刷新任务；已有任务运行时不再重复启动。 */
+    /**
+     * 创建历史指纹刷新任务；已有任务运行时不再重复启动。
+     *
+     * @param force 是否强制刷新已有指纹
+     * @return 新建的刷新任务
+     * @throws IllegalStateException 已有任务在运行时抛出
+     */
     public VisualRefreshJobEntity start(boolean force) {
         if (!running.compareAndSet(false, true)) {
             throw new IllegalStateException("已有视觉指纹刷新任务正在运行");
@@ -68,7 +86,14 @@ public class VisualHistoryRefreshService {
         return jobMapper.selectById(job.getId());
     }
 
-    /** 为指定画廊重新创建指纹刷新任务，常用于重试页面中选出的失败项。 */
+    /**
+     * 为指定画廊重新创建指纹刷新任务，常用于重试页面中选出的失败项。
+     *
+     * @param gids 待重试的画廊 GID 列表
+     * @return 新建的刷新任务
+     * @throws IllegalArgumentException 未选择画廊时抛出
+     * @throws IllegalStateException 已有任务在运行时抛出
+     */
     public VisualRefreshJobEntity retry(List<Long> gids) {
         if (gids == null || gids.isEmpty()) {
             throw new IllegalArgumentException("请至少选择一个失败画廊");
@@ -89,7 +114,11 @@ public class VisualHistoryRefreshService {
         return jobMapper.selectById(job.getId());
     }
 
-    /** 读取最近一次刷新任务状态。 */
+    /**
+     * 读取最近一次刷新任务状态。
+     *
+     * @return 最近一次刷新任务，没有任务时返回 null
+     */
     public VisualRefreshJobEntity latest() {
         QueryWrapper<VisualRefreshJobEntity> query = new QueryWrapper<>();
         query.orderByDesc("created_at").last("LIMIT 1");
@@ -104,12 +133,21 @@ public class VisualHistoryRefreshService {
         return latest;
     }
 
-    /** 统计已生成有效指纹的画廊数量。 */
+    /**
+     * 统计已生成有效指纹的画廊数量。
+     *
+     * @return 画廊数量
+     */
     public long fingerprintedGalleries() {
         return fingerprintService.countCurrentGalleries();
     }
 
-    /** 按 GID 顺序读取指定刷新任务的失败记录，供界面说明原因或继续重试。 */
+    /**
+     * 按 GID 顺序读取指定刷新任务的失败记录，供界面说明原因或继续重试。
+     *
+     * @param jobId 刷新任务 ID
+     * @return 失败记录列表
+     */
     public List<VisualRefreshFailureEntity> failures(String jobId) {
         if (jobId == null) return List.of();
         QueryWrapper<VisualRefreshFailureEntity> query = new QueryWrapper<>();

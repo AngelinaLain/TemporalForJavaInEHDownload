@@ -37,6 +37,15 @@ public class DashboardController {
     private final TagNetworkService tagNetworkService;
     private final EhTagTranslationService tagTranslationService;
 
+    /**
+     * 注入仪表盘、统计、检索、标签图谱与翻译服务。
+     *
+     * @param dashboardService        仪表盘数据服务
+     * @param galleryAnalyticsService 画廊统计服务
+     * @param galleryQueryService     画廊检索服务
+     * @param tagNetworkService       标签图谱服务
+     * @param tagTranslationService   标签翻译服务
+     */
     public DashboardController(GalleryDashboardService dashboardService,
                                GalleryAnalyticsService galleryAnalyticsService,
                                GalleryQueryService galleryQueryService,
@@ -51,6 +60,8 @@ public class DashboardController {
 
     /**
      * 返回画廊状态及容量等基础汇总，不逐条加载全部画廊。
+     *
+     * @return 基础汇总数据
      */
     @GetMapping("/stats")
     public Result<Map<String, Object>> getStats() {
@@ -59,6 +70,9 @@ public class DashboardController {
 
     /**
      * 按日期、状态和合集等统一范围获取统计数据，筛选条件不合法时返回明确提示。
+     *
+     * @param request 统计筛选条件
+     * @return 统计结果；条件非法时返回 400 错误
      */
     @GetMapping("/analytics")
     public Result<Map<String, Object>> getAnalytics(@ModelAttribute GalleryAnalyticsRequest request) {
@@ -71,6 +85,14 @@ public class DashboardController {
 
     /**
      * 返回高频标签关系，或按固定快照分页读取全部标签目录，避免加载时排序变化造成漏项。
+     *
+     * @param limit      返回的节点或关系数量上限
+     * @param minWeight  最小共现权重，默认 2
+     * @param keyword    标签关键字过滤，可为 null
+     * @param offset     快照分页偏移量，从 0 开始
+     * @param pageSize   快照每页数量
+     * @param snapshotId 快照标识，为空时新建快照
+     * @return 标签网络数据；参数非法时返回 400 错误
      */
     @GetMapping("/tag-network")
     public Result<Map<String, Object>> getTagNetwork(
@@ -89,6 +111,12 @@ public class DashboardController {
 
     /**
      * 仅查询选定标签的直接共现关系，并返回真实关联总数和是否截断的标记。
+     *
+     * @param tag       中心标签名
+     * @param keyword   相邻标签关键字过滤，可为 null
+     * @param minWeight 最小共现权重，默认 2
+     * @param limit     相邻标签数量上限
+     * @return 相邻标签数据；参数非法时返回 400 错误
      */
     @GetMapping("/tag-network/neighbors")
     public Result<Map<String, Object>> getTagNeighbors(
@@ -105,6 +133,8 @@ public class DashboardController {
 
     /**
      * 返回下载状态分布，供概览图表使用。
+     *
+     * @return 状态与数量的分布列表
      */
     @GetMapping("/status-distribution")
     public Result<List<Map<String, Object>>> getStatusDistribution() {
@@ -113,6 +143,8 @@ public class DashboardController {
 
     /**
      * 返回当前下载中的画廊及其下载进度，供概览实时展示。
+     *
+     * @return 下载进度列表
      */
     @GetMapping("/download-progress")
     public Result<List<Map<String, Object>>> getDownloadProgress() {
@@ -121,6 +153,8 @@ public class DashboardController {
 
     /**
      * 查询数据库连接及容量等信息，失败时返回可识别的服务状态。
+     *
+     * @return 数据库状态信息
      */
     @GetMapping("/db-status")
     public Result<Map<String, Object>> getDbStatus() {
@@ -129,6 +163,8 @@ public class DashboardController {
 
     /**
      * 返回画廊文件体积的区间分布，用于容量图表。
+     *
+     * @return 体积区间与数量的分布
      */
     @GetMapping("/file-size-distribution")
     public Result<Map<String, Object>> getFileSizeDistribution() {
@@ -137,6 +173,8 @@ public class DashboardController {
 
     /**
      * 按抓取时间统计画廊数量，供历史趋势图展示。
+     *
+     * @return 时间维度与数量的对应数据
      */
     @GetMapping("/crawl-timeline")
     public Result<Map<String, Object>> getCrawlTimeline() {
@@ -145,6 +183,8 @@ public class DashboardController {
 
     /**
      * 汇总标签分类数量，供概览查看内容组成。
+     *
+     * @return 标签分类与数量的列表
      */
     @GetMapping("/tag-stats")
     public Result<List<Map<String, Object>>> getTagStats() {
@@ -153,6 +193,9 @@ public class DashboardController {
 
     /**
      * 执行画廊列表的组合检索与分页，只返回当前页需要的轻量字段。
+     *
+     * @param request 检索条件
+     * @return 分页结果；条件非法时返回 400 错误
      */
     @GetMapping("/galleries")
     public Result<IPage<Map<String, Object>>> getGalleries(@ModelAttribute GallerySearchRequest request) {
@@ -165,6 +208,11 @@ public class DashboardController {
 
     /**
      * 为标题或标签输入返回数量受限的检索建议，帮助用户快速选择条件。
+     *
+     * @param q     检索关键字
+     * @param limit 返回建议数量上限
+     * @param type  建议类型，默认 all
+     * @return 检索建议列表；参数非法时返回 400 错误
      */
     @GetMapping("/suggestions")
     public Result<List<Map<String, String>>> getSuggestions(
@@ -180,6 +228,8 @@ public class DashboardController {
 
     /**
      * 返回可供前端批量使用的标签翻译字典。
+     *
+     * @return 原始标签到中文译名的映射
      */
     @GetMapping("/tag-translations")
     public Result<Map<String, String>> getTagTranslations() {
@@ -188,6 +238,8 @@ public class DashboardController {
 
     /**
      * 主动刷新标签翻译数据，让后续查询使用最新字典。
+     *
+     * @return 刷新结果提示
      */
     @PostMapping("/tag-translations/refresh")
     public Result<String> refreshTagTranslations() {
@@ -197,6 +249,9 @@ public class DashboardController {
 
     /**
      * 查询单个标签的翻译和详细信息，供页面按需展示。
+     *
+     * @param tag 原始标签名
+     * @return 含标签名、中文译名与说明的详情
      */
     @GetMapping("/tag-detail")
     public Result<Map<String, String>> getTagDetail(@RequestParam String tag) {
