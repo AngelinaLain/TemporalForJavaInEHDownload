@@ -146,3 +146,5 @@ __pycache__/
 /前端/.vite-temp/node-compile-cache/v24.18.0-x64-cf738c9d/eb64b5cd
 /前端/.vite-temp/node-compile-cache/v24.18.0-x64-cf738c9d/f0e87c98
 /前端/.vite-temp/node-compile-cache/v24.18.0-x64-cf738c9d/f11cf2e0
+/前端/.vite-build-temp/
+/前端/.vite-temp/
