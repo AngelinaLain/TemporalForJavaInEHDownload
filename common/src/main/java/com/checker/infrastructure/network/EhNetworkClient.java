@@ -9,6 +9,8 @@ import io.temporal.failure.ApplicationFailure;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Element;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +30,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -137,6 +141,77 @@ public class EhNetworkClient {
         }
         proxyCooldownSeconds = rateConfig.getProxyCooldownSeconds();
         log.info("EH 网络设置已更新：{} 个代理，限流{}", proxies.size(), rateConfig.isEnabled() ? "开启" : "关闭");
+    }
+
+    /** Replace the request credential pool after an administrator changes EH accounts. */
+    public void applyCookieAccounts(List<EhNetworkConfig.Cookies> accounts) {
+        cookieAccounts = List.copyOf(accounts);
+        cookieRoundRobin.set(0);
+    }
+
+    /** Log in through the official forum form and collect the resulting gallery cookies. */
+    public EhNetworkConfig.Cookies login(String username, String password) throws IOException {
+        if (username == null || username.isBlank() || password == null || password.isBlank())
+            throw new IllegalArgumentException("请输入 EH 用户名和密码");
+        Map<String, Cookie> jarCookies = new ConcurrentHashMap<>();
+        CookieJar jar = new CookieJar() {
+            @Override public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
+                for (Cookie cookie : cookies) jarCookies.put(cookie.domain() + ":" + cookie.name(), cookie);
+            }
+            @Override public List<Cookie> loadForRequest(HttpUrl url) {
+                return jarCookies.values().stream().filter(cookie -> cookie.matches(url)).toList();
+            }
+        };
+        OkHttpClient loginClient = pickAvailableClient().client.newBuilder().cookieJar(jar)
+                .followRedirects(true).build();
+        Request entry = new Request.Builder()
+                .url("https://e-hentai.org/bounce_login.php?b=d&bt=1-1").get().build();
+        String page;
+        String pageUrl;
+        try (Response response = loginClient.newCall(entry).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("EH 登录页不可用");
+            page = response.body().string();
+            pageUrl = response.request().url().toString();
+        }
+        Element form = Jsoup.parse(page, pageUrl).selectFirst("form:has(input[name=UserName]):has(input[name=PassWord])");
+        if (form == null) throw new IOException("EH 登录表单不可用，请在浏览器完成站点验证后重试");
+        String action = form.absUrl("action");
+        HttpUrl destination = HttpUrl.parse(action.isBlank() ? pageUrl : action);
+        if (destination == null || !"https".equals(destination.scheme()) ||
+                !("forums.e-hentai.org".equals(destination.host()) || "e-hentai.org".equals(destination.host())))
+            throw new IOException("EH 登录表单地址无效");
+        Map<String, String> fields = new HashMap<>();
+        for (Element input : form.select("input[name]")) fields.put(input.attr("name"), input.val());
+        fields.put("UserName", username.trim());
+        fields.put("PassWord", password);
+        fields.put("CookieDate", "1");
+        fields.putIfAbsent("bLogIn", "Log In");
+        FormBody.Builder body = new FormBody.Builder();
+        fields.forEach(body::add);
+        try (Response response = loginClient.newCall(new Request.Builder().url(destination)
+                .post(body.build()).build()).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("EH 登录请求失败");
+            String result = response.body().string();
+            if (result.contains("g-recaptcha-response") || result.contains("cf-turnstile"))
+                throw new IOException("EH 要求验证码，请先在浏览器完成验证");
+        }
+        try (Response response = loginClient.newCall(new Request.Builder()
+                .url("https://e-hentai.org/home.php").get().build()).execute()) {
+            if (!response.isSuccessful()) throw new IOException("EH 登录验证失败");
+        }
+        List<Cookie> galleryCookies = jar.loadForRequest(HttpUrl.get("https://e-hentai.org/"));
+        EhNetworkConfig.Cookies result = new EhNetworkConfig.Cookies();
+        for (Cookie cookie : galleryCookies) {
+            switch (cookie.name()) {
+                case "ipb_member_id" -> result.setMemberId(cookie.value());
+                case "ipb_pass_hash" -> result.setPassHash(cookie.value());
+                case "sk" -> result.setSk(cookie.value());
+                case "star" -> result.setStar(cookie.value());
+                default -> { }
+            }
+        }
+        if (!result.isConfigured()) throw new IOException("EH 未返回有效登录 Cookie，请检查账号密码或浏览器验证");
+        return result;
     }
 
     private List<ClientEntry> clientsFor(List<EhNetworkConfig.Proxy> proxies) {
@@ -312,7 +387,6 @@ public class EhNetworkClient {
             } catch (ApplicationFailure failure) {
                 if (ErrorType.COOKIE_EXPIRED.getCode().equals(failure.getType())) {
                     log.warn("🔄 Cookie 已失效，切换到下一个账号重试 (第 {} 次尝试) - URL: {}", attempt + 1, url);
-                    cookieRoundRobin.incrementAndGet();
                     lastFailure = failure;
                     continue;
                 }

@@ -45,8 +45,11 @@ public class EhNetworkConfig {
          * @return 可直接写入 HTTP {@code Cookie} 请求头的账号凭据字符串
          */
         public String getFullCookieString() {
-            return String.format("ipb_member_id=%s; ipb_pass_hash=%s; sk=%s; star=%s;",
-                    memberId, passHash, sk, star);
+            StringBuilder value = new StringBuilder("ipb_member_id=").append(memberId)
+                    .append("; ipb_pass_hash=").append(passHash).append(';');
+            if (sk != null && !sk.isBlank()) value.append(" sk=").append(sk).append(';');
+            if (star != null && !star.isBlank()) value.append(" star=").append(star).append(';');
+            return value.toString();
         }
 
         /**
@@ -56,9 +59,7 @@ public class EhNetworkConfig {
          */
         public boolean isConfigured() {
             return memberId != null && !memberId.isBlank()
-                    && passHash != null && !passHash.isBlank()
-                    && sk != null && !sk.isBlank()
-                    && star != null && !star.isBlank();
+                    && passHash != null && !passHash.isBlank();
         }
     }
 

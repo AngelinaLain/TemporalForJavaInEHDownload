@@ -67,6 +67,7 @@ const item = (path, label, icon) => ({ path, label, icon: markRaw(icon) })
 const galleryNavigation = [
   item('/galleries', '画廊列表', List),
   item('/collections', '画廊合集', Collection),
+  item('/eh-accounts', 'EH 账号池', User),
   item('/rss-subscriptions', 'RSS 订阅', Connection)
 ]
 const pixivNavigation = [

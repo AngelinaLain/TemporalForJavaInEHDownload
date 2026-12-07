@@ -24,6 +24,7 @@ const routes = [
         component: () => import('../features/galleries/pages/Galleries.vue'),
         meta: { title: '画廊列表' }
       },
+      { path: 'eh-accounts', name: 'EhAccounts', component: () => import('../features/galleries/pages/EhAccounts.vue'), meta: { title: 'EH 账号池' } },
       {
         path: 'pixiv-search',
         name: 'PixivSearch',

@@ -11,6 +11,12 @@ spring:
     import: "optional:file:.env[.properties],optional:file:../.env[.properties]"
   application:
     name: scraper-worker
+  data:
+    redis:
+      host: ${EH_REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DB:0}
+      password: ${REDIS_PASSWORD:}
   cloud:
     nacos:
       discovery:
@@ -22,6 +28,10 @@ spring:
     workers-auto-discovery:
       packages:
         - com.checker
+
+ai:
+  config:
+    master-key: ${AI_CONFIG_MASTER_KEY:}
 
 eh-config:
   cookies:
