@@ -1,5 +1,10 @@
 # Mount only the Pixiv Komga library when the EH archive uses SMB/SFTP.
 services:
+  backend:
+    # Compose parses the single-quoted .env value here, while env_file: raw
+    # otherwise passes the quote characters through to Spring Boot.
+    environment:
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?Set the admin BCrypt hash in .env}
   main-pixiv:
     environment:
       PIXIV_ARCHIVE_MOUNT_PATH: /data/archive-pixiv
