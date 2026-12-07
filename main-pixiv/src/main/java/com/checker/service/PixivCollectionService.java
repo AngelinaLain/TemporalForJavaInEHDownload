@@ -13,6 +13,9 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * Pixiv 收藏夹服务，负责收藏夹的维护以及与 Komga 收藏的同步。
@@ -121,7 +124,8 @@ public class PixivCollectionService {
             if (!current.isEmpty()) throw new IllegalArgumentException(
                     "作品 " + novelId + " 已在收藏夹中（" + String.join(", ", current) + "）");
             PixivNovel novel = novels.get(novelId);
-            if (novel == null || !"IMPORTED".equals(novel.getStatus()) || novel.getKomgaBookId() == null)
+            if (novel == null || !"IMPORTED".equals(novel.getStatus()) ||
+                    novel.getKomgaBookId() == null || novel.getKomgaBookId().isBlank())
                 throw new IllegalArgumentException("作品尚未导入：" + novelId);
             selected.put(novelId, novel);
         }
@@ -129,5 +133,61 @@ public class PixivCollectionService {
             String komgaId = komga.ensureCollectionMembership(collection.getName(), novel.getKomgaBookId(), libraryId);
             collections.addExisting(id, novel, komgaId);
         }
+    }
+
+    /** Move up to 100 imported novels into one category, updating Komga and local membership. */
+    public void moveBooks(long id, List<Long> novelIds) throws IOException {
+        PixivCollection target = collections.get(id);
+        if (novelIds == null || novelIds.isEmpty() || novelIds.size() > 100 ||
+                novelIds.stream().anyMatch(novelId -> novelId == null || novelId <= 0))
+            throw new IllegalArgumentException("请选择 1–100 本已入库作品");
+        List<Long> uniqueIds = novelIds.stream().distinct().toList();
+        Map<Long, List<Long>> memberships = collections.membershipIds(uniqueIds);
+        Map<Long, PixivNovel> selected = new LinkedHashMap<>();
+        Set<Long> previousIds = new LinkedHashSet<>();
+        for (Long novelId : uniqueIds) {
+            PixivNovel novel = novels.get(novelId);
+            if (novel == null || !"IMPORTED".equals(novel.getStatus()) ||
+                    novel.getKomgaBookId() == null || novel.getKomgaBookId().isBlank())
+                throw new IllegalArgumentException("作品尚未导入：" + novelId);
+            selected.put(novelId, novel);
+            for (Long previousId : memberships.getOrDefault(novelId, List.of()))
+                if (previousId != id) previousIds.add(previousId);
+        }
+        if (previousIds.isEmpty() && uniqueIds.stream().allMatch(novelId ->
+                memberships.getOrDefault(novelId, List.of()).contains(id))) return;
+
+        String targetKomgaId = null;
+        for (String bookId : selected.values().stream().map(PixivNovel::getKomgaBookId).distinct().toList()) {
+            String currentId = komga.ensureCollectionMembership(target.getName(), bookId, libraryId);
+            if (targetKomgaId != null && !targetKomgaId.equals(currentId))
+                throw new IOException("目标 Komga 合集 ID 不一致");
+            targetKomgaId = currentId;
+        }
+
+        Map<String, String> seriesCache = new HashMap<>();
+        for (Long previousId : previousIds) {
+            PixivCollection previous = collections.get(previousId);
+            if (previous.getKomgaCollectionId() == null) continue;
+            Set<String> remainingSeries = new LinkedHashSet<>();
+            for (String bookId : collections.remainingBookIds(previousId, uniqueIds))
+                remainingSeries.add(seriesId(bookId, seriesCache));
+            Set<String> movedSeries = new LinkedHashSet<>();
+            for (Map.Entry<Long, PixivNovel> entry : selected.entrySet()) {
+                if (memberships.getOrDefault(entry.getKey(), List.of()).contains(previousId))
+                    movedSeries.add(seriesId(entry.getValue().getKomgaBookId(), seriesCache));
+            }
+            movedSeries.removeAll(remainingSeries);
+            komga.removeCollectionSeries(previous.getKomgaCollectionId(), movedSeries);
+        }
+        collections.replaceMemberships(id, selected, targetKomgaId, previousIds);
+    }
+
+    private String seriesId(String bookId, Map<String, String> cache) throws IOException {
+        String existing = cache.get(bookId);
+        if (existing != null) return existing;
+        String value = komga.seriesIdForBook(bookId, libraryId);
+        cache.put(bookId, value);
+        return value;
     }
 }

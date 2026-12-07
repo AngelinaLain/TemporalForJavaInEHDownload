@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pixiv 的 Komga 客户端，负责触发扫描、等待书目入库、确认合集归属与清理。
@@ -197,6 +198,28 @@ public class PixivKomgaManager {
                     .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
         }
         return id;
+    }
+
+    /** Read a book's Komga series after confirming that it belongs to the Pixiv library. */
+    public String seriesIdForBook(String bookId, String libraryId) throws IOException {
+        JsonNode book = mapper.readTree(execute(authorized(base + "/api/v1/books/" + bookId).get().build()));
+        if (!libraryId.equals(book.path("libraryId").asText()))
+            throw new IOException("该 Komga 书目不属于目标库");
+        String seriesId = book.path("seriesId").asText("");
+        if (seriesId.isBlank()) throw new IOException("Komga 书目缺少 Series ID");
+        return seriesId;
+    }
+
+    /** Remove only series that have no books left in the old Pixiv category. */
+    public synchronized void removeCollectionSeries(String collectionId, Set<String> seriesToRemove) throws IOException {
+        if (collectionId == null || collectionId.isBlank() || seriesToRemove.isEmpty()) return;
+        JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + collectionId).get().build()));
+        LinkedHashSet<String> remaining = new LinkedHashSet<>();
+        for (JsonNode series : details.path("seriesIds")) remaining.add(series.asText());
+        if (!remaining.removeAll(seriesToRemove)) return;
+        byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", new ArrayList<>(remaining)));
+        execute(authorized(base + "/api/v1/collections/" + collectionId)
+                .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
     }
 
     /**

@@ -60,8 +60,8 @@ public class PixivNovelService {
      * @param keyword 标题关键词，为空时不过滤
      * @return 当前页作品列表
      */
-    public List<PixivNovel> gallery(int page, int size, String keyword) {
-        List<PixivNovel> rows = links.addAll(novels.gallery(page, size, keyword));
+    public List<PixivNovel> gallery(int page, int size, String keyword, String tag, String author, Long collectionId) {
+        List<PixivNovel> rows = links.addAll(novels.gallery(page, size, keyword, tag, author, collectionId));
         var memberships = collections.memberships(rows.stream().map(PixivNovel::getNovelId).toList());
         rows.forEach(row -> row.setCollectionNames(memberships.getOrDefault(row.getNovelId(), List.of())));
         return rows;

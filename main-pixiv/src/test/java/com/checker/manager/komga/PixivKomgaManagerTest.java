@@ -9,6 +9,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PixivKomgaManagerTest {
@@ -63,6 +65,25 @@ class PixivKomgaManagerTest {
                     "test-key", new ObjectMapper());
             assertEquals("collection1", manager.ensureCollectionMembership("Series", "book1", "lib"));
             assertEquals(0, creates.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test
+    void removesOnlyRequestedSeriesFromKomgaCollection() throws Exception {
+        AtomicReference<String> patched = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/collections/old", exchange -> {
+            if ("PATCH".equals(exchange.getRequestMethod())) {
+                patched.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                reply(exchange, 200, "{}");
+            } else reply(exchange, 200, "{\"seriesIds\":[\"keep\",\"remove\"]}");
+        });
+        server.start();
+        try {
+            var manager = new PixivKomgaManager("http://127.0.0.1:" + server.getAddress().getPort(),
+                    "test-key", new ObjectMapper());
+            manager.removeCollectionSeries("old", Set.of("remove"));
+            assertEquals("{\"seriesIds\":[\"keep\"]}", patched.get());
         } finally { server.stop(0); }
     }
 

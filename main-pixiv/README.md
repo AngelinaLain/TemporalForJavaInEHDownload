@@ -14,7 +14,9 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 
 ## API
 
-All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. Novel endpoints include `GET /api/pixiv/novels/gallery?page=1&size=50&keyword=...` for imported books, `GET /api/pixiv/novels/{id}/events` for import history, `GET /api/pixiv/novels`, `GET /api/pixiv/novels/{id}`, search, and import. Collection books expose tags, caption, author, Pixiv source URL, and Komga book URL. Account responses never include refresh tokens.
+All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. `GET /api/pixiv/novels/gallery` pages imported books and accepts `keyword` (title), `tag` (exact JSON tag), `author` (name substring or exact author ID), and `collectionId` (`-1` for uncategorized). Collection books expose tags, caption, author, Pixiv source URL, and Komga book URL. Account responses never include refresh tokens.
+
+`POST /api/pixiv/collections/{id}/books` adds up to 100 uncategorized novels. `PUT /api/pixiv/collections/{id}/books` changes up to 100 novels to the target category, updates Komga series memberships, and replaces their local category links. The archived EPUB remains at its existing path. A Komga series remains in its old collection if another book in that series still belongs there.
 
 `GET/PUT /api/pixiv/traffic-settings` reads and saves the worker's request limit (1–600 requests per minute) and concurrent request limit (1–8) in Redis. Defaults are 12 per minute and 1 concurrent request. The Python worker refreshes these settings every two seconds; its Redis database and credentials must match `main-pixiv`.
 

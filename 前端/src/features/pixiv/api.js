@@ -20,7 +20,7 @@ export const lookupSeries = (id, lastOrder) => api.get(`${root}/novels/lookup/se
   params: lastOrder == null ? undefined : { lastOrder }, timeout: crawlTimeout
 })
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
-export const listGallery = (page = 1, size = 50, keyword = '') => api.get(`${root}/novels/gallery`, { params: { page, size, keyword } })
+export const listGallery = (page = 1, size = 50, filters = {}) => api.get(`${root}/novels/gallery`, { params: { page, size, ...filters } })
 export const importStatus = (novelIds, seriesIds) => api.post(`${root}/novels/import-status`, { novelIds, seriesIds })
 export const novelEvents = id => api.get(`${root}/novels/${id}/events`)
 export const importNovel = (novelId, seriesId, collectionId, seriesImportMode = 'MERGED') => api.post(`${root}/novels/${novelId}/import`, null, {
@@ -33,6 +33,7 @@ export const updateCollection = (id, payload) => api.put(`${root}/collections/${
 export const deleteCollection = id => api.delete(`${root}/collections/${id}`)
 export const collectionBooks = id => api.get(`${root}/collections/${id}/books`)
 export const addCollectionBooks = (id, novelIds) => api.post(`${root}/collections/${id}/books`, novelIds)
+export const moveCollectionBooks = (id, novelIds) => api.put(`${root}/collections/${id}/books`, novelIds)
 
 export const listSubscriptions = () => api.get(`${root}/subscriptions`)
 export const createSubscription = payload => api.post(`${root}/subscriptions`, payload)

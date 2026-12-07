@@ -81,18 +81,33 @@ public class PixivNovelManager {
     public record ImportStatus(Map<Long, String> novels, Set<Long> mergedSeriesIds) { }
 
     /**
-     * 分页查询已入库小说，可按标题关键字过滤。
+     * 分页查询已入库小说，可按标题、标签、作者及合集过滤。
      *
      * @param page    页码，从 1 开始，自动收敛
      * @param size    每页条数，自动收敛到 1~100
      * @param keyword 标题关键字，可为 {@code null}
      * @return 当前页小说列表
      */
-    public List<PixivNovel> gallery(int page, int size, String keyword) {
+    public List<PixivNovel> gallery(int page, int size, String keyword, String tag, String author, Long collectionId) {
+        if ((keyword != null && keyword.length() > 200) || (tag != null && tag.length() > 64) ||
+                (author != null && author.length() > 255) ||
+                (collectionId != null && collectionId != -1 && collectionId <= 0))
+            throw new IllegalArgumentException("画廊筛选条件无效");
         int safePage = Math.max(1, page), safeSize = Math.max(1, Math.min(size, 100));
         LambdaQueryWrapper<PixivNovel> query = new LambdaQueryWrapper<PixivNovel>()
                 .eq(PixivNovel::getStatus, "IMPORTED").orderByDesc(PixivNovel::getUpdatedAt);
         if (keyword != null && !keyword.isBlank()) query.like(PixivNovel::getTitle, keyword.trim());
+        if (tag != null && !tag.isBlank()) query.apply("JSON_CONTAINS(tags, JSON_QUOTE({0}))", tag.trim());
+        if (author != null && !author.isBlank()) {
+            String term = author.trim();
+            query.and(group -> group.like(PixivNovel::getAuthorName, term).or().eq(PixivNovel::getAuthorId, term));
+        }
+        if (collectionId != null) {
+            if (collectionId == -1) query.apply("NOT EXISTS (SELECT 1 FROM pixiv_collection_items i " +
+                    "WHERE i.novel_id = pixiv_novels.novel_id)");
+            else query.apply("EXISTS (SELECT 1 FROM pixiv_collection_items i " +
+                    "WHERE i.novel_id = pixiv_novels.novel_id AND i.collection_id = {0})", collectionId);
+        }
         return mapper.selectList(query.last("LIMIT " + safeSize + " OFFSET " + ((long) (safePage - 1) * safeSize)));
     }
 

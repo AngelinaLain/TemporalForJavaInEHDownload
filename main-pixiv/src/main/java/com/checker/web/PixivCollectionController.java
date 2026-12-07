@@ -82,4 +82,10 @@ public class PixivCollectionController {
             @RequestBody List<Long> novelIds) throws IOException {
         service.addBooks(id, novelIds); return Result.success();
     }
+
+    /** Replace the selected books' existing category with the target category. */
+    @PutMapping("/{id}/books") public Result<Void> moveBooks(@PathVariable long id,
+            @RequestBody List<Long> novelIds) throws IOException {
+        service.moveBooks(id, novelIds); return Result.success();
+    }
 }

@@ -7,12 +7,14 @@ import com.checker.model.dataobject.PixivNovel;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Set;
 
 /**
  * Pixiv 合集管理器，负责合集的增删查、合集内作品清单与导入结果的记录。
@@ -109,6 +111,50 @@ public class PixivCollectionManager {
         Map<Long, List<String>> result = new HashMap<>();
         for (Membership row : rows) result.computeIfAbsent(row.novelId(), ignored -> new ArrayList<>()).add(row.name());
         return result;
+    }
+
+    /** Collection IDs are used when moving existing gallery books to another category. */
+    public Map<Long, List<Long>> membershipIds(List<Long> novelIds) {
+        if (novelIds == null || novelIds.isEmpty()) return Map.of();
+        String placeholders = String.join(",", Collections.nCopies(novelIds.size(), "?"));
+        List<long[]> rows = jdbc.query("SELECT novel_id, collection_id FROM pixiv_collection_items " +
+                "WHERE novel_id IN (" + placeholders + ")", (rs, row) -> new long[]{rs.getLong(1), rs.getLong(2)},
+                novelIds.toArray());
+        Map<Long, List<Long>> result = new HashMap<>();
+        for (long[] row : rows) result.computeIfAbsent(row[0], ignored -> new ArrayList<>()).add(row[1]);
+        return result;
+    }
+
+    /** Books still assigned to an old category after the selected novels are moved. */
+    public List<String> remainingBookIds(long collectionId, List<Long> movingNovelIds) {
+        String placeholders = String.join(",", Collections.nCopies(movingNovelIds.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(collectionId);
+        args.addAll(movingNovelIds);
+        return jdbc.queryForList("SELECT DISTINCT komga_book_id FROM pixiv_collection_items " +
+                "WHERE collection_id=? AND novel_id NOT IN (" + placeholders + ") " +
+                "AND komga_book_id IS NOT NULL AND komga_book_id<>''", String.class, args.toArray());
+    }
+
+    /** Apply the local part of a category change atomically after Komga has accepted it. */
+    @Transactional
+    public void replaceMemberships(long targetId, Map<Long, PixivNovel> novels, String komgaCollectionId,
+                                   Set<Long> previousIds) {
+        mapper.setKomgaId(targetId, komgaCollectionId);
+        for (PixivNovel novel : novels.values()) {
+            items.upsert(targetId, novel.getNovelId(), novel.getSeriesId(),
+                    novel.getKomgaBookId(), novel.getArchivePath());
+        }
+        if (previousIds.isEmpty()) return;
+        String placeholders = String.join(",", Collections.nCopies(novels.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        for (Long oldId : previousIds) {
+            args.clear();
+            args.add(oldId);
+            args.addAll(novels.keySet());
+            jdbc.update("DELETE FROM pixiv_collection_items WHERE collection_id=? AND novel_id IN (" +
+                    placeholders + ")", args.toArray());
+        }
     }
 
     /**

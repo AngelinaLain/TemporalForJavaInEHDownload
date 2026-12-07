@@ -34,7 +34,7 @@ public class PixivNovelController {
         return Result.success(service.list(limit));
     }
     /**
-     * 分页查询画廊作品，支持关键词过滤。
+     * 分页查询画廊作品，支持标题、标签、作者和合集过滤。
      *
      * @param page    页码，从 1 开始
      * @param size    每页条数
@@ -43,8 +43,11 @@ public class PixivNovelController {
      */
     @GetMapping("/gallery") public Result<List<PixivNovel>> gallery(
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int size,
-            @RequestParam(defaultValue = "") String keyword) {
-        return Result.success(service.gallery(page, size, keyword));
+            @RequestParam(defaultValue = "") String keyword,
+            @RequestParam(defaultValue = "") String tag,
+            @RequestParam(defaultValue = "") String author,
+            @RequestParam(required = false) Long collectionId) {
+        return Result.success(service.gallery(page, size, keyword, tag, author, collectionId));
     }
     /**
      * 查询作品的导入事件流。
