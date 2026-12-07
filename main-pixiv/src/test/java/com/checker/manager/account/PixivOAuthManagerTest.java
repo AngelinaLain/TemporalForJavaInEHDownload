@@ -1,6 +1,7 @@
 package com.checker.manager.account;
 
 import com.checker.model.dto.PixivOAuthStartRequest;
+import com.checker.service.PixivProxyClientFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -30,7 +31,7 @@ class PixivOAuthManagerTest {
         AtomicReference<String> saved = new AtomicReference<>();
         doAnswer(call -> { saved.set(call.getArgument(1)); return null; })
                 .when(values).set(startsWith("pixiv:oauth:state:"), anyString(), eq(Duration.ofSeconds(300)));
-        var manager = new PixivOAuthManager(redis, new ObjectMapper(), "http://127.0.0.1:7890", "", "");
+        var manager = new PixivOAuthManager(redis, new ObjectMapper(), mock(PixivProxyClientFactory.class));
         var result = manager.start(new PixivOAuthStartRequest("Alice", 5, true, null));
         assertTrue(result.loginUrl().startsWith("https://app-api.pixiv.net/web/v1/login?code_challenge="));
         assertFalse(result.loginUrl().contains("Alice"));

@@ -18,6 +18,8 @@ All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Accoun
 
 `GET/PUT /api/pixiv/traffic-settings` reads and saves the worker's request limit (1–600 requests per minute) and concurrent request limit (1–8) in Redis. Defaults are 12 per minute and 1 concurrent request. The Python worker refreshes these settings every two seconds; its Redis database and credentials must match `main-pixiv`.
 
+`GET/PUT /api/pixiv/proxy-settings` manages the Pixiv-only HTTP proxy from the administrator's “流量与代理” page. The URL and username are stored in Redis; the password is encrypted with `AI_CONFIG_MASTER_KEY` and never returned by the API. A blank password in PUT keeps the existing one; `clearPassword: true` removes it. Existing `PIXIV_PROXY`, `PIXIV_PROXY_USERNAME`, and `PIXIV_PROXY_PASSWORD` environment variables remain fallback values until the first save. Java OAuth and image requests use the latest settings immediately; the Python worker refreshes before requests at most every two seconds. The main Compose file no longer requires `PIXIV_PROXY` at startup, so it can be entered in the UI after deployment.
+
 ## Temporal data protection
 
 The specified Java/Python activity contract sends `refresh_token` and fetched novel bodies as Temporal payloads. Temporal history therefore contains sensitive token and content data even though MySQL token storage is encrypted. Restrict Temporal namespace and persistence access; configure a shared Java/Python payload codec before using a shared or externally managed Temporal cluster. History payload encryption is not supplied by this module alone because it must be configured on both worker runtimes.

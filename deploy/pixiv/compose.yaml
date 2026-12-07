@@ -16,7 +16,7 @@ services:
     environment:
       PIXIV_ARCHIVE_MOUNT_PATH: /data/archive-pixiv
       PIXIV_KOMGA_LIBRARY_ID: ${PIXIV_KOMGA_LIBRARY_ID:?Set dedicated Pixiv Komga library ID}
-      PIXIV_PROXY: ${PIXIV_PROXY:?Set Pixiv-only proxy URL}
+      PIXIV_PROXY: ${PIXIV_PROXY:-}
       REDIS_HOST: redis
       SPRING_FLYWAY_BASELINE_ON_MIGRATE: "true"
       SPRING_FLYWAY_BASELINE_VERSION: "0"

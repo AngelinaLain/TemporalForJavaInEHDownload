@@ -49,7 +49,7 @@ const routes = [
         path: 'pixiv-traffic',
         name: 'PixivTraffic',
         component: () => import('../features/pixiv/pages/PixivTraffic.vue'),
-        meta: { title: 'Pixiv 流量控制' }
+        meta: { title: 'Pixiv 流量与代理' }
       },
       {
         path: 'collections',

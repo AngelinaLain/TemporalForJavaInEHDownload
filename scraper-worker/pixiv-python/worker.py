@@ -24,6 +24,7 @@ from temporalio.converter import default
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import Worker
 from payload_codec import PixivPayloadCodec
+from proxy_settings import ProxySettings
 from traffic_control import TrafficController
 
 TASK_QUEUE = "pixiv-crawl-queue"
@@ -73,15 +74,22 @@ class PixivClientManager:
     """One API client per refresh-token hash, with a 55-minute access-token cache."""
 
     def __init__(self, proxy: str | None = None, api_factory: Any = AppPixivAPI,
-                 proxy_user: str | None = None, proxy_password: str | None = None) -> None:
-        if proxy and proxy_user:
-            parsed = urlparse(proxy)
-            auth = f"{quote(proxy_user, safe='')}:{quote(proxy_password or '', safe='')}@"
-            proxy = urlunparse(parsed._replace(netloc=auth + parsed.netloc))
-        self.proxy = proxy
+                 proxy_user: str | None = None, proxy_password: str | None = None,
+                 settings: ProxySettings | None = None) -> None:
+        self.proxy = self._authenticated_proxy(proxy, proxy_user, proxy_password)
+        self.settings = settings
+        self.active_settings: tuple[str, str, str] | None = None
         self.api_factory = api_factory
         self.cache: dict[str, tuple[Any, float, str, str]] = {}
         self.lock = threading.RLock()
+
+    @staticmethod
+    def _authenticated_proxy(proxy: str | None, user: str | None, password: str | None) -> str | None:
+        if proxy and user:
+            parsed = urlparse(proxy)
+            auth = f"{quote(user, safe='')}:{quote(password or '', safe='')}@"
+            return urlunparse(parsed._replace(netloc=auth + parsed.netloc.rsplit("@", 1)[-1]))
+        return proxy
 
     def get(self, refresh_token: str) -> tuple[Any, str, str]:
         if not refresh_token:
@@ -90,6 +98,12 @@ class PixivClientManager:
             return self._get_locked(refresh_token)
 
     def _get_locked(self, refresh_token: str) -> tuple[Any, str, str]:
+        if self.settings is not None:
+            current = self.settings.current()
+            if current != self.active_settings:
+                self.proxy = self._authenticated_proxy(*current)
+                self.cache.clear()
+                self.active_settings = current
         key = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
         now = time.monotonic()
         cached = self.cache.get(key)
@@ -329,7 +343,7 @@ def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
 
 
 async def main() -> None:
-    global controls
+    global controls, clients
     address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
     master_key = os.getenv("AI_CONFIG_MASTER_KEY", "")
     client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
@@ -338,6 +352,9 @@ async def main() -> None:
                                db=int(os.getenv("REDIS_DB", "0")), password=os.getenv("REDIS_PASSWORD") or None,
                                socket_connect_timeout=3, socket_timeout=3)
     controls = TrafficController(redis_client)
+    clients = PixivClientManager(settings=ProxySettings(redis_client, master_key,
+            os.getenv("PIXIV_PROXY", ""), os.getenv("PIXIV_PROXY_USERNAME", ""),
+            os.getenv("PIXIV_PROXY_PASSWORD", "")))
     # Pixiv calls remain synchronous; the live limiter governs outbound requests.
     with ThreadPoolExecutor(max_workers=WORKER_CAPACITY) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,

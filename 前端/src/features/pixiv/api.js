@@ -11,6 +11,8 @@ export const startAccountLogin = payload => api.post(`${root}/accounts/oauth/sta
 export const completeAccountLogin = payload => api.post(`${root}/accounts/oauth/complete`, payload, { timeout: 45000 })
 export const getTrafficSettings = () => api.get(`${root}/traffic-settings`)
 export const updateTrafficSettings = settings => api.put(`${root}/traffic-settings`, settings)
+export const getProxySettings = () => api.get(`${root}/proxy-settings`)
+export const updateProxySettings = settings => api.put(`${root}/proxy-settings`, settings)
 
 export const searchNovels = filters => api.post(`${root}/novels/search`, filters, { timeout: crawlTimeout })
 export const lookupNovel = id => api.get(`${root}/novels/lookup/novel/${id}`, { timeout: crawlTimeout })

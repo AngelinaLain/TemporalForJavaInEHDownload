@@ -2,20 +2,16 @@ package com.checker.manager.account;
 
 import com.checker.model.dto.PixivOAuthStartRequest;
 import com.checker.model.vo.PixivOAuthStartView;
+import com.checker.service.PixivProxyClientFactory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.Credentials;
 import okhttp3.FormBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import java.net.InetSocketAddress;
-import java.net.Proxy;
-import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -54,39 +50,21 @@ public class PixivOAuthManager {
     private final StringRedisTemplate redis;
     /** JSON 序列化器。 */
     private final ObjectMapper json;
-    /** 强制走代理的 HTTP 客户端。 */
-    private final OkHttpClient http;
+    /** 动态代理客户端工厂。 */
+    private final PixivProxyClientFactory proxyClients;
 
     /**
-     * 构造 OAuth 管理器，并装配强制走代理的 HTTP 客户端。
+     * 构造 OAuth 管理器，授权时读取当前代理设置。
      *
      * @param redis         授权状态的 Redis 存储
      * @param json          JSON 序列化器
-     * @param proxyAddress  HTTP 代理地址，必填
-     * @param proxyUser     代理用户名，可为空
-     * @param proxyPassword 代理密码，可为空
-     * @throws IllegalStateException    代理地址缺失时抛出
-     * @throws IllegalArgumentException 代理地址不是合法的 HTTP 代理 URL 时抛出
+     * @param proxyClients 动态代理客户端工厂
      */
     public PixivOAuthManager(StringRedisTemplate redis, ObjectMapper json,
-                             @Value("${pixiv.cover-proxy:}") String proxyAddress,
-                             @Value("${pixiv.cover-proxy-username:}") String proxyUser,
-                             @Value("${pixiv.cover-proxy-password:}") String proxyPassword) {
+                             PixivProxyClientFactory proxyClients) {
         this.redis = redis;
         this.json = json;
-        if (proxyAddress == null || proxyAddress.isBlank())
-            throw new IllegalStateException("Pixiv OAuth 必须配置 PIXIV_PROXY");
-        URI proxy = URI.create(proxyAddress);
-        if (!"http".equalsIgnoreCase(proxy.getScheme()) || proxy.getHost() == null || proxy.getPort() < 1)
-            throw new IllegalArgumentException("PIXIV_PROXY 必须是 HTTP 代理 URL");
-        OkHttpClient.Builder builder = new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(30))
-                .proxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.getHost(), proxy.getPort())));
-        if (proxyUser != null && !proxyUser.isBlank()) builder.proxyAuthenticator((route, response) -> {
-            if (response.request().header("Proxy-Authorization") != null) return null;
-            return response.request().newBuilder().header("Proxy-Authorization",
-                    Credentials.basic(proxyUser, proxyPassword == null ? "" : proxyPassword)).build();
-        });
-        this.http = builder.build();
+        this.proxyClients = proxyClients;
     }
 
     /**
@@ -97,6 +75,7 @@ public class PixivOAuthManager {
      * @throws IllegalStateException 生成或暂存授权参数失败时抛出
      */
     public PixivOAuthStartView start(PixivOAuthStartRequest request) {
+        proxyClients.create(Duration.ofSeconds(30));
         String verifier = randomString();
         String state = randomString();
         try {
@@ -140,6 +119,7 @@ public class PixivOAuthManager {
                     .header("User-Agent", "PixivIOSApp/7.13.3 (iOS 14.6; iPhone13,2)")
                     .header("App-OS", "ios").header("App-OS-Version", "14.6")
                     .post(form).build();
+            OkHttpClient http = proxyClients.create(Duration.ofSeconds(30));
             try (Response response = http.newCall(request).execute()) {
                 if (!response.isSuccessful() || response.body() == null)
                     throw new IllegalArgumentException("Pixiv 拒绝了授权码，请重新发起");
