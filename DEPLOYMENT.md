@@ -180,7 +180,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.pixiv.mount.yml
 
 ### 从独立 Pixiv 项目迁移
 
-旧 `galleryimport-pixiv` 项目和主 `galleryimport` 项目使用相同的 `eh-main-pixiv`、`eh-pixiv-worker` 容器名，不能同时启动。迁移前先在主项目 `.env` 设置上述 Pixiv 挂载，并确认 `AI_CONFIG_MASTER_KEY`、`TEMPORAL_HOST`、`REDIS_DB`、`PIXIV_KOMGA_LIBRARY_ID` 与旧 Pixiv 容器使用的值一致；密钥改变会导致既有账号密文及未结束的 Temporal 工作流无法解密。原有代理地址可以暂留在 `.env`，之后可在前端“Pixiv 流量与代理”页保存。
+旧 `galleryimport-pixiv` 项目和主 `galleryimport` 项目使用相同的 `eh-main-pixiv`、`eh-pixiv-worker` 容器名，不能同时启动。迁移前先在主项目 `.env` 设置上述 Pixiv 挂载，并确认 `AI_CONFIG_MASTER_KEY`、`TEMPORAL_HOST`、`REDIS_DB`、`PIXIV_KOMGA_LIBRARY_ID` 与旧 Pixiv 容器使用的值一致；密钥改变会导致既有账号密文及未结束的 Temporal 工作流无法解密。原有代理地址可以暂留在 `.env`，之后可在前端一级菜单“流量与代理”页保存共用代理，并分别调整 EH 和 Pixiv 的请求速率。
 
 在旧容器仍运行时，先校验主项目配置并构建新镜像：
 

@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Administrator-only Pixiv proxy configuration. */
+/** Administrator-only shared proxy configuration. */
 @RestController
 @RequestMapping("/api/pixiv/proxy-settings")
 public class PixivProxySettingsController {

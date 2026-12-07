@@ -45,12 +45,15 @@ public class EhNetworkClient {
     private EhNetworkConfig netConfig;
 
     /** 每个代理对应一个 OkHttpClient，未配置代理时退化为单一默认客户端 */
-    private final List<ClientEntry> clientEntries = new ArrayList<>();
+    private volatile List<ClientEntry> clientEntries = List.of();
     private final AtomicInteger proxyRoundRobin = new AtomicInteger(0);
     private final AtomicInteger cookieRoundRobin = new AtomicInteger(0);
 
     /** 全局令牌桶限流器，null 表示未启用 */
     private volatile RateLimiter rateLimiter;
+    private volatile long proxyCooldownSeconds = 300;
+    private List<EhNetworkConfig.Proxy> activeProxies = List.of();
+    private EhNetworkConfig.RateLimit activeRateConfig;
 
     /** 参与轮转的 Cookie 账号集合 */
     private volatile List<EhNetworkConfig.Cookies> cookieAccounts = List.of();
@@ -71,11 +74,9 @@ public class EhNetworkClient {
     public void init() {
         // 1. 构建代理客户端池
         List<EhNetworkConfig.Proxy> proxies = buildProxyPool();
-        for (EhNetworkConfig.Proxy proxyConfig : proxies) {
-            clientEntries.add(new ClientEntry(buildClient(proxyConfig), proxyConfig));
-        }
-        if (clientEntries.isEmpty()) {
-            clientEntries.add(new ClientEntry(buildClient(null), null));
+        this.clientEntries = clientsFor(proxies);
+        this.activeProxies = List.copyOf(proxies);
+        if (proxies.isEmpty()) {
             log.info("未配置任何代理，使用默认直连客户端");
         } else {
             log.info("✅ 代理池初始化完成，共 {} 个代理", clientEntries.size());
@@ -99,6 +100,8 @@ public class EhNetworkClient {
 
         // 3. 初始化全局限流器（令牌桶）
         EhNetworkConfig.RateLimit rateConfig = netConfig.getRateLimit();
+        activeRateConfig = rateConfig;
+        proxyCooldownSeconds = rateConfig == null ? 300 : rateConfig.getProxyCooldownSeconds();
         if (rateConfig != null && rateConfig.isEnabled()) {
             RateLimiterConfig config = RateLimiterConfig.custom()
                     .limitForPeriod(rateConfig.getLimitForPeriod())
@@ -111,6 +114,40 @@ public class EhNetworkClient {
         } else {
             log.warn("⚠️ EHentai 全局限流未启用，存在被封禁风险");
         }
+    }
+
+    /** Apply saved EH settings without interrupting requests using the previous clients. */
+    public synchronized void applyRuntimeSettings(List<EhNetworkConfig.Proxy> proxies, EhNetworkConfig.RateLimit rateConfig) {
+        if (!proxies.equals(activeProxies)) {
+            clientEntries = clientsFor(proxies);
+            activeProxies = List.copyOf(proxies);
+        }
+        if (!rateConfig.equals(activeRateConfig)) {
+            RateLimiter updatedLimiter = null;
+            if (rateConfig.isEnabled()) {
+                RateLimiterConfig config = RateLimiterConfig.custom()
+                        .limitForPeriod(rateConfig.getLimitForPeriod())
+                        .limitRefreshPeriod(Duration.ofSeconds(rateConfig.getLimitRefreshPeriodSeconds()))
+                        .timeoutDuration(Duration.ofSeconds(rateConfig.getTimeoutDurationSeconds()))
+                        .build();
+                updatedLimiter = RateLimiter.of("eh-global", config);
+            }
+            rateLimiter = updatedLimiter;
+            activeRateConfig = rateConfig;
+        }
+        proxyCooldownSeconds = rateConfig.getProxyCooldownSeconds();
+        log.info("EH 网络设置已更新：{} 个代理，限流{}", proxies.size(), rateConfig.isEnabled() ? "开启" : "关闭");
+    }
+
+    private List<ClientEntry> clientsFor(List<EhNetworkConfig.Proxy> proxies) {
+        List<ClientEntry> entries = new ArrayList<>();
+        if (proxies != null) {
+            for (EhNetworkConfig.Proxy proxyConfig : proxies) {
+                entries.add(new ClientEntry(buildClient(proxyConfig), proxyConfig));
+            }
+        }
+        if (entries.isEmpty()) entries.add(new ClientEntry(buildClient(null), null));
+        return List.copyOf(entries);
     }
 
     /**
@@ -141,9 +178,11 @@ public class EhNetworkClient {
             Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxyConfig.getHost(), proxyConfig.getPort()));
             builder.proxy(proxy);
 
-            if (StrUtil.isNotBlank(proxyConfig.getUsername()) && StrUtil.isNotBlank(proxyConfig.getPassword())) {
+            if (StrUtil.isNotBlank(proxyConfig.getUsername())) {
                 builder.proxyAuthenticator((route, response) -> {
-                    String credential = Credentials.basic(proxyConfig.getUsername(), proxyConfig.getPassword());
+                    if (response.request().header("Proxy-Authorization") != null) return null;
+                    String credential = Credentials.basic(proxyConfig.getUsername(),
+                            proxyConfig.getPassword() == null ? "" : proxyConfig.getPassword());
                     return response.request().newBuilder()
                             .header("Proxy-Authorization", credential)
                             .build();
@@ -185,8 +224,7 @@ public class EhNetworkClient {
             try (Response response = entry.client.newCall(builder.get().build()).execute()) {
                 int status = response.code();
                 if (status == 403 || status == 502) {
-                    long cooldownMs = TimeUnit.SECONDS.toMillis(
-                            netConfig.getRateLimit() != null ? netConfig.getRateLimit().getProxyCooldownSeconds() : 300);
+                    long cooldownMs = TimeUnit.SECONDS.toMillis(proxyCooldownSeconds);
                     entry.coolDownUntil = System.currentTimeMillis() + cooldownMs;
                     lastFailure = new IOException("图片节点返回 HTTP " + status);
                     continue;
@@ -263,8 +301,7 @@ public class EhNetworkClient {
             try (Response response = entry.client.newCall(request).execute()) {
                 int status = response.code();
                 if (status == 403 || status == 502) {
-                    long cooldownMs = TimeUnit.SECONDS.toMillis(
-                            netConfig.getRateLimit() != null ? netConfig.getRateLimit().getProxyCooldownSeconds() : 300);
+                    long cooldownMs = TimeUnit.SECONDS.toMillis(proxyCooldownSeconds);
                     entry.coolDownUntil = System.currentTimeMillis() + cooldownMs;
                     log.warn("⛔ 代理遭遇 403/502，已冷却 {} 秒并切换下一个代理 (第 {} 次尝试) - URL: {}",
                             cooldownMs / 1000, attempt + 1, url);
@@ -310,14 +347,15 @@ public class EhNetworkClient {
      * 从代理池轮换选择当前可用的客户端，全部处于冷却期时使用现有备用选择逻辑。
      */
     private ClientEntry pickAvailableClient() {
-        int size = clientEntries.size();
-        if (size == 1) return clientEntries.get(0);
+        List<ClientEntry> entries = clientEntries;
+        int size = entries.size();
+        if (size == 1) return entries.get(0);
 
         long now = System.currentTimeMillis();
         int start = Math.floorMod(proxyRoundRobin.getAndIncrement(), size);
-        ClientEntry fallback = clientEntries.get(0);
+        ClientEntry fallback = entries.get(0);
         for (int i = 0; i < size; i++) {
-            ClientEntry entry = clientEntries.get((start + i) % size);
+            ClientEntry entry = entries.get((start + i) % size);
             if (entry.coolDownUntil <= now) {
                 return entry;
             }
@@ -751,8 +789,7 @@ public class EhNetworkClient {
     }
 
     private void coolDown(ClientEntry entry) {
-        long cooldownMs = TimeUnit.SECONDS.toMillis(
-                netConfig.getRateLimit() != null ? netConfig.getRateLimit().getProxyCooldownSeconds() : 300);
+        long cooldownMs = TimeUnit.SECONDS.toMillis(proxyCooldownSeconds);
         entry.coolDownUntil = System.currentTimeMillis() + cooldownMs;
     }
 

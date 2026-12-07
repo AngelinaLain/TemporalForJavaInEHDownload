@@ -9,7 +9,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Map;
 
-/** Persisted Pixiv-only HTTP proxy settings shared with the Python worker. */
+/** Persisted HTTP proxy settings shared by Pixiv, its worker, and EH gallery requests. */
 @Service
 public class PixivProxySettingsService {
     public static final String KEY = "pixiv:proxy:settings:v1";

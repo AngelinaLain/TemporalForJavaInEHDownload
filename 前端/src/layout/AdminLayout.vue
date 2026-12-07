@@ -15,6 +15,9 @@
                 <el-icon><component :is="item.icon" /></el-icon><template #title>{{ item.label }}</template>
               </el-menu-item>
             </el-menu-item-group>
+            <el-menu-item v-else-if="entry.path" :index="entry.path">
+              <el-icon><component :is="entry.icon" /></el-icon><template #title>{{ entry.label }}</template>
+            </el-menu-item>
             <el-sub-menu v-else :index="entry.index" :class="{ 'menu-active': activeSubmenu === entry.index }">
               <template #title><el-icon><component :is="entry.icon" /></el-icon><span>{{ entry.label }}</span></template>
               <el-menu-item v-for="item in entry.children" :key="item.path" :index="item.path">
@@ -72,13 +75,13 @@ const pixivNavigation = [
   item('/pixiv-collections', '小说合集', Collection),
   item('/pixiv-library', '小说入库', Reading),
   item('/pixiv-subscriptions', '小说订阅', Connection),
-  item('/pixiv-accounts', '账号池', User),
-  item('/pixiv-traffic', '流量与代理', Operation)
+  item('/pixiv-accounts', '账号池', User)
 ]
 const navigation = [
   { label: '内容与发现', items: [item('/dashboard', '数据概览', DataAnalysis), item('/tag-network', '关系图谱', Share)] },
   { label: '画廊管理', index: 'gallery', icon: markRaw(Collection), children: galleryNavigation },
   { label: 'Pixiv 小说', index: 'pixiv', icon: markRaw(Reading), children: pixivNavigation },
+  item('/pixiv-traffic', '流量与代理', Operation),
   { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
   { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
 ]
