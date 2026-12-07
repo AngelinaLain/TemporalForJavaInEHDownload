@@ -1,18 +1,21 @@
 # GalleryImport REST API 文档
 
-本文档以当前控制器源码为准，覆盖 `main-service` 的全部 REST 端点以及 `ai-service` 的内部端点。
+本文档以当前控制器源码为准，覆盖 `main-service`（端口 8001）、`main-pixiv`（Pixiv 小说服务，端口 8003）的全部 REST 端点，以及 `ai-service`（端口 8082）的内部端点。
 
 ## 1. 约定
 
 ### 1.1 地址与认证
 
 - 主服务：`http://127.0.0.1:8001`
+- Pixiv 服务：`http://127.0.0.1:8003`（`main-pixiv`，承载全部 `/api/pixiv/**` 端点）
 - AI 服务：`http://127.0.0.1:8082`
-- 管理前端通过同源 `/api` 访问主服务。
-- `POST /api/auth/login` 无需认证；主服务其他业务端点均需管理员 JWT。
+- 管理前端通过同源 `/api` 访问：`/api/pixiv/**` 由 Nginx 转发到 8003，其余 `/api/**` 转发到 8001。
+- `POST /api/auth/login` 无需认证；主服务与 Pixiv 服务的其他业务端点均需管理员 JWT。
+- 两个 Java 服务共用同一套管理员 JWT。Pixiv 服务额外校验令牌 `sub` 等于 `ADMIN_USERNAME`、包含 `ADMIN` 角色、`credentialVersion` 与 `eh_admin_credentials` 一致，并拒绝 Redis 中已吊销的 `jti`；因此两边的 `JWT_SECRET`、`ADMIN_USERNAME`、MySQL 与 Redis 必须指向同一份数据。
 - 请求头：`Authorization: Bearer <jwt-token>`
 - JSON 请求应携带：`Content-Type: application/json`
-- 交互式文档：`http://127.0.0.1:8001/swagger-ui.html`，OpenAPI JSON 为 `/v3/api-docs`。页面已定义 JWT Bearer 认证，点击 Authorize 填入 Token 即可直接调用。
+- 交互式文档：主服务 `http://127.0.0.1:8001/swagger-ui.html`，OpenAPI JSON 为 `/v3/api-docs`。页面已定义 JWT Bearer 认证，点击 Authorize 填入 Token 即可直接调用。Pixiv 服务未引入 springdoc，不提供 Swagger 页面，其接口以本文档为准。
+- 错误约定：主服务的业务异常统一返回 HTTP 200，由 Body 中的 `code` 表达结果；Pixiv 服务的参数错误返回 HTTP 400、服务状态或上游异常返回 HTTP 503，Body 形如 `{"code":400,"msg":"...","timestamp":1767225600000}`（`timestamp` 为毫秒时间戳），未捕获异常返回 HTTP 500。
 
 ### 1.2 主服务响应
 
@@ -697,7 +700,592 @@ X-AI-Internal-Token: <AI_INTERNAL_TOKEN>
 
 `values` 为已做 L2 归一化的浮点向量。图片为空、无法解码或超过像素上限返回 `400`；功能未启用或模型缺失返回 `503`。
 
-## 13. Actuator
+## 13. RSS 订阅
+
+RSS 订阅把 EHentai 高级搜索条件固化成一条可轮询的订阅：内置 RSSHub 提供增量列表，主服务再按需在 EH 站内补查历史页，命中项可自动下载并归入画廊合集。全部端点只对管理员开放。
+
+### 13.1 订阅模型
+
+- 订阅主键为字符串，新建时由服务端生成。
+- `name` 必填 1–100 字符；`tags` 去空去重后与 `keyword` 合并成一条检索表达式，合并后最长 2000 字符。
+- 检索条件会转换成 EH 高级搜索的 `f_search` 查询串，再交给 RSSHub 的 `/ehentai/search` 路由；服务端会用它覆盖 `searchOptions.keyword` 并清空 `galleryUrls`。
+- 首次策略：`NEW_ONLY`（默认）只收集订阅创建之后发布的条目；`CURRENT` 先回溯 `historyDays` 天。
+- 检查间隔 `intervalMinutes` 为 5–1440 分钟（默认 15）；补查间隔 `backfillIntervalHours` 为 1–168 小时（默认 6）；单轮补查上限 `maxBackfillPages` 为 1–100 页（默认 10）。
+- 每轮轮询先在 RSSHub 拉一页；当首次运行、上次失败、距上次成功超过两个检查周期、窗口内容整体变化或到达补查间隔时，再在 EH 搜索页按游标继续补查，直到越过基线时间或页数用尽；补查页之间固定休眠 5 秒。
+- 检索条件或回溯窗口变化会提升条件版本 `revision`，旧版本的在途抓取结果不会写回；条目按版本保存检索条件快照。
+- 成功轮询写入 `lastSuccessAt` 并按间隔排下次；失败写入 `lastError`、累加 `errorCount`，按 `max(5, intervalMinutes)` 分钟重试，成功后清零。
+- `autoDownload=true` 时命中项进入下载队列，按 `RSS_BATCH_SIZE`（默认 25）成批、最多 `RSS_MAX_ACTIVE_BATCHES`（默认 2）个活动批次执行；条目状态最终以画廊下载记录为准。
+- `collectionEnabled=true` 时命中项在入库后归入指定画廊合集；与已有画廊重复的条目按 `duplicate_of_gid` 归位到已有画廊。
+
+### `GET /api/rss/subscriptions`
+
+返回 `data`：
+
+```json
+{
+  "records": [
+    {
+      "id": "8a1f0c1e-9d5b-4a4e-9d1f-6f0f1f2a3b4c",
+      "revision": 2,
+      "name": "示例订阅",
+      "config": { "name": "示例订阅", "intervalMinutes": 30 },
+      "route": "/ehentai/search/artist%3Aexample%24/0/bittorrent=false&embed_thumb=false",
+      "collectionId": 3,
+      "collectionName": "2026 精选",
+      "collectionCounts": [ { "status": "SYNCED", "total": 4 } ],
+      "matched": 1,
+      "counts": [ { "status": "COLLECTED", "total": 12 } ],
+      "enabled": true,
+      "autoDownload": true,
+      "baselineAt": "2026-01-01T00:00:00",
+      "nextPollAt": "2026-01-01T00:15:00",
+      "lastSuccessAt": "2026-01-01T00:00:10",
+      "coverageAt": null,
+      "lastBackfillAt": null,
+      "scanCursor": null,
+      "scanStartedAt": null,
+      "scanBeforeAt": null,
+      "scanPages": 0,
+      "lastError": null,
+      "errorCount": 0,
+      "createdAt": "2026-01-01T00:00:00",
+      "deleted": false
+    }
+  ],
+  "enabled": true
+}
+```
+
+`enabled` 为 RSS 总开关（配置项 `rss.enabled`）；`counts` 的 `status` 优先取下载任务状态，未进入下载时为 `BASELINE`（早于基线）或 `COLLECTED`（已收集）；`matched` 为命中重复画廊的条数；`config` 为保存的请求体快照。
+
+### `POST /api/rss/subscriptions`
+
+请求体：
+
+```json
+{
+  "name": "示例订阅",
+  "keyword": "artist:example",
+  "tags": [ "language:chinese" ],
+  "searchOptions": {
+    "filterCats": 0,
+    "minimumRating": 4,
+    "language": "chinese",
+    "pageAtLeast": 20
+  },
+  "intervalMinutes": 30,
+  "enabled": true,
+  "autoDownload": true,
+  "collectionEnabled": true,
+  "collectionId": 3,
+  "initialMode": "NEW_ONLY",
+  "historyDays": 7,
+  "backfillIntervalHours": 6,
+  "maxBackfillPages": 10
+}
+```
+
+字段说明：
+
+| 字段 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `name` | 是 | — | 1–100 字符 |
+| `keyword` | 否 | 空 | 参与合并成检索表达式 |
+| `tags` | 否 | 空 | 去重后参与合并，合并表达式总长 ≤2000 字符 |
+| `searchOptions` | 否 | 空对象 | 见下表 |
+| `intervalMinutes` | 否 | 15 | 5–1440 |
+| `enabled` | 否 | true | 是否参与轮询 |
+| `autoDownload` | 否 | true | 命中项是否自动下载 |
+| `collectionEnabled` | 否 | false | 命中项是否归入画廊合集 |
+| `collectionId` | 条件 | — | `collectionEnabled=true` 时必填且必须存在 |
+| `initialMode` | 否 | `NEW_ONLY` | `NEW_ONLY` / `CURRENT` |
+| `historyDays` | 否 | 7 | 1–365，仅 `CURRENT` 有意义 |
+| `backfillIntervalHours` | 否 | 6 | 1–168 |
+| `maxBackfillPages` | 否 | 10 | 1–100 |
+
+`searchOptions` 常用字段：`filterCats`（0–1023，分类排除码）、`minimumRating`（1–5）、`pageAtLeast` / `pageAtMost`（页数范围，`pageAtMost>0` 时不能小于 `pageAtLeast`）、`language`（`""`、`chinese`、`japanese`、`english`）、`searchExpungedGalleries`、`showOnlyWithTorrents`、`disableLanguageFilter`、`disableUploaderFilter`、`disableTagsFilter`。
+
+成功返回 `data` 为 `{"id":"<订阅ID>"}`。常见错误（`400`）：名称、间隔、页数、首次策略、分类、评分、语言不合法；`所选画廊合集已不存在，请重新选择或新建`。
+
+### `PUT /api/rss/subscriptions/{id}`
+
+请求体同创建。服务端先锁行读取旧配置：当查询串、`initialMode` 或 `historyDays` 变化时 `revision+1`，并重置基线、补查游标、覆盖率与错误计数，避免旧版本结果污染新条件。订阅不存在返回 `400 订阅不存在`。
+
+### `DELETE /api/rss/subscriptions/{id}`
+
+软删除：置 `deleted=true`、`enabled=false`，返回成功消息。订阅不存在返回 `400 订阅不存在`。
+
+### `POST /api/rss/subscriptions/{id}/enabled`
+
+请求体 `{"enabled": true}`。启用时把 `nextPollAt` 置为当前时间，下一轮调度立即检查；停用只影响后续轮询，不取消在途任务。
+
+### `POST /api/rss/subscriptions/{id}/poll`
+
+立即触发一次检查并返回成功消息（只排队，不等待抓取完成）。订阅不存在或已删除返回 `400`。
+
+### `POST /api/rss/subscriptions/{id}/retry`
+
+手动重试该订阅的滞留条目：归位任务从 `FAILED`/`RETRY`/`CONFLICT`/`SKIPPED_EXISTING` 回到 `WAITING`，被阻断的画廊恢复 `未下载` 并释放下载许可，下载任务从 `FAILED`/`RETRY`/`BLOCKED` 回到 `PENDING` 且清空尝试次数。
+
+### `GET /api/rss/subscriptions/{id}/items`
+
+参数：`page`（默认 1）、`size`（默认 25，服务端限制 1–100）。返回 `data`：
+
+```json
+{
+  "records": [
+    {
+      "subscriptionId": "8a1f0c1e-9d5b-4a4e-9d1f-6f0f1f2a3b4c",
+      "revision": 2,
+      "gid": 2412345,
+      "token": "abc123",
+      "url": "https://e-hentai.org/g/2412345/abc123/",
+      "title": "示例画廊",
+      "publishedAt": 1767225600000,
+      "discoveredAt": 1767225605000,
+      "eligible": true,
+      "searchQuery": "artist:example$language:chinese$",
+      "status": "IMPORTED",
+      "attempts": 1,
+      "lastError": null,
+      "workflowId": "eh-2412345",
+      "downloadStatus": "COMPLETED",
+      "duplicateOfGid": null,
+      "collectionStatus": "SYNCED",
+      "collectionError": null
+    }
+  ],
+  "total": 42
+}
+```
+
+`total` 为该订阅累计发现的条目数；`status` 优先取下载任务状态，其次是 `COLLECTED` / `BASELINE`；`searchQuery` 为该条件版本保存的关键词快照。
+
+### `GET /api/rss/subscriptions/{id}/runs`
+
+返回最近 100 次轮询记录（按开始时间倒序）：`id`、`subscriptionId`、`revision`、`startedAt`、`finishedAt`、`status`（`RUNNING` / `SUCCESS` / `ERROR`）、`discoveredCount`、`pages`、`message`。
+
+### `POST /api/rss/subscriptions/preview`
+
+用请求体中的检索条件试抓一次 RSSHub，不落库、不下载。请求体字段与创建订阅相同（只使用 `keyword`、`tags`、`searchOptions`）。返回 `data`：
+
+```json
+[
+  {
+    "gid": 2412345,
+    "token": "abc123",
+    "url": "https://e-hentai.org/g/2412345/abc123/",
+    "title": "示例画廊",
+    "publishedAt": 1767225600000
+  }
+]
+```
+
+RSS 总开关关闭、RSSHub 不可达或返回非 2xx 时返回 `503`，消息中会带上代理/域名/连接类原因的中文提示。
+
+### `GET /api/rss/analytics`
+
+返回 RSS 维度的聚合统计（14 天趋势），供数据概览页使用：
+
+| 键 | 说明 |
+| --- | --- |
+| `overview` | 总数与流转：`subscriptions`、`activeSubscriptions`、`collectionSubscriptions`、`discovered`、`eligible`、`imported`、`matched`、`placed`、`pendingReview`、`waitingPlacement`、`conflicts`、`failed`、`skipped`、`unplaced`、`matchRate`、`placementRate` |
+| `funnel` | 漏斗：发现 → 满足条件 → 已入库 → 匹配已有 → 已归合集，每项 `{name,value,key}` |
+| `placement` | 归位状态分布：每项 `{status,name,value}`，`name` 为中文展示名 |
+| `subscriptions` | 按订阅明细，含发现/入库/匹配/归位/冲突/失败计数与最近轮询状态 |
+| `daily` | 按天趋势，每项 `{date,discovered,eligible,placed}`，缺失日期补零 |
+| `trendDays` | 趋势天数（14） |
+| `generatedAt` | 生成时间（ISO-8601） |
+
+## 14. 流量与代理
+
+EH 与 Pixiv 两侧的请求速率和 HTTP 代理都在前端「流量与代理」页维护，保存后写入 Redis，各服务约 2 秒内读取生效。
+
+### `GET /api/eh/traffic-settings`
+
+返回 EH 画廊请求速率设置：
+
+```json
+{
+  "enabled": true,
+  "limitForPeriod": 60,
+  "refreshPeriodSeconds": 60,
+  "timeoutSeconds": 120,
+  "proxyCooldownSeconds": 300
+}
+```
+
+| 字段 | 范围 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | — | true | 是否启用限流 |
+| `limitForPeriod` | 1–6000 | 60 | 每个刷新周期允许的请求数 |
+| `refreshPeriodSeconds` | 1–3600 | 60 | 刷新周期（秒） |
+| `timeoutSeconds` | 1–3600 | 120 | 等待许可的最长时间（秒） |
+| `proxyCooldownSeconds` | 0–3600 | 300 | 401/403/429/502 时的代理冷却时间（秒） |
+
+设置保存在 Redis 哈希 `eh:traffic:settings:v1`；未保存过时回落到 `eh-config.rate-limit` 的配置值。
+
+### `PUT /api/eh/traffic-settings`
+
+请求体同上，五个字段按 `RateSettings` 解析：任一数值字段越界或缺失（缺省为 0）返回 `400 EH 流量设置超出允许范围`，`enabled` 缺省为 `false`。保存后立即应用到当前实例。
+
+### `GET /api/pixiv/traffic-settings`
+
+返回 Pixiv 请求速率：
+
+```json
+{ "requestsPerMinute": 12, "maxConcurrent": 1 }
+```
+
+| 字段 | 范围 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `requestsPerMinute` | 1–600 | 12 | 每分钟请求数上限，默认约每 5 秒一次 |
+| `maxConcurrent` | 1–8 | 1 | 同时进行的请求数 |
+
+该设置同时约束 Pixiv 登录校验、检索、详情与内嵌图元数据请求，由 Java 服务与 `pixiv-worker` 共同读取。
+
+### `PUT /api/pixiv/traffic-settings`
+
+请求体同上，越界返回 `400 Pixiv 流量设置超出允许范围`。
+
+### `GET /api/pixiv/proxy-settings`
+
+返回当前共享 HTTP 代理：
+
+```json
+{ "url": "http://10.10.10.32:7893", "username": "user", "passwordConfigured": true, "source": "SAVED" }
+```
+
+`source` 为 `SAVED`（Redis 中已保存）或 `ENVIRONMENT`（来自环境变量）；密码永不明文返回，只用 `passwordConfigured` 表示是否已配置。
+
+### `PUT /api/pixiv/proxy-settings`
+
+请求体：
+
+```json
+{ "url": "http://10.10.10.32:7893", "username": "user", "password": "secret", "clearPassword": false }
+```
+
+- `url` 必须是纯 `http://host:port`，不能带账号密码、路径、查询串或片段，否则返回 `400 代理地址须为不含账号密码的 HTTP URL，如 http://10.10.10.32:7893`。
+- `username` 最长 256 字符且不能含换行。
+- `password` 为空表示保留旧密码；`clearPassword=true` 时清空密码，且不能与 `password` 同时提供（`400 不能同时设置和清除代理密码`）；只给密码不给用户名返回 `400 代理密码需要用户名`。
+- 密码使用 `AI_CONFIG_MASTER_KEY` 加密后写入 Redis，明文不落库；该密钥缺失或少于 16 字符时 `main-pixiv` 启动即失败，部署前必须先配置。
+
+该代理写入 Redis 键 `pixiv:proxy:settings:v1`，EH 与 Pixiv 共用：优先级为 Redis 保存值 → `PIXIV_PROXY`/`PIXIV_PROXY_USERNAME`/`PIXIV_PROXY_PASSWORD`（未设置密码时回退 `PROXY_USERNAME`/`PROXY_PASSWORD`）→ `eh-config.proxy-pool` → `eh-config.proxy`。`PIXIV_PROXY` 同时用于 Pixiv 封面与内嵌图下载。
+
+## 15. Pixiv 小说服务
+
+`main-pixiv` 独立部署在 8003，负责 Pixiv 账号池、小说检索与抓取、EPUB 生成、归档与 Komga 入库，以及订阅轮询。抓取与打包由 Temporal 工作流驱动，实际网络访问由 `pixiv-worker`（Python Activity Worker）执行。
+
+### 15.1 服务约定
+
+- 全部端点挂在 `/api/pixiv` 前缀下（前端同源访问时由 Nginx 转发到 8003），返回统一包装 `Result`，`code=200` 表示成功。
+- 参数校验失败返回 HTTP 400，服务未就绪、上游异常或工作流不可用时返回 HTTP 503；这两种情况的 Body 中 `code` 与 HTTP 状态一致，例如 `{"code":400,"msg":"...","timestamp":1767225600000}`。
+- 导入类接口只负责启动工作流并立即返回 `workflowId`，真正的抓取、打包、归档是异步的，用 `GET /api/pixiv/novels/{id}/events` 或仪表盘观察进度。
+- 所有时间字段为服务端本地时间，JSON 中为 ISO-8601 字符串且不带时区（如 `2026-01-01T10:05:00`）。
+
+### 15.2 账号池
+
+### `GET /api/pixiv/accounts`
+
+返回账号列表，按 `priority` 升序、`id` 升序排序（数值越小越优先被调度）：
+
+```json
+[
+  {
+    "id": 1,
+    "accountName": "主账号",
+    "pixivUserId": "1234567",
+    "pixivUserName": "example",
+    "status": "ACTIVE",
+    "cooldownUntil": null,
+    "priority": 10,
+    "totalRequests": 128,
+    "lastUsedAt": "2026-01-01T10:00:00",
+    "lastError": null
+  }
+]
+```
+
+`status` 取值：`ACTIVE`（可用）、`RATE_LIMITED`（429 冷却中）、`EXPIRED`（refresh token 失效）、`DISABLED`（手动停用）。refresh token 不返回。
+
+### `POST /api/pixiv/accounts/oauth/start`
+
+启动浏览器授权。请求体：
+
+```json
+{ "accountName": "主账号", "priority": 10, "enabled": true, "accountId": null }
+```
+
+`accountId` 非空时表示给既有账号换绑，服务端会先校验账号存在。返回：
+
+```json
+{
+  "state": "…",
+  "loginUrl": "https://app-api.pixiv.net/web/v1/login?code_challenge=…&code_challenge_method=S256&client=pixiv-android",
+  "expiresInSeconds": 300
+}
+```
+
+打开 `loginUrl` 完成登录后，浏览器会跳转到 `https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=…&state=…`；把整段回调地址或其中的 `code` 交给下一步即可。
+
+### `POST /api/pixiv/accounts/oauth/complete`
+
+请求体：
+
+```json
+{ "state": "…", "authorizationCode": "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback?code=…&state=…" }
+```
+
+`authorizationCode` 可以直接粘贴回调地址，服务端会从中提取 `code`；也可以只填纯授权码（`[A-Za-z0-9_-]`，8–512 字符）。服务端用授权码换取 token，保存 refresh token 并回填 `pixivUserId`/`pixivUserName`，返回账号视图。`state` 过期或不存在返回 `400 Pixiv 授权 state 无效`，换取失败返回 `400 Pixiv 授权换取 token 失败`。
+
+### `POST /api/pixiv/accounts`
+
+直接写入 refresh token，适合已有 token 的场景：
+
+```json
+{ "accountName": "备用账号", "refreshToken": "…", "priority": 20, "enabled": true }
+```
+
+`priority` 空默认 10，`enabled` 空默认 true；名称 1–128 字符，优先级 0–1000。
+
+### `PUT /api/pixiv/accounts/{id}`
+
+请求体同创建；`refreshToken` 为空表示保留原 token，非空会替换并解除冷却。
+
+### `DELETE /api/pixiv/accounts/{id}`
+
+删除账号，不存在返回 `400 Pixiv 账号不存在`。
+
+### `POST /api/pixiv/accounts/{id}/verify`
+
+通过 Temporal 调用 `pixiv-worker` 校验 token 并回填 Pixiv 用户信息。校验结果无效时返回 `503 Pixiv token 校验失败`；若工作流以 `TokenExpiredException` 失败，服务端先把账号置为 `EXPIRED`；以 `RateLimitException` 失败则置为 `RATE_LIMITED` 并冷却 30 分钟，这两种情况会把 Temporal 异常原样抛出，通常落到 HTTP `500`，页面会提示“校验失败”。
+
+账号调度规则：按 `priority` 升序（数字越小越优先，默认 10）、`COALESCE(last_used_at,'1970-01-01')` 升序、`id` 升序选取第一个不在冷却期的启用账号，取用时加行锁 `FOR UPDATE SKIP LOCKED`，多实例不会重复派发；无可用账号时导入工作流等待 5 分钟后重试，最多 20 次。
+
+### 15.3 作品、检索与导入
+
+### `GET /api/pixiv/novels?limit=50`
+
+最近入库的作品（按更新时间倒序），`limit` 默认 50、收敛到 1–200。
+
+### `GET /api/pixiv/novels/gallery?page=1&size=50&keyword=`
+
+分页浏览已抓取的 Pixiv 作品，`page` 从 1 开始，`size` 收敛到 1–100；`keyword` 模糊匹配标题、作者或系列标题。返回 `List<PixivNovel>`，每条附带 `collectionNames`。
+
+### `GET /api/pixiv/novels/{id}`
+
+返回单条作品；不存在返回 HTTP 404、Body `{"code":404,"msg":"Novel not found",…}`。作品字段：
+
+```json
+{
+  "id": 12,
+  "novelId": 987654,
+  "seriesId": 4321,
+  "seriesTitle": "示例系列",
+  "seriesOrder": 1,
+  "title": "第一章",
+  "authorId": "1111",
+  "authorName": "作者名",
+  "caption": "简介",
+  "tags": "[\"language:chinese\"]",
+  "textLength": 12345,
+  "coverUrl": "https://i.pximg.net/…",
+  "status": "IMPORTED",
+  "archivePath": "作者/示例系列/[pixiv-s4321] 示例系列.epub",
+  "komgaBookId": "…",
+  "lastError": null,
+  "createdAt": "2026-01-01T10:00:00",
+  "updatedAt": "2026-01-01T10:05:00",
+  "sourceUrl": "https://www.pixiv.net/novel/show.php?id=987654",
+  "komgaUrl": "https://komga.example.com/book/…",
+  "collectionNames": [ "2026 精选" ]
+}
+```
+
+`status` 流转：`FETCHING`（抓取中）→ `PACKAGING`（生成 EPUB）→ `IMPORTED`（已入库 Komga）或 `FAILED`。
+
+### `GET /api/pixiv/novels/{id}/events`
+
+返回该作品最近 100 条导入事件，按时间倒序：`{ "status": "IMPORTED", "message": "已入库 Komga：…", "createdAt": "…" }`。
+
+### `POST /api/pixiv/novels/import-status`
+
+批量查询入库状态。请求体：
+
+```json
+{ "novelIds": [ 987654 ], "seriesIds": [ 4321 ] }
+```
+
+两个数组各最多 200 个，且都必须是正整数，否则返回 `400 Pixiv 状态查询参数非法`。返回：
+
+```json
+{
+  "novels": { "987654": "IMPORTED" },
+  "mergedSeriesIds": [ 4321 ]
+}
+```
+
+`mergedSeriesIds` 表示这些系列当前是按合并模式入库的。
+
+### `GET /api/pixiv/novels/lookup/novel/{id}`
+
+直接调用 Pixiv 查询作品元数据（不落库），返回 `novelId`、`title`、`authorId`、`authorName`、`tags`、`caption`、`seriesId`、`seriesOrder`、`content`、`coverUrl`、`embeddedImages`。`id≤0` 返回 `400 Pixiv 作品 ID 非法`。
+
+### `GET /api/pixiv/novels/lookup/series/{id}?lastOrder=`
+
+按章节游标查询系列。返回 `seriesId`、`seriesTitle`、`totalNovels`、`hasNext`、`nextLastOrder` 与 `chapters`（每项 `novelId`、`seriesOrder`、`title`）。`id≤0` 或 `lastOrder<0` 返回 `400 Pixiv 系列 ID 或游标非法`。
+
+### `GET /api/pixiv/novels/search`
+
+参数：`keyword`（必填，≤200 字符）、`searchTarget`（默认 `partial_match_for_tags`，可选 `partial_match_for_tags`、`exact_match_for_tags`、`text`、`keyword`）、`sort`（默认 `date_desc`，可选 `date_desc`、`date_asc`）、`offset`（默认 0，≥0）。返回：
+
+```json
+{
+  "hasNext": true,
+  "nextOffset": 30,
+  "novels": [ { "novelId": 987654, "title": "第一章", "authorName": "作者名" } ]
+}
+```
+
+### `POST /api/pixiv/novels/search`
+
+结构化检索，请求体：
+
+```json
+{
+  "keyword": "关键字",
+  "tags": [ "language:chinese" ],
+  "authorId": "1111",
+  "authorName": "作者名",
+  "searchTarget": "partial_match_for_tags",
+  "sort": "date_desc",
+  "offset": 0
+}
+```
+
+校验：`keyword` ≤200、`tags` ≤10 项且每项 ≤64 字符、`authorName` ≤255、`authorId` 只能由数字组成且 ≤20 位、`searchTarget` 与 `sort` 取值同上，至少提供关键词/标签/作者之一（否则 `400 请输入关键词、标签或 Pixiv 作者`）。
+
+### `POST /api/pixiv/novels/{id}/import`
+
+参数：`seriesId`（长整型，可空）、`collectionId`（长整型，可空）、`seriesImportMode`（默认 `MERGED`，可选 `MERGED`/`SPLIT`）。返回：
+
+```json
+{ "workflowId": "pixiv-novel-987654" }
+```
+
+工作流 ID 规则：单篇 `pixiv-novel-{novelId}`，系列合并 `pixiv-series-{seriesId}`，系列拆分 `pixiv-series-split-{seriesId}`；同一目标已在运行则直接返回既有 ID。`SPLIT` 必须提供 `seriesId`，否则返回 `400 SPLIT 模式必须指定系列 ID`；`collectionId` 不存在返回 `400 Pixiv 收藏夹不存在`。
+
+导入行为：系列超过 `PIXIV_MAX_SERIES_CHAPTERS`（默认 500）章会拒绝；合并模式生成一个 `[pixiv-s{seriesId}] {系列标题}.epub`，拆分模式每章生成 `[pixiv-{novelId}] {标题}.epub`，拆分完成后删除旧的合并版。归档成功后工作流会调用 Komga 扫描并等待书目确认，把 `komgaBookId` 写回作品记录（可在作品详情与导入事件中看到）；接口本身只返回 `workflowId`。
+
+### 15.4 收藏夹
+
+### `GET /api/pixiv/collections`
+
+返回收藏夹列表：`id`、`name`、`description`、`komgaCollectionId`、`createdAt`、`updatedAt`、`itemCount`。
+
+### `POST /api/pixiv/collections`
+
+请求体 `{"name":"收藏夹名","description":"说明"}`；名称必填 1–120 字符，说明 ≤1000 字符。
+
+### `PUT /api/pixiv/collections/{id}`
+
+请求体同上，会同步修改 Komga 中同名合集。
+
+### `DELETE /api/pixiv/collections/{id}`
+
+删除收藏夹并删除 Komga 侧对应合集。
+
+### `GET /api/pixiv/collections/{id}/books`
+
+返回收藏夹内的作品（`List<PixivNovel>`，按加入顺序）。
+
+### `POST /api/pixiv/collections/{id}/books`
+
+请求体为作品 ID 数组：`[987654, 987655]`，数量 1–100。只有已成功导入（`status=IMPORTED` 且已有 Komga 书目 ID）的作品才能加入，否则返回 `400 作品尚未导入：<id>`。服务端写库并把书目加入 Komga 对应合集。
+
+### 15.5 订阅
+
+Pixiv 订阅按周期检查「检索条件」或「系列」的更新，可自动导入新章节。
+
+### `GET /api/pixiv/subscriptions`
+
+返回订阅列表，主要字段：`id`、`name`、`scope`（`SEARCH`/`SERIES`）、`keyword`、`tags`、`authorId`、`authorName`、`searchTarget`、`seriesId`、`seriesTitle`、`intervalMinutes`、`maxPages`、`enabled`、`autoImport`、`initialMode`（`NEW_ONLY`/`CURRENT`）、`seriesImportMode`（`MERGED`/`SPLIT`）、`initialScanDone`、`collectionId`、`nextPollAt`、`lastPollAt`、`lastSuccessAt`、`lastError`、`createdAt`、`updatedAt`。
+
+### `POST /api/pixiv/subscriptions`
+
+请求体：
+
+```json
+{
+  "name": "示例订阅",
+  "scope": "SEARCH",
+  "keyword": "关键字",
+  "tags": [ "language:chinese" ],
+  "authorName": "作者名",
+  "searchTarget": "partial_match_for_tags",
+  "seriesId": null,
+  "seriesTitle": null,
+  "intervalMinutes": 60,
+  "maxPages": 3,
+  "enabled": true,
+  "autoImport": true,
+  "initialMode": "NEW_ONLY",
+  "seriesImportMode": "MERGED",
+  "collectionId": 3,
+  "selectedNovelIds": [ 987654 ]
+}
+```
+
+校验要点：名称 1–120；`scope` 只能是 `SEARCH`/`SERIES`；`tags` ≤10 项且每项 ≤64、`keyword` ≤200、`authorName` ≤255、`authorId` 仅数字 ≤20 位；`SEARCH` 至少提供关键词/标签/作者之一；`SERIES` 必须提供 `seriesId>0`；`intervalMinutes` 15–10080（默认 60）；`maxPages` 1–10（默认 3）；`seriesImportMode` 只能是 `MERGED`/`SPLIT`；`selectedNovelIds` ≤100 且为正整数。`initialMode=CURRENT` 时首次检查会把已有章节全部视为待补。
+
+创建成功时返回完整订阅对象（`data` 为 `PixivSubscription`，含 `id`、`initialScanDone`、`nextPollAt` 等字段），前端一般用 `data.id` 记录新订阅。
+
+### `PUT /api/pixiv/subscriptions/{id}`
+
+请求体同创建。当订阅为 `SERIES` 且 `autoImport=true`、`seriesImportMode` 发生变化时，服务端会用已发现的第一章重新触发一次导入，把既有系列从合并版切成拆分版（或反向）。
+
+### `DELETE /api/pixiv/subscriptions/{id}`
+
+删除订阅及其条目关联。
+
+### `GET /api/pixiv/subscriptions/{id}/items`
+
+返回订阅条目：`subscriptionId`、`novelId`、`seriesId`、`title`、`status`（`DISCOVERED` / `IMPORTING` / `IMPORTED` / `FAILED`）、`discoveredAt`、`updatedAt`。
+
+### `POST /api/pixiv/subscriptions/{id}/poll`
+
+立即检查一次（同步等待本次检查结束）。失败返回 `503`，消息前缀 `Pixiv 订阅检查失败：`，例如 `没有可用的 Pixiv 账号`。
+
+### 15.6 仪表盘
+
+### `GET /api/pixiv/dashboard`
+
+```json
+{
+  "total": 120,
+  "imported": 100,
+  "inProgress": 3,
+  "failed": 2,
+  "discovered": 15,
+  "assigned": 12,
+  "collections": 4,
+  "subscriptions": 3,
+  "activeSubscriptions": 2,
+  "recent": [
+    { "novelId": 987654, "title": "第一章", "authorName": "作者名", "status": "IMPORTED", "updatedAt": "2026-01-01T10:05:00" }
+  ]
+}
+```
+
+### 15.7 归档与 Komga 约定
+
+- 归档目录：系列作品为 `{作者}/{系列标题}/`，单篇为 `{作者}/`；有收藏夹时前面再加 `Collections/{收藏夹名}/`。文件名前缀：单篇 `[pixiv-{novelId}]`，合并系列 `[pixiv-s{seriesId}]`。
+- 写入顺序：本地挂载目录（`PIXIV_ARCHIVE_MOUNT_PATH`）→ SMB（`SMB_HOST`/`SMB_SHARE`）→ SFTP（`PIXIV_SFTP_*`），三者都未配置时导入失败。
+- Komga 库由 `PIXIV_KOMGA_LIBRARY_ID` 指定，必须是与 EH 分开的 Pixiv 书库；归档后会触发该库扫描并等待书目出现。收藏夹对应 Komga 合集，名称带 `[Pixiv]` 前缀以便与 EH 合集区分。
+- 失败会写入 `lastError` 并在作品事件表中留痕；重试前建议先确认归档目录可写、Komga 可访问、`pixiv-worker` 在线。
+
+## 16. Actuator
 
 | 路径 | 认证 | 说明 |
 | --- | --- | --- |
@@ -708,7 +1296,7 @@ X-AI-Internal-Token: <AI_INTERNAL_TOKEN>
 
 Redis 探测也计入健康检查：Redis 不可达时 `/actuator/health` 会变为 `DOWN`。确认不依赖 Redis（已降级为进程内实现）时，可设置 `MANAGEMENT_HEALTH_REDIS_ENABLED=false` 关闭该项。
 
-## 14. 完整端点索引
+## 17. 完整端点索引
 
 | 分组 | 方法 | 路径 |
 | --- | --- | --- |
@@ -791,3 +1379,50 @@ Redis 探测也计入健康检查：Redis 不可达时 `/actuator/health` 会变
 | AI 配置 | GET | `/api/ai/config/use-cases` |
 | AI 配置 | PUT | `/api/ai/config/use-cases/{useCase}` |
 | AI 配置 | GET | `/api/ai/config/use-cases/{useCase}/default-prompt` |
+| RSS 订阅 | GET | `/api/rss/subscriptions` |
+| RSS 订阅 | POST | `/api/rss/subscriptions` |
+| RSS 订阅 | PUT | `/api/rss/subscriptions/{id}` |
+| RSS 订阅 | DELETE | `/api/rss/subscriptions/{id}` |
+| RSS 订阅 | POST | `/api/rss/subscriptions/{id}/enabled` |
+| RSS 订阅 | POST | `/api/rss/subscriptions/{id}/poll` |
+| RSS 订阅 | POST | `/api/rss/subscriptions/{id}/retry` |
+| RSS 订阅 | GET | `/api/rss/subscriptions/{id}/items` |
+| RSS 订阅 | GET | `/api/rss/subscriptions/{id}/runs` |
+| RSS 订阅 | POST | `/api/rss/subscriptions/preview` |
+| RSS 订阅 | GET | `/api/rss/analytics` |
+| 流量设置 | GET | `/api/eh/traffic-settings` |
+| 流量设置 | PUT | `/api/eh/traffic-settings` |
+| Pixiv 账号 | GET | `/api/pixiv/accounts` |
+| Pixiv 账号 | POST | `/api/pixiv/accounts/oauth/start` |
+| Pixiv 账号 | POST | `/api/pixiv/accounts/oauth/complete` |
+| Pixiv 账号 | POST | `/api/pixiv/accounts` |
+| Pixiv 账号 | PUT | `/api/pixiv/accounts/{id}` |
+| Pixiv 账号 | DELETE | `/api/pixiv/accounts/{id}` |
+| Pixiv 账号 | POST | `/api/pixiv/accounts/{id}/verify` |
+| Pixiv 作品 | GET | `/api/pixiv/novels` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/gallery` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/{id}` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/{id}/events` |
+| Pixiv 作品 | POST | `/api/pixiv/novels/import-status` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/lookup/novel/{id}` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/lookup/series/{id}` |
+| Pixiv 作品 | GET | `/api/pixiv/novels/search` |
+| Pixiv 作品 | POST | `/api/pixiv/novels/search` |
+| Pixiv 作品 | POST | `/api/pixiv/novels/{id}/import` |
+| Pixiv 收藏夹 | GET | `/api/pixiv/collections` |
+| Pixiv 收藏夹 | POST | `/api/pixiv/collections` |
+| Pixiv 收藏夹 | PUT | `/api/pixiv/collections/{id}` |
+| Pixiv 收藏夹 | DELETE | `/api/pixiv/collections/{id}` |
+| Pixiv 收藏夹 | GET | `/api/pixiv/collections/{id}/books` |
+| Pixiv 收藏夹 | POST | `/api/pixiv/collections/{id}/books` |
+| Pixiv 订阅 | GET | `/api/pixiv/subscriptions` |
+| Pixiv 订阅 | POST | `/api/pixiv/subscriptions` |
+| Pixiv 订阅 | PUT | `/api/pixiv/subscriptions/{id}` |
+| Pixiv 订阅 | DELETE | `/api/pixiv/subscriptions/{id}` |
+| Pixiv 订阅 | GET | `/api/pixiv/subscriptions/{id}/items` |
+| Pixiv 订阅 | POST | `/api/pixiv/subscriptions/{id}/poll` |
+| Pixiv 仪表盘 | GET | `/api/pixiv/dashboard` |
+| Pixiv 流量 | GET | `/api/pixiv/traffic-settings` |
+| Pixiv 流量 | PUT | `/api/pixiv/traffic-settings` |
+| Pixiv 代理 | GET | `/api/pixiv/proxy-settings` |
+| Pixiv 代理 | PUT | `/api/pixiv/proxy-settings` |

@@ -1,23 +1,29 @@
 # GalleryImport
 
-GalleryImport 是一套基于 Temporal 的 EHentai 画廊自动化导入与归档管理系统，覆盖画廊抓取、多信号与视觉去重、断点下载、`ComicInfo.xml` 注入、群晖归档、Komga 入库与元数据处理，并提供人工审核、合集管理、归档反查、运行监控和汇总邮件。
+GalleryImport 是一套基于 Temporal 的画廊与小说自动化导入归档系统：EHentai 画廊抓取、Pixiv 小说抓取、多信号与视觉去重、断点下载、`ComicInfo.xml` 注入、EPUB 打包、群晖归档、Komga 入库与元数据处理，并提供人工审核、合集管理、RSS 订阅、运行监控和汇总邮件。
 
 ## 主要能力
 
-- 按关键词抓取画廊，保存标题、原始标题、标签、评分、页数、简介等信息。
+- 按关键词抓取 EHentai 画廊，保存标题、原始标题、标签、评分、页数、简介等信息。
 - RSS 关键词订阅：自建 RSSHub、定时检查、可恢复分页补查、跨订阅去重和失败恢复，沿用群晖归档与 Komga 入库。
+- Pixiv 小说检索与导入：支持关键词、标签、作者名或作者 ID 检索，按单篇、整部系列或「系列拆分」导入，自动生成 EPUB。
+- Pixiv 定时订阅：对检索条件或指定系列周期轮询，发现新章节后自动下载入库；支持首轮只收新作或补收当前可见作品。
+- Pixiv 账号池：多账号优先级、OAuth（PKCE）绑定、token 加密存储、429 冷却与失效标记，工作流失败时自动切换账号重试。
+- 统一「流量与代理」页：一个 HTTP 代理供 EH 与 Pixiv 共用，两边分别设置请求速率与并发，保存后约 2 秒生效。
 - 使用候选桶与多信号评分判断同一作品的不同版本，灰区结果进入人工审核。
 - 使用抽样页感知哈希进行视觉复核，支持可恢复的历史指纹刷新与失败重试。
 - 默认由后端流式下载，支持断点续传、持久化缓存、ZIP/CRC 深度校验和下载进度展示。
 - 自动生成并注入 `ComicInfo.xml`，然后上传为 Komga 可识别的 `.cbz`。
 - 群晖上传优先使用 SMB/CIFS，失败时自动降级到 SFTP；也可切回 Download Station 模式。
 - 等待全部子工作流结束后只发送一封汇总邮件，不再每个子流程发送一封。
-- 支持自定义画廊合集，并把合集同步为 Komga Series。
+- 支持自定义画廊合集，并把合集同步为 Komga Series；Pixiv 合集同步为独立的 Komga 合集。
 - 支持扫描既有群晖归档，通过文件名和封面匹配数据库记录，人工确认后同步或重新下载。
-- 提供画廊管理、重复项审核、Komga 复核、归档同步、操作入口、监控大盘和 Temporal 工作流管理页面。
+- 提供画廊管理、重复项审核、Komga 复核、归档同步、RSS 订阅、Pixiv 检索/入库/合集/订阅/账号/流量、操作入口、监控大盘和 Temporal 工作流管理页面。
 - 支持在「AI 设置」页配置多个 OpenAI 兼容供应商、分析模式与提示词版本；AI 视觉复核结果只作为人工审核证据，不会自动提交结论。
 
 ## 当前处理链路
+
+### EHentai 画廊
 
 1. 父工作流按搜索条件调用 `scraper-worker` 抓取画廊。
 2. `main-service` 写入数据库，并生成去重键、候选键和可解释评分。
@@ -27,21 +33,35 @@ GalleryImport 是一套基于 Temporal 的 EHentai 画廊自动化导入与归�
 6. Komga 扫描文件并完成书籍识别，系统随后修正元数据与合集关系。
 7. 最外层父工作流等待所有已启动的子工作流结束，再根据数据库最终状态发送一封汇总邮件。
 
+### Pixiv 小说
+
+1. 前端按关键词、标签、作者或系列检索，或由 `pixiv_subscription` 定时发现新作品。
+2. `main-pixiv` 启动 Temporal 工作流 `PixivImportWorkflow`，任务 ID 为 `pixiv-novel-{novelId}`、`pixiv-series-{seriesId}` 或 `pixiv-series-split-{seriesId}`；同一目标重复提交会复用正在运行的工作流。
+3. 工作流从账号池挑选可用账号，把 refresh token 交给 `pixiv-worker`（Python）执行 `verify_pixiv_token`、`fetch_pixiv_novel`、`fetch_pixiv_series` 等抓取活动，Temporal 载荷使用 `AI_CONFIG_MASTER_KEY` 加密。
+4. 章节正文写入 `pixiv_novels`，状态依次为 `FETCHING` → `PACKAGING` → `IMPORTED` / `FAILED`，过程事件写入 `pixiv_import_events`。
+5. 归档管理器生成 EPUB（`mimetype`、`META-INF/container.xml`、`OEBPS/` 下的 `chapter-XXXX.xhtml`、内嵌图片、封面、`toc.ncx` 与 `content.opf`）。
+6. 按本地挂载 → SMB/CIFS → SFTP 的顺序写入 Pixiv 小说书库，并触发 Komga 扫描确认 BookID。
+7. Komga 元数据写回标题与作者；指定合集时把书加入 `[Pixiv]` 前缀的 Komga 合集。
+
 Temporal 工作流使用版本标记兼容已存在的历史记录，升级后不需要终止旧流程。
 
 ## 系统组成
 
 | 组件 | 默认端口 | 职责 |
 | --- | ---: | --- |
-| `main-service` | `8001` | REST API、Temporal 编排与 Activity、数据库迁移、下载/归档/Komga 集成 |
+| `main-service` | `8001` | REST API、Temporal 编排与 Activity、数据库迁移、EH 下载/归档/Komga 集成、RSS 订阅 |
 | `scraper-worker` | `8081` | EHentai 搜索、详情抓取与下载地址解析 |
 | `ai-service` | `8082` | 简介生成、标签翻译与本地视觉向量（ONNX），并提供动态模型调用代理 |
-| `前端` | `8002` | Vue 3 管理后台；Nginx 将 `/api` 反向代理到主服务 |
+| `main-pixiv` | `8003` | Pixiv REST API、导入/订阅工作流、EPUB 打包、账号池、流量与代理设置 |
+| `pixiv-worker` | 无公开端口 | Python Temporal Worker：Pixiv 登录、检索、小说与系列抓取，按共享流量设置限速 |
+| `前端` | `8002` | Vue 3 管理后台；Nginx 将 `/api/pixiv` 反向代理到 `main-pixiv`，其余 `/api` 到 `main-service` |
 | MySQL / Temporal / Nacos | 外部提供 | 持久化、可靠工作流与服务配置/发现 |
 | RSSHub | 内部 `1200` | 将 EH 检索条件转换为 RSS；与抓取 Worker 使用一致账号和代理 |
-| Redis | `6379` | JWT 黑名单与缓存；不可用时部分能力降级为进程内实现 |
+| Redis | `6379` | JWT 黑名单、缓存、Pixiv 流量/代理设置；不可用时部分能力降级为进程内实现 |
 
-主链路为 `前端/API → main-service → Temporal → scraper-worker/main-service Activity → 群晖 → Komga`。AI 服务用于增强元数据，故障不会阻断归档下载和 Komga 确认。
+主链路为 `前端/API → main-service → Temporal → scraper-worker/main-service Activity → 群晖 → Komga`；Pixiv 链路为 `前端/API → main-pixiv → Temporal → pixiv-worker → main-pixiv 打包 → 群晖 → Komga`。AI 服务用于增强元数据，故障不会阻断归档下载和 Komga 确认。
+
+`main-pixiv` 与 `main-service` 共用同一套管理员凭据：登录一次后拿到的 JWT 同时用于 8001 和 8003，校验时会核对 `eh_admin_credentials.credential_version` 与 Redis 吊销列表，因此两边的 `JWT_SECRET`、`ADMIN_USERNAME`、MySQL 与 Redis 必须指向同一套环境。
 
 ## 下载实现
 
@@ -80,7 +100,7 @@ Docker Compose 默认把 `/data/download-cache` 挂载到命名卷 `download-cac
 [gid] 清理后的标题.cbz
 ```
 
-文件名中的 `\ / : * ? " < > |`、控制字符会替换为 `_`，末尾的点和空格会移除，并按 UTF-8 字节数截断，避免群晖路径非法或过长。
+文件名中的 `\ / : * ? " < > |`、控制字符会替换为 `_`，末尾的点和空格会移除，并按 UTF-8 字节数截断，避免群晖路径非法或过长。Pixiv 使用 `[pixiv-{novelId}]` 或 `[pixiv-s{seriesId}]` 前缀，见「Pixiv 小说导入」。
 
 ### Download Station 兼容模式
 
@@ -102,6 +122,8 @@ Docker Compose 默认把 `/data/download-cache` 挂载到命名卷 `download-cac
 | `< 65` | 视为不同作品 |
 
 自动选择首选版本时依次比较评分、页数和 GID；人工选择的首选 GID 优先级最高。下载完成后还会结合最终健康状态重新选择，避免失败版本压住已成功导入的版本。
+
+阈值可在「重复项审核」页面的设置抽屉中在线调整（`GET/PUT /api/dedupe-settings`，存入 V23 新增的 `eh_dedupe_settings`），包括审核分、自动匹配分、标题相似度、视觉页距离、最少匹配页、最小覆盖率与画质差。保存后立即用于后续自动判重，无需重启。
 
 ### 人工审核
 
@@ -175,19 +197,85 @@ Komga 补偿流程不调用 AI 概述服务，避免 GPU 节点超时阻塞物�
 - `KOMGA_IMPORT_MAX_RETRIES`：最大轮询次数，默认 40。
 - `KOMGA_IMPORT_POLL_INTERVAL_SECONDS`：轮询间隔秒数。
 
+Pixiv 使用独立的 Komga Library（`PIXIV_KOMGA_LIBRARY_ID`），扫描确认逻辑与 EH 相同，但文件名前缀为 `[pixiv-`，合集为 `[Pixiv]` 前缀，二者不会互相匹配。
+
+## Pixiv 小说导入
+
+### 检索与导入
+
+- 「Pixiv 小说检索」页支持关键词、标签（最多 10 个）、作者名与作者 ID；`searchTarget` 可选 `partial_match_for_tags`、`exact_match_for_tags`、`text`、`keyword`，排序支持 `date_desc` / `date_asc`。
+- 卡片可执行：单篇导入、整部系列导入（合并为一本 EPUB）或系列拆分导入（每章一本 EPUB）。拆分模式必须指定 `seriesId`。
+- 「Pixiv 小说入库」页展示已抓取作品、状态与导入事件；「Pixiv 画廊列表」按章节浏览；「Pixiv 小说合集」维护导入目标合集与成员作品。
+- 每部作品状态为 `FETCHING`（开始抓取）、`PACKAGING`（生成 EPUB）、`IMPORTED`（已入库 Komga）或 `FAILED`，事件表保留每次状态变化与原因（截断 2000 字符）。
+
+### EPUB 与归档布局
+
+- EPUB 包含 `mimetype`、`META-INF/container.xml`、`OEBPS/content.opf`、`OEBPS/toc.ncx`、`chapter-XXXX.xhtml`、封面与正文内嵌图片；正文中的 `[pixivimage:...]` / `[uploadedimage:...]` 占位符会被替换为本地图片引用，单个 EPUB 最多 200 张内嵌图。
+- 文件名：单篇 `[pixiv-{novelId}] 标题.epub`；合并系列 `[pixiv-s{seriesId}] 系列标题.epub`；拆分导入的每章仍用 `[pixiv-{novelId}]` 前缀。
+- 目录：系列作品为 `作者/系列标题/`，单篇为 `作者/`；若指定了小说合集，则前置 `Collections/{合集名}/`。
+- 写入顺序：本地挂载（`PIXIV_ARCHIVE_MOUNT_PATH`）→ SMB/CIFS（`SMB_HOST` + `SMB_SHARE`）→ SFTP（`PIXIV_SFTP_*`）。挂载与 SMB 都不配置时必须提供 SFTP。
+- 系列归档策略由 `PIXIV_KOMGA_SERIES_STRATEGY` 控制，目前仅支持 `BY_AUTHOR_OR_SERIES`。单部系列默认最多 500 章（`PIXIV_MAX_SERIES_CHAPTERS`），超出时工作流直接失败，避免误拉超长连载。
+- 从「合并」改为「拆分」时，工作流会在逐章确认后删除旧的合并 EPUB，并同步清理 Komga 中对应记录。
+
+### Komga 书库与合集
+
+- 必须为 Pixiv 单独创建 Komga Library，并把 `PIXIV_KOMGA_LIBRARY_ID` 指向它；复用 EH 画廊库会导致扫描匹配混乱。
+- 保存作品后触发 `POST /api/v1/libraries/{id}/scan` 并轮询确认；确认到 BookID 后写入标题与作者（`authorsLock=true`）。
+- 指定 `collectionId` 时，书会被加入名称带 `[Pixiv]` 前缀的 Komga 合集；合集改名或删除会同步到 Komga。成员只允许同一 Pixiv 库内的书。
+
+### 订阅
+
+- 订阅分两类：`SEARCH`（关键词/标签/作者条件）与 `SERIES`（指定 `seriesId` 追更）。
+- 轮询间隔 15–10080 分钟（默认 60），每轮最多 1–10 页（默认 3）；首轮可选择只收之后发布的新作（`NEW_ONLY`，默认）或补收当前可见作品（`CURRENT`）。
+- `SEARCH` 订阅按 `date_desc` 逐页扫描，直到达到页数上限或列表末尾，已收集过的作品会被去重；`SERIES` 订阅按 `lastOrder` 增量拉取，必要时补查历史章节。
+- 开启「自动导入」后，发现的新作品会立即启动导入；仅收集不导入时仍会记录作品与状态，后续可在「Pixiv 小说入库」中手动导入。
+- 修改系列导入模式（合并/拆分）且开启自动导入时，会为已导入系列重新启动一次工作流以重建归档格式。
+
+### 账号池
+
+- 「Pixiv 账号池」页通过 OAuth PKCE 绑定账号：先打开 Pixiv 授权页，登录后复制回调地址或授权码粘贴回页面即可；state 5 分钟内有效。
+- 账号字段包括名称、优先级（0–1000，数值越小越优先被领取）、启用状态、冷却时间、最近错误与累计请求数；refresh token 使用 `AI_CONFIG_MASTER_KEY` 加密入库，任何接口都不会返回明文。
+- 领取账号时按优先级、上次使用时间和主键顺序选择，`429` 后冷却 30 分钟，refresh token 失效标记为 `EXPIRED`；导入工作流会在失败时切换账号，最多尝试 20 次，期间等待 5 分钟。
+
+### 失败与恢复
+
+- 工作流失败会把已抓取章节标记为 `FAILED` 并写入原因；修正代理、账号或 Komga 配置后，可重新点「导入」或「重试」。
+- 抓取活动不自动重试（`maximumAttempts=1`），避免同一 token 被反复使用；重试由账号切换与外层工作流负责。
+- 遇到 Pixiv 返回 IP 封禁时，系统会记录告警并保留失败状态，需要更换代理后重新提交。
+
+## 流量与代理
+
+「流量与代理」（`/pixiv-traffic`）页面统一维护三类设置，保存后约 2 秒内被服务与 Worker 读取：
+
+| 设置 | 接口 | 取值 |
+| --- | --- | --- |
+| Pixiv 请求速率 | `GET/PUT /api/pixiv/traffic-settings` | 每分钟 1–600 次（默认 12），并发 1–8（默认 1） |
+| EH 请求速率 | `GET/PUT /api/eh/traffic-settings` | 是否启用、周期内请求数 1–6000、刷新周期 1–3600 秒、排队等待 1–3600 秒、代理冷却 0–3600 秒 |
+| 共用 HTTP 代理 | `GET/PUT /api/pixiv/proxy-settings` | 仅 `http://host:port`；用户名/密码单独加密保存 |
+
+- Pixiv 速率存 Redis 哈希 `pixiv:traffic:settings:v1`，Python Worker 每 2 秒刷新一次，账号登录、检索、小说详情与嵌入图片元数据共用同一额度。
+- EH 速率存 Redis 哈希 `eh:traffic:settings:v1`，由 Resilience4j 令牌桶执行；EH 网页、API、图片下载与 Worker 共用额度，未保存时取 `eh-config.rate-limit` 默认值（60 次 / 60 秒、等待 120 秒、冷却 300 秒）。
+- 代理存 Redis 键 `pixiv:proxy:settings:v1`，EH 与 Pixiv（Java 封面下载和 Python 抓取）共用。密码用 `AI_CONFIG_MASTER_KEY` 加密，接口只返回 `passwordConfigured`。
+- 代理优先级：Redis 中保存的值 > 环境变量 `PIXIV_PROXY` / `PIXIV_PROXY_USERNAME` / `PIXIV_PROXY_PASSWORD` > 旧版 `PROXY_*`。前端保存带账号密码的完整代理地址时，会把凭据拆分后分别存储，地址中不再保留 userinfo。
+- 不要在容器上设置 `HTTP_PROXY` / `HTTPS_PROXY` 全局代理，否则 RSSHub、内部调用等不经过该页面的流量也会被劫持。
+
 ## 项目结构
 
 ```text
 GalleryImport/
-├── common/           # 二方库：跨服务契约、DO/DTO、判重归档与网络工具
-├── main-service/     # Web/Service/Manager/DAO 分层的主服务与数据库迁移
-├── scraper-worker/   # EH 搜索、元数据、封面指纹与下载直链
-├── ai-service/       # 摘要、标签翻译、供应商调用及向量推理
-├── 前端/              # Vue 3 管理界面，页面和组件按功能组织
-├── models/           # DINOv2 ONNX 视觉模型（体积较大，已被 .gitignore 排除）
-├── deploy/           # Prometheus、Grafana、Loki、Promtail 配置
+├── common/                 # 二方库：跨服务契约、DO/DTO、判重归档与网络工具
+├── main-service/           # Web/Service/Manager/DAO 分层的主服务与数据库迁移
+├── main-pixiv/             # Pixiv 服务：账号、检索、导入、订阅、EPUB 与 Komga 集成
+├── scraper-worker/         # EH 搜索、元数据、封面指纹与下载直链（Java）
+│   └── pixiv-python/       # Pixiv 抓取 Worker（Python + Temporal）
+├── ai-service/             # 摘要、标签翻译、供应商调用及向量推理
+├── 前端/                    # Vue 3 管理界面，页面和组件按功能组织
+├── models/                 # DINOv2 ONNX 视觉模型（体积较大，已被 .gitignore 排除）
+├── deploy/                 # Prometheus、Grafana、Loki、Promtail、RSSHub 启动脚本
 ├── Dockerfile
-└── docker-compose.yml
+├── docker-compose.yml
+├── docker-compose.mount.yml          # 挂载 EH 画廊库
+└── docker-compose.pixiv.mount.yml    # 挂载 Pixiv 小说库
 ```
 
 模块划分沿用 [Spring PetClinic Microservices](https://github.com/spring-petclinic/spring-petclinic-microservices) 的可独立部署模块；模块内代码按《阿里巴巴 Java 开发手册（嵩山版）》六、工程结构 (一) 应用分层组织，上层只能依赖下层：
@@ -196,34 +284,35 @@ GalleryImport/
 | --- | --- | --- |
 | Web 层 | `com.checker.web` | Controller、安全过滤器：访问控制、参数校验和响应包装，不直接访问 DAO |
 | Service 层 | `com.checker.service` | 业务逻辑，含 Temporal 活动与工作流实现、复核与统计服务 |
-| Manager 层 | `com.checker.manager` | 第三方平台（Komga、群晖、EH、AI 供应商）封装与通用能力下沉 |
+| Manager 层 | `com.checker.manager` | 第三方平台（Komga、群晖、EH、Pixiv、AI 供应商）封装与通用能力下沉 |
 | DAO 层 | `com.checker.dao` | MyBatis Mapper、SQL 片段组装与数据访问 |
 | 领域模型 | `com.checker.model` | `dataobject`（DO）、`dto`、`vo`、`event`，供各层传输数据 |
 | 契约（二方库） | `common` 的 `temporal` | 跨服务的 Temporal 活动与工作流接口，各服务实现同一契约 |
 
 | 模块 | 代码归属 |
 | --- | --- |
-| `main-service` | `web.*` 暴露管理接口；`service.{rss,catalog,collection,dedupe,workflow,archive,komga,auth,ai,notification}` 承载业务与 Temporal 实现；`manager.{archive,komga,rss,ai,auth,notification,scraper,monitoring}` 封装外部系统；`dao.*` 访问 MySQL；`model.*` 存放 DO/DTO/VO。 |
-| `scraper-worker` | `manager.{search,source}` 执行 EH 搜索、RSS 分页解析与封面指纹采集；`service.{activity,workflow}` 实现抓取活动与工作流。 |
+| `main-service` | `web.*` 暴露管理接口；`service.{rss,catalog,collection,dedupe,workflow,archive,komga,auth,ai,network,notification}` 承载业务与 Temporal 实现；`manager.{archive,komga,rss,ai,auth,notification,scraper,monitoring}` 封装外部系统；`dao.*` 访问 MySQL；`model.*` 存放 DO/DTO/VO。 |
+| `main-pixiv` | `web.*` 暴露 Pixiv 接口；`service.{PixivNovelService,PixivSubscriptionService,PixivAccountService,PixivCollectionService,PixivDashboardService,PixivTrafficSettingsService,PixivProxySettingsService,workflow,activity}`；`manager.{account,archive,komga,novel,subscription}`；`dao.*` 访问 `pixiv_*` 表。 |
+| `scraper-worker` | `manager.{search,source}` 执行 EH 搜索、RSS 分页解析与封面指纹采集；`service.{activity,workflow}` 实现抓取活动与工作流；`pixiv-python/worker.py` 实现 Pixiv 抓取活动。 |
 | `ai-service` | `web.{ai,embedding}` 暴露内部接口；`service.{ai,embedding,activity}` 执行摘要翻译与向量推理；`manager.ai` 适配模型供应商。 |
-| `common` | 共享 Temporal 契约、DTO/DO、检索参数、判重与归档工具、网络客户端；三个 Java 服务通过 HTTP 或 Temporal 协作。 |
-| `前端` | `src/features/` 按功能组织页面、组件和接口。RSS、合集、画廊和 AI 设置各自维护 `api.js`，共用 HTTP 客户端。检索表单等跨功能代码在 `src/shared/`。 |
+| `common` | 共享 Temporal 契约、DTO/DO、检索参数、判重与归档工具、网络客户端；各 Java 服务通过 HTTP 或 Temporal 协作。 |
+| `前端` | `src/features/` 按功能组织页面、组件和接口。RSS、Pixiv、合集、画廊和 AI 设置各自维护 `api.js`，共用 HTTP 客户端。检索表单等跨功能代码在 `src/shared/`。 |
 
-源站抓取结果通过 Temporal 以标签和指纹等小对象返回。归档文件由主服务直接下载、校验和上传。AI 服务执行模型推理，主服务负责归档采样、判重规则和审核记录。Java 测试放在对应模块的 `src/test/java` 业务包，包名与被测类保持一致。
+源站抓取结果通过 Temporal 以标签和指纹等小对象返回。归档文件由主服务直接下载、校验和上传；Pixiv 的正文与嵌入图由 Python Worker 抓取后交给 Java 侧打包。AI 服务执行模型推理，主服务负责归档采样、判重规则和审核记录。Java 测试放在对应模块的 `src/test/java` 业务包，包名与被测类保持一致。
 
 ## 技术栈
 
 | 层级 | 技术 |
 | --- | --- |
 | 后端 | Java 17、Spring Boot 3.2.4、Spring Cloud、MyBatis-Plus |
-| 编排 | Temporal Java SDK 1.31 |
+| 编排 | Temporal Java SDK 1.31（EH 与 Pixiv 导入）、Temporal Python SDK 1.37（Pixiv 抓取） |
 | 数据 | MySQL、Flyway、Redis |
 | 网络与存储 | OkHttp、SMBJ、SFTP |
 | 前端 | Vue 3、Vite 5、Element Plus、Pinia、ECharts |
 | AI | Spring AI（OpenAI 兼容）、ONNX Runtime + DINOv2 本地向量 |
 | 接口文档 | springdoc-openapi 2.5（Swagger UI） |
 | 可观测性 | Actuator、Prometheus、Grafana、Loki、Promtail、Zipkin |
-| 基础设施 | Nacos、Docker Compose |
+| 基础设施 | Nacos、Docker Compose、RSSHub |
 
 ## 快速开始
 
@@ -235,7 +324,7 @@ GalleryImport/
 - Maven 3.9+
 - Node.js 18+
 - Docker 与 Docker Compose（容器部署时）
-- 可访问的 MySQL、Temporal、Nacos、EHentai、群晖和 Komga
+- 可访问的 MySQL、Temporal、Nacos、EHentai、Pixiv、群晖和 Komga
 
 ### 2. 配置环境变量
 
@@ -260,11 +349,13 @@ Copy-Item .env.example .env
 | EHentai | `EH_MEMBER_ID`、`EH_PASS_HASH`、`EH_SK`、`EH_STAR`、`PROXY_*` |
 | 群晖 | `ARCHIVE_HOST_PATH`、`ARCHIVE_MOUNT_PATH`、`SYNOLOGY_*`、`SMB_*` |
 | Komga | `KOMGA_URL`、`KOMGA_API_KEY`、`KOMGA_LIBRARY_ID` |
+| Pixiv | `PIXIV_KOMGA_LIBRARY_ID`、`PIXIV_KOMGA_SERIES_STRATEGY`、`PIXIV_ARCHIVE_HOST_PATH`、`PIXIV_SYNOLOGY_TARGET_DIR`、`PIXIV_SFTP_*` |
 | 通知 | `NOTIFICATION_ADMIN_EMAIL`、`GRAPH_*` |
 | 下载 | `DOWNLOAD_MODE`、`DOWNLOAD_TEMP_DIR` |
+| AI / 加密 | `AI_*`、`AI_CONFIG_MASTER_KEY`、`AI_INTERNAL_TOKEN` |
 | 可观测性 | `ZIPKIN_URL`、`TRACING_SAMPLE_RATE`、`GRAFANA_ADMIN_PASSWORD` |
 
-不要提交 `.env`。`JWT_SECRET` 应使用至少 32 字节的随机值，管理员密码应先生成 BCrypt 哈希后写入 `ADMIN_PASSWORD_HASH`。
+不要提交 `.env`。`JWT_SECRET` 应使用至少 32 字节的随机值，管理员密码应先生成 BCrypt 哈希后写入 `ADMIN_PASSWORD_HASH`。`AI_CONFIG_MASTER_KEY` 同时用于加密 AI Key、Pixiv refresh token 与 Temporal 载荷，`main-service`、`main-pixiv`、`pixiv-worker` 必须配置同一个值。
 
 ### 3. Docker Compose 启动
 
@@ -299,12 +390,13 @@ Grafana 会自动预置 Prometheus、Loki 和 `GalleryImport Monitoring` 大盘�
 | --- | --- |
 | 管理前端 | `http://localhost:8002` |
 | 后端 API | `http://localhost:8001` |
+| Pixiv API | `http://localhost:8003`（也可经前端 `/api/pixiv` 访问） |
 | Prometheus | `http://localhost:9090` |
 | Grafana | `http://localhost:3000/d/galleryimport-monitoring/galleryimport-monitoring` |
 | Zipkin | `http://localhost:9411` |
 | Loki | `http://localhost:3100` |
 
-MySQL、Temporal 和 Nacos 目前由外部环境提供，不在 `docker-compose.yml` 中创建。
+MySQL、Temporal 和 Nacos 目前由外部环境提供，不在 `docker-compose.yml` 中创建；RSSHub 只在内部网络暴露 `1200`。
 
 ### 4. 本地构建
 
@@ -321,6 +413,12 @@ mvn clean package -DskipTests
 cd 前端
 npm ci
 npm run build
+```
+
+Pixiv Python Worker 单独构建：
+
+```bash
+docker compose build pixiv-worker
 ```
 
 ## 数据库迁移
@@ -351,8 +449,24 @@ npm run build
 | V20 | 增加 AI 供应商、提示词版本、用例配置、页面向量与视觉复核任务表 |
 | V21 | 增加抓取时间与首选版本组合索引，支持画廊检索及范围统计 |
 | V22 | 持久化管理员密码覆盖值及凭据版本，支持改密后全部旧会话失效 |
+| V23 | 增加 `eh_dedupe_settings`，集中保存可在线调整的去重阈值 |
+| V24 | 增加 `rss_subscription` 与条件版本表，持久化订阅、游标与错误状态 |
+| V25 | 增加 `eh_download_permit` 全局下载许可，跨 RSS、手动与重试入口共用限额 |
+| V26 | 增加 RSS 归入画廊合集的开关、目标任务表与失败重试字段 |
+| V27 | 记录 RSS 归位前匹配到的既有画廊、匹配来源与人工复核关联 |
 
 迁移文件位于 `main-service/src/main/resources/db/migration/`。
+
+Pixiv 模块使用独立的 Flyway 历史表 `pixiv_flyway_schema_history`，迁移位于 `main-pixiv/src/main/resources/db/migration/`：
+
+| 版本 | 内容 |
+| --- | --- |
+| V1 | 创建 `pixiv_accounts`、`pixiv_novels` 等基础表 |
+| V2 | 增加 Pixiv 合集与订阅表 |
+| V3 | 增加系列导入模式（合并/拆分） |
+| V4 | 增加 `pixiv_import_events` 导入事件 |
+
+两套迁移都连接同一个 MySQL 数据库，但版本各自独立推进；升级时先确认 `main-service` 的 Flyway 已到 V27、`main-pixiv` 已到 V4。
 
 ## 管理页面
 
@@ -360,29 +474,40 @@ npm run build
 
 - `/dashboard`：整体状态与趋势。
 - `/galleries`：画廊列表、状态、下载进度与详情。
+- `/pixiv-search`：Pixiv 小说检索、单篇/系列/拆分导入。
+- `/pixiv-library`：Pixiv 作品入库状态与导入事件。
+- `/pixiv-gallery`：Pixiv 章节画廊浏览。
+- `/pixiv-collections`：Pixiv 小说合集与成员维护。
+- `/pixiv-subscriptions`：Pixiv 检索/系列订阅、首轮模式与自动导入。
+- `/pixiv-accounts`：Pixiv 账号池、OAuth 绑定、优先级与冷却状态。
+- `/pixiv-traffic`：流量与代理，统一维护 Pixiv 速率、EH 速率与共用代理。
 - `/collections`：创建合集、维护成员、查看匹配建议并同步 Komga Series。
-- `/dedupe-reviews`：重复候选人工审核。
+- `/dedupe-reviews`：重复候选人工审核与判重阈值设置。
 - `/visual-dedup`：视觉指纹覆盖率、历史刷新状态与失败重试。
 - `/ai-settings`：AI 供应商、模型、分析模式与提示词配置。
 - `/archive-sync`：群晖存量归档扫描、封面匹配、同步与重新下载。
 - `/komga-import-reviews`：Komga 入库失败查看与仅 Komga 补偿。
 - `/operations`：抓取、重试等操作入口。
+- `/rss-subscriptions`：RSS 关键词订阅、补查进度与失败重试。
 - `/monitoring`：Grafana 监控大盘。
 - `/workflows`：Temporal 工作流列表、历史和终止操作。
 
 ## API 概览
 
-主服务 API 统一位于 `/api`，除 `/api/auth/login` 外均要求 `Authorization: Bearer <token>`；业务响应使用 `{ code, msg, data, timestamp }` 包装。接口按功能分为：
+主服务 API 统一位于 `/api`（`main-service` 8001，Pixiv 接口为 `/api/pixiv/**`，由 8003 提供并在前端同源转发）。除 `/api/auth/login` 外均要求 `Authorization: Bearer <token>`；业务响应使用 `{ code, msg, data, timestamp }` 包装。接口按功能分为：
 
 - 认证：登录、注销与 Token 失效。
 - 自动化：抓取导入、失败重试、邮件测试和 Komga 批处理。
 - 数据查询：Dashboard、下载进度、画廊分页筛选、标签查询。
-- 人工处置：去重审核、Komga 入库复核、视觉刷新失败重试、归档同步审核。
-- 合集：合集 CRUD、成员维护、智能建议、Komga Series 同步。
+- 人工处置：去重审核、判重设置、Komga 入库复核、视觉刷新失败重试、归档同步审核。
+- 合集：画廊合集 CRUD、成员维护、智能建议、Komga Series 同步。
+- RSS 订阅：订阅 CRUD、启停、手动检查/重试、命中记录、运行记录、预览与归位分析。
+- 流量与代理：EH 速率、Pixiv 速率与共用 HTTP 代理。
+- Pixiv：账号池与 OAuth、作品检索/详情/导入、合集、订阅、导入状态与仪表盘。
 - 运维：Temporal 工作流树、事件历史与终止操作。
 - AI 配置：供应商与模型探测、用例分析模式、阈值与提示词版本。
 
-完整的请求参数、请求体、响应字段、错误码和全部端点索引参见 [API_文档.md](./API_文档.md)。运行时可访问 `http://<host>:8001/swagger-ui.html` 查看由 springdoc 生成的交互式文档（JSON 为 `/v3/api-docs`），页面已内置 JWT Bearer 认证，填入 Token 即可直接调试。Spring Boot 还公开 `/actuator/health`、`/actuator/info` 和 `/actuator/prometheus`；其他 Actuator 端点需要管理员 JWT。
+完整的请求参数、请求体、响应字段、错误码和全部端点索引参见 [API_文档.md](./API_文档.md)。运行时可访问 `http://<host>:8001/swagger-ui.html` 查看由 springdoc 生成的交互式文档（JSON 为 `/v3/api-docs`），页面已内置 JWT Bearer 认证，填入 Token 即可直接调试；Pixiv 服务未引入 springdoc，不提供 Swagger 页面，其接口定义以 API 文档为准。Spring Boot 还公开 `/actuator/health`、`/actuator/info` 和 `/actuator/prometheus`；其他 Actuator 端点需要管理员 JWT。
 
 ## 邮件通知
 
@@ -393,14 +518,16 @@ npm run build
 - 不要使用 `docker compose down -v`，除非确认可以删除 Redis、Grafana 和下载缓存卷。
 - 失败任务恢复前先保留 `download-cache`，否则会失去断点续传数据。
 - Komga 长时间未命中时，依次检查群晖目标路径、Komga Library ID、文件是否已原子发布以及 Komga 扫描队列。
-- 生产环境建议启用 Redis，以共享 JWT 黑名单和 AI 翻译缓存。
-- 妥善备份 `AI_CONFIG_MASTER_KEY`：丢失或更换后，数据库中已保存的供应商 API Key 将无法解密，只能重新录入。
+- Pixiv 首次部署先确认 `PIXIV_KOMGA_LIBRARY_ID` 指向独立小说库，再绑定账号并保存代理；代理或 token 变更后可从「Pixiv 小说入库」重试失败作品。
+- 生产环境建议启用 Redis，以共享 JWT 黑名单、AI 翻译缓存、Pixiv 流量/代理设置与下载限流状态。
+- 妥善备份 `AI_CONFIG_MASTER_KEY`：丢失或更换后，数据库中已保存的供应商 API Key、Pixiv refresh token 与 Temporal 加密载荷都将无法解密，只能重新录入。
 - 默认关闭 Zipkin 采样；启动 Zipkin 后再设置 `TRACING_SAMPLE_RATE`。
 
 ## 安全说明
 
-- 仓库只保留变量名和示例值，不保存真实 Cookie、数据库密码、Graph 凭据或 NAS 凭据。
-- 后端接口使用 JWT 鉴权，并支持 Redis 黑名单注销。
+- 仓库只保留变量名和示例值，不保存真实 Cookie、数据库密码、Graph 凭据、Pixiv token 或 NAS 凭据。
+- 后端接口使用 JWT 鉴权，并支持 Redis 黑名单注销；`main-pixiv` 复用同一套凭据版本与吊销机制。
+- Pixiv refresh token、AI API Key 与包含正文的 Temporal 载荷均使用 `AI_CONFIG_MASTER_KEY` 做 AES-GCM 加密，接口只返回 `passwordConfigured` 之类的布尔标记。Temporal Namespace 的可见性与持久化权限应按敏感数据管理。
 - 如果凭据曾进入 Git 历史，应立即轮换；仅从当前文件中删除并不能使旧凭据失效。
 
 ## RSS 订阅
@@ -416,8 +543,8 @@ npm run build
 - 命中记录按订阅与条件版本保存，下载任务全局按 GID 唯一。派发批次先入库，再用固定 Temporal Workflow ID 启动；进程重启或启动回执丢失后恢复同一批次。
 - 自动失败恢复最多 5 个派发批次，使用递增退避。耗尽后可点「重试失败」；源站阻断需先修复凭据/配额再手动重试。Komga 失败仅补偿入库。
 - 修改检索条件或历史范围会建立新版本和新的新增边界。暂停/删除停止新派发，已经派发的下载继续完成；启用「自动下载」后会处理此前仅收集的有效命中。
-- 全局下载许可使用 MySQL 持久化，跨 RSS、手动及重试入口共用现有 `WORKFLOW_MAX_CONCURRENCY` 限额。旧 Temporal 历史仍走兼容分支，新启动的下载使用全局许可。无法确认工作流是否已结束时保留许可；终止任务在确认结束并经过 6 分钟宽限后回收。
+- 全局下载许可使用 MySQL 持久化（V25 `eh_download_permit`），跨 RSS、手动及重试入口共用现有 `WORKFLOW_MAX_CONCURRENCY` 限额。旧 Temporal 历史仍走兼容分支，新启动的下载使用全局许可。无法确认工作流是否已结束时保留许可；终止任务在确认结束并经过 6 分钟宽限后回收。
 
 下载结果仍按既有流程临时落盘、校验、注入 ComicInfo、上传群晖并确认 Komga 入库，不新增另一套下载器。
 
-首次填写 `.env` 后可用 `bash deploy/up.sh`（Linux）或 `powershell -File deploy/up.ps1`（Windows）一键构建并启动，包括 RSSHub 和 Redis。详细配置与恢复说明见 [部署文档](DEPLOYMENT.md)。
+首次填写 `.env` 后可用 `bash deploy/up.sh`（Linux）或 `powershell -File deploy/up.ps1`（Windows）一键构建并启动，包括 RSSHub、Redis、`main-pixiv` 与 `pixiv-worker`。详细配置与恢复说明见 [部署文档](DEPLOYMENT.md)。

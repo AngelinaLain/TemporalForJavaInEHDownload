@@ -14,12 +14,12 @@ docker-compose.yml 会启动以下容器：
 | eh-main-pixiv | 8003 | Pixiv 小说检索、归档和管理接口 |
 | eh-pixiv-worker | 内部 | Pixiv 小说抓取活动 |
 | eh-frontend | 8002 | Vue 管理页面和 Nginx API 反向代理 |
-| eh-redis | 6379 | JWT 黑名单、AI 缓存及 RSSHub 缓存 |
+| eh-redis | 6379 | JWT 黑名单、AI 缓存、Pixiv 流量与代理设置，以及 RSSHub 缓存 |
 | rsshub | 内部 1200 | EH 搜索 RSS 源；不向宿主机公开端口 |
 
-MySQL、Temporal、Nacos、Synology 和 Komga 由外部环境提供，不由本 Compose 文件创建。
+MySQL、Temporal、Nacos、Synology 和 Komga 由外部环境提供，不由本 Compose 文件创建；Pixiv 小说使用 Komga 中独立的 Pixiv 书库，不要与 EH 书库混用。
 
-升级 Java 服务时应使用同一版源码构建 `backend`、`scraper-worker` 和 `ai-service`。主服务通过原有抓取队列把标签读取和源站封面采集交给 `scraper-worker`，分步更新时先切换抓取 Worker，再切换主服务。
+升级 Java 服务时应使用同一版源码构建 `backend`、`scraper-worker`、`ai-service`、`main-pixiv` 和 `pixiv-worker`。主服务通过原有抓取队列把标签读取和源站封面采集交给 `scraper-worker`，分步更新时先切换抓取 Worker，再切换主服务；Pixiv 侧的 `main-pixiv` 与 `pixiv-worker` 通过 Temporal 队列 `pixiv-service-queue` 和 `pixiv-crawl-queue` 通信，两端也应同版本更新，避免活动方法签名或载荷不一致。
 
 默认会创建三个持久卷：
 
@@ -95,12 +95,16 @@ nano .env
 | EH_MEMBER_ID、EH_PASS_HASH、EH_SK、EH_STAR | EHentai Cookie 参数 |
 | KOMGA_URL、KOMGA_API_KEY、KOMGA_LIBRARY_ID | Komga 连接信息 |
 | KOMGA_PUBLIC_URL（可选） | 浏览器点击“一键打开 Komga”时使用的局域网或反代地址；留空时使用 KOMGA_URL |
+| PIXIV_KOMGA_LIBRARY_ID | 使用 Pixiv 小说功能时必填，必须是 Komga 中独立的 Pixiv 书库，不能填 EH 书库 |
+| PIXIV_KOMGA_SERIES_STRATEGY（可选） | Pixiv 系列目录策略，默认 `BY_AUTHOR_OR_SERIES` |
+| PIXIV_ARCHIVE_HOST_PATH / PIXIV_ARCHIVE_MOUNT_PATH | Pixiv 书库直接挂载时使用（如 `/mnt/n8n_bot/pixiv_fiction` 与 `/data/archive-pixiv`）；走 SMB/SFTP 时留空 |
+| PIXIV_SFTP_*（可选） | 远端 SFTP 归档；与 SMB 二选一 |
 | SYNOLOGY_* 或 SMB_* | 群晖上传参数 |
 | NOTIFICATION_ADMIN_EMAIL、GRAPH_* | 汇总邮件参数，不启用邮件时可留空 |
 | NOTIFICATION_APP_URL（可选） | 邮件中的系统入口，填写浏览器能访问的前端地址；留空时隐藏系统入口按钮 |
 | NOTIFICATION_TIME_ZONE（可选） | 邮件展示时区，默认 `Asia/Shanghai`，时间旁会显示时区与 UTC 偏移 |
 | AI_BASE_URL、AI_API_KEY、AI_MODEL | ai-service 调用 OpenAI 兼容服务的兜底配置 |
-| AI_CONFIG_MASTER_KEY | 加密数据库内供应商 API Key，至少 16 个字符，勿与 JWT_SECRET 复用 |
+| AI_CONFIG_MASTER_KEY | 加密数据库内供应商 API Key、Pixiv refresh token 与 Temporal 加密载荷，至少 16 个字符；`backend`、`main-pixiv`、`pixiv-worker` 三处须一致，勿与 JWT_SECRET 复用 |
 | AI_INTERNAL_TOKEN | main-service 调用 ai-service 内部接口的令牌，至少 16 个字符 |
 | AI_EMBEDDING_* | 本地视觉向量模型，启用 AI 视觉复核时才需要 |
 
@@ -114,6 +118,8 @@ DOWNLOAD_TEMP_DIR=/data/download-cache
 KOMGA_IMPORT_MAX_RETRIES=40
 KOMGA_IMPORT_POLL_INTERVAL_SECONDS=15
 ~~~
+
+`REDIS_DB` 会同时被主服务与 Pixiv 服务读取：共享代理与两侧速率设置都保存在同一个 Redis 库中，DB 不一致时会出现「保存成功但另一侧不生效」的现象。Compose 默认让 `main-pixiv` 与 `backend` 使用同一个 `.env`，保持默认即可。
 
 `KOMGA_URL` 供后端请求 Komga API，`KOMGA_PUBLIC_URL` 供用户浏览器跳转；两者可以不同。例如后端使用 Docker 服务名，而浏览器使用主机地址：
 
@@ -266,7 +272,7 @@ docker compose build --pull
 docker compose up -d --remove-orphans
 ~~~
 
-应用启动时会自动执行 Flyway 数据库迁移，当前已推进到 V23__add_dedupe_settings.sql。不要手工重复执行迁移 SQL。
+应用启动时会自动执行 Flyway 数据库迁移：主服务当前已推进到 `V27__rss_collection_placement_matching.sql`，Pixiv 服务使用独立历史表 `pixiv_flyway_schema_history`，已推进到 `V4__pixiv_import_events.sql`。两套迁移都随容器启动自动执行，不要手工重复执行迁移 SQL。
 
 ### 去重策略设置
 
@@ -292,6 +298,19 @@ docker compose -f docker-compose.yml -f docker-compose.mount.yml up -d --no-deps
 
 本次增加的 `KOMGA_PUBLIC_URL` 是可选配置，不改变 Temporal 工作流载荷类型；这组检索/预览/概览改动不要求同步重建其余 Java Worker。V21 为画廊列表新增 `(crawled_at,gid)` 与 `(duplicate_of_gid,crawled_at,gid)` 索引，迁移通过 `information_schema` 检查避免重复创建；首次升级的大表建索引可能耗时，应观察后端 Flyway 日志等待启动完成。通用升级仍可使用上文的全服务构建。容器更新完成后用浏览器强制刷新页面。
 
+### Pixiv 小说服务升级
+
+Pixiv 侧只重建以下四个容器；`main-pixiv` 与 `backend` 应使用同一版源码，否则共享的 `common` 契约（如 `PixivCrawlActivity` 的字段与活动名）可能不一致：
+
+~~~bash
+docker compose build backend main-pixiv pixiv-worker frontend
+docker compose up -d --no-deps backend main-pixiv pixiv-worker frontend
+~~~
+
+升级前确认 `.env` 中的 `AI_CONFIG_MASTER_KEY` 与上次一致：它同时加密 AI 供应商密钥、Pixiv refresh token 与 Temporal 载荷。改动该值会导致既有 Pixiv 账号需要重新授权，未结束的 Pixiv 工作流也会解密失败。`pixiv-worker` 首次启动前需要已配置 `TEMPORAL_HOST`/`TEMPORAL_PORT`、Redis 连接，以及本地挂载目录（`PIXIV_ARCHIVE_MOUNT_PATH`）或 SMB/SFTP 之一。
+
+Pixiv 迁移使用独立历史表，升级后端不会改动 Pixiv 表；反之升级 `main-pixiv` 也不会触发 EH 迁移。若日志出现 `pixiv_flyway_schema_history` 相关错误，先确认数据库账号有建表权限，再检查 `DB_NAME` 是否仍指向同一个库。
+
 查看启动状态：
 
 ~~~bash
@@ -306,6 +325,7 @@ docker compose logs --tail=100 frontend
 
 ~~~bash
 curl -fsS http://127.0.0.1:8001/actuator/health
+curl -fsS http://127.0.0.1:8003/actuator/health
 curl -I http://127.0.0.1:8002/
 ~~~
 
@@ -326,6 +346,10 @@ http://10.10.10.175:8002
 7. 需要接口调试时访问 http://10.10.10.175:8001/swagger-ui.html。
 8. /tag-network 的“标签数量”可选择“全部标签 · 按需探索”；确认加载进度、取消、分类筛选和侧栏分页可用，点击标签后才请求关联，关联数超过 100 时提示实际总数。
 9. 顶部 `Aa` 调整字体后，检查表格、筛选输入框与设置弹层同步变化，刷新仍保留选择；账号菜单修改密码成功后重新登录。
+10. /pixiv-accounts 能发起 OAuth：打开授权链接登录后把回调地址贴回页面，账号应显示为 `ACTIVE` 并回填 Pixiv 用户 ID；点“校验”应能再次通过。
+11. /pixiv-search 用小范围条件检索一次并导入单篇作品：/pixiv-library 中状态应从 `FETCHING` 变为 `IMPORTED`，归档目录出现 `[pixiv-{novelId}] …epub`，Komga 的 Pixiv 书库出现对应书目并回写 `komgaBookId`。
+12. /pixiv-traffic 能读到 EH 速率、Pixiv 速率与共享代理；保存后页面提示约 2 秒生效，可用 `docker exec eh-redis redis-cli -n 1 HGETALL pixiv:traffic:settings:v1` 确认写入（`-n` 后的库号以 `.env` 的 `REDIS_DB` 为准）。
+13. /rss-subscriptions 能新建订阅并“预览”到条目；`docker compose logs rsshub` 无代理认证或 403 报错。
 
 Komga 扫描是异步的，确认命中可能需要数分钟。默认每 15 秒轮询一次，最多 40 次；失败记录可在“Komga 入库复核”页面执行“仅重试 Komga”，不会重新下载文件。
 
@@ -364,6 +388,8 @@ docker compose --profile observability up -d
 | Loki | http://10.10.10.175:3100 |
 | Zipkin | http://10.10.10.175:9411 |
 
+Prometheus 只抓取 `backend:8001`、`scraper-worker:8081` 与 `ai-service:8082` 的 `/actuator/prometheus`。`main-pixiv` 仅暴露 `health` 和 `info`，因此不在抓取列表中，健康检查使用 `http://127.0.0.1:8003/actuator/health`；Pixiv 的运行状态可在 /pixiv-library 与作品事件中查看。
+
 ## 7. 持久卷与备份
 
 查看卷：
@@ -389,8 +415,9 @@ docker run --rm \
 同时备份：
 
 - /opt/GalleryImport/.env（使用受限权限保存，不要上传公共位置）。
-- MySQL 数据库，尤其是 eh_galleries、eh_dedupe_reviews、AI 配置相关表（ai_provider_configs、ai_use_case_configs、ai_prompt_versions）和迁移历史表。
-- .env 中的 AI_CONFIG_MASTER_KEY：它丢失后数据库里的供应商 API Key 无法解密，只能重新录入。
+- MySQL 数据库，尤其是 eh_galleries、eh_dedupe_reviews、AI 配置相关表（ai_provider_configs、ai_use_case_configs、ai_prompt_versions）、Pixiv 相关表（pixiv_accounts、pixiv_novels、pixiv_collections、pixiv_subscriptions、pixiv_import_events）和两套迁移历史表（flyway_schema_history、pixiv_flyway_schema_history）。
+- .env 中的 AI_CONFIG_MASTER_KEY：它丢失后数据库里的供应商 API Key、Pixiv refresh token 以及未结束的 Temporal 加密载荷都无法解密，只能重新录入或重新授权。
+- Pixiv 小说书库（`PIXIV_ARCHIVE_HOST_PATH` 指向的宿主机目录）或 SMB/SFTP 远端目录；它不是 Docker 卷，`docker compose down -v` 不会也无法保护它。
 - Redis 数据（如果需要保留登录黑名单或 AI 缓存）。
 
 ## 8. 常用运维命令
@@ -402,8 +429,12 @@ docker compose ps
 # 实时查看后端日志
 docker compose logs -f --tail=200 backend
 
+# 查看 Pixiv 服务与抓取 Worker 日志
+docker compose logs -f --tail=200 main-pixiv pixiv-worker
+
 # 重启单个服务
 docker compose restart backend
+docker compose restart main-pixiv
 
 # 停止服务但保留卷
 docker compose stop
@@ -440,6 +471,25 @@ docker compose logs --tail=100 frontend backend
 
 检查 KOMGA_URL、KOMGA_API_KEY、KOMGA_LIBRARY_ID，确认后端容器可以访问 Komga，并确认目标目录已被 Komga Library 扫描。系统要求文件名精确匹配 [gid] 标题.cbz，目标系列默认是 N8N_Update。失败记录可在 /komga-import-reviews 中查看最近原因和候选 BookID。
 
+### Pixiv 导入一直停在 FETCHING 或 PACKAGING
+
+先确认 `pixiv-worker` 在线并已注册到 `pixiv-crawl-queue`：
+
+~~~bash
+docker compose ps pixiv-worker
+docker compose logs --tail=200 pixiv-worker
+~~~
+
+若容器反复重启，多半是 `AI_CONFIG_MASTER_KEY` 缺失或不足 16 字符、`TEMPORAL_HOST` 不可达。Worker 正常时再检查 /pixiv-accounts 的账号状态与冷却时间，以及 /pixiv-traffic 中的代理是否可用。
+
+### Pixiv 归档失败或 Komga 没有书目
+
+日志中搜索 `Pixiv 归档失败：`。逐个确认：`PIXIV_ARCHIVE_MOUNT_PATH`（或 SMB/SFTP）目录可写、`PIXIV_KOMGA_LIBRARY_ID` 指向 Pixiv 专用库、`KOMGA_API_KEY` 对目标库有写权限、Komga 已扫描到该目录。作品详情页的事件记录会保留最近一次失败原因。
+
+### 8003 返回 401/403
+
+Pixiv 服务与主服务共用管理员 JWT。确认两边的 `JWT_SECRET`、`ADMIN_USERNAME` 完全一致；修改密码后旧令牌的 `credentialVersion` 已失效，需要重新登录获取新令牌。
+
 ### 端口被旧容器占用
 
 ~~~bash
@@ -466,7 +516,60 @@ docker compose up -d --remove-orphans
 
 回滚数据库前必须确认 Flyway 迁移是否可逆；本项目迁移默认只向前兼容，不建议直接删除迁移记录或手工修改 flyway_schema_history。
 
-## RSSHub 与关键词订阅部署
+回滚 Pixiv 相关容器时，`main-pixiv` 与 `pixiv-worker` 必须成对回滚到同一提交；`AI_CONFIG_MASTER_KEY` 也不能在回滚中改变，否则新旧代码都无法解密既有 refresh token 与在途 Temporal 载荷。若回滚跨越 Pixiv 迁移版本，先确认旧代码能兼容新的 `pixiv_*` 表结构。
+
+## 11. Pixiv 小说服务部署
+
+`main-pixiv` 与 `pixiv-worker` 随主 Compose 一起启动，但需要额外的外部准备：一个独立的 Komga 书库、可写的归档目录（本地挂载、SMB 或 SFTP），以及至少一个 Pixiv 账号。Pixiv 与 EH 共用 MySQL、Redis、Temporal 和 `AI_CONFIG_MASTER_KEY`。
+
+### 11.1 环境变量
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `AI_CONFIG_MASTER_KEY` | 是 | ≥16 字符，加密 refresh token、AI 密钥与 Temporal 载荷；`backend`、`main-pixiv`、`pixiv-worker` 三处必须一致 |
+| `JWT_SECRET` / `ADMIN_USERNAME` | 是 | 与主服务完全一致，否则 8003 会拒绝所有请求 |
+| `PIXIV_KOMGA_LIBRARY_ID` | 是 | 专用 Pixiv 库的 ID，不要填 EH 书库 |
+| `PIXIV_KOMGA_SERIES_STRATEGY` | 否 | 默认 `BY_AUTHOR_OR_SERIES`，目前仅支持该值 |
+| `PIXIV_ARCHIVE_MOUNT_PATH` | 三选一 | 容器内归档目录，通常为 `/data/archive-pixiv` |
+| `SMB_HOST` / `SMB_SHARE` / `SMB_PATH` | 三选一 | 走 SMB 远端归档时的共享与子目录 |
+| `PIXIV_SFTP_HOST` / `PIXIV_SFTP_PORT` / `PIXIV_SFTP_USERNAME` / `PIXIV_SFTP_PASSWORD` | 三选一 | 走 SFTP 远端归档时的连接信息；主机指纹校验可选 `PIXIV_SFTP_KNOWN_HOSTS` |
+| `PIXIV_MAX_SERIES_CHAPTERS` | 否 | 默认 500，超过该章节数的系列会拒绝导入 |
+| `PIXIV_PROXY` / `PIXIV_PROXY_USERNAME` / `PIXIV_PROXY_PASSWORD` | 否 | 代理回退值；在「流量与代理」保存后以 Redis 中的值为准 |
+| `KOMGA_URL` / `KOMGA_API_KEY` | 是 | 可与主服务共用同一 Komga 实例 |
+| `PIXIV_SYNOLOGY_TARGET_DIR` | 否 | 远端模式下的目标目录，通常为相对路径 |
+
+`AI_CONFIG_MASTER_KEY` 缺失时 `pixiv-worker` 启动即失败（Compose 中该变量带必填校验）。
+
+### 11.2 首次部署
+
+1. 在 Komga 中新建“Pixiv 小说”库，把 Library ID 写入 `PIXIV_KOMGA_LIBRARY_ID`；该库的宿主机路径要与 `PIXIV_ARCHIVE_HOST_PATH` 指向同一目录（容器内对应 `PIXIV_ARCHIVE_MOUNT_PATH`）。
+2. 在 `.env` 填好 `AI_CONFIG_MASTER_KEY`、JWT 三件套、MySQL/Redis/Temporal，以及挂载或 SMB/SFTP 之一。
+3. 启动相关容器：`docker compose up -d redis backend frontend main-pixiv pixiv-worker`；首次部署也可直接执行 `bash deploy/up.sh`。
+4. 登录前端进入 /pixiv-accounts，点“授权新账号”，打开返回的授权地址完成 Pixiv 登录，再把浏览器地址栏中的整段回调 URL 粘贴回页面完成绑定。
+5. 在 /pixiv-traffic 确认 Pixiv 速率（默认 12 次/分钟、并发 1）与共享代理可用。
+6. 用 /pixiv-search 检索并导入一篇小说做验收，确认归档目录出现 EPUB、Komga Pixiv 库出现书目。
+
+### 11.3 归档目录挂载
+
+只挂载 Pixiv 书库时使用 `docker-compose.pixiv.mount.yml`：
+
+~~~bash
+PIXIV_ARCHIVE_HOST_PATH=/mnt/n8n_bot/pixiv_fiction
+PIXIV_KOMGA_LIBRARY_ID=已有的 Pixiv 专用 Library ID
+COMPOSE_FILE=docker-compose.yml:docker-compose.pixiv.mount.yml
+~~~
+
+EH 与 Pixiv 两处书库都直接挂载时改用 `docker-compose.mount.yml`（同时包含两处挂载），不要同时加载两个覆盖文件。远端模式不挂载目录，改由 SMB 或 SFTP 写入，需保证远端目标目录存在，且 Komga 扫描得到同一路径。
+
+### 11.4 队列与排障
+
+- `pixiv-worker` 在 Temporal 队列 `pixiv-crawl-queue` 上提供 `verify_pixiv_token`、`search_pixiv_novels`、`fetch_pixiv_series`、`fetch_pixiv_novel`、`lookup_pixiv_novel` 五个活动；`main-pixiv` 在 `pixiv-service-queue` 上运行导入、校验、订阅等工作流与打包、归档、Komga 确认等本地活动。缺少任一端时，导入会一直重试并最终失败，作品状态停在 `FETCHING` 或 `PACKAGING`。
+- 账号全部失效或处于 429 冷却时，导入工作流最多等待 20 轮、每轮 5 分钟；/pixiv-accounts 会显示 `EXPIRED`/`RATE_LIMITED` 与 `lastError`。
+- 归档失败先看 `docker compose logs --tail=200 main-pixiv` 中的 `Pixiv 归档失败：…`，再确认挂载目录可写、Komga API Key 对目标库有权限。
+- Komga 入库默认等待 40 次 × 15 秒；超时后作品事件里会出现失败记录，排除故障后重新导入即可。
+- 前端 Nginx 对 `/api/pixiv/` 的读超时为 1800 秒，检索与导入接口可能长时间等待，属预期行为。
+
+## 12. RSSHub 与关键词订阅部署
 
 RSS 订阅可选“归入画廊合集”，支持选择已有合集或在订阅编辑框内新建，复用“画廊合集”页面的名称、目录及 Komga 系列规则。默认关闭，已有订阅升级后保持原行为。新下载会直接写入目标合集目录；当前订阅已收集且符合处理范围的已入库画廊，由独立任务整理目录、触发 Komga 扫描并确认新的 Book ID。
 
@@ -519,7 +622,7 @@ docker compose up -d --no-deps backend
 
 使用归档挂载覆盖文件时保留原来的 `COMPOSE_FILE` 或 `-f` 文件组合。代理回归测试不读取 `.env`，可在 Node.js 24.5+ 执行 `node --test deploy/rsshub-start.test.mjs`；包含本机模拟代理的 CONNECT 认证检查，不连接 EH 源站。
 
-后端启动自动执行 Flyway `V24`（RSS 表）和 `V25`（全局下载许可）。定时入口为 Temporal Schedule `gallery-rss-tick`，每分钟检查各订阅的到期时间；Temporal 临时不可用时自动重试创建。请同时更新后端和抓取 Worker，后者负责新的 `ScrapeRssSearchPage` Activity。
+后端启动自动执行 Flyway `V23`（去重参数）、`V24`（RSS 表）、`V25`（全局下载许可）、`V26`（RSS 合集归位）和 `V27`（归位匹配）。定时入口为 Temporal Schedule `gallery-rss-tick`，每分钟检查各订阅的到期时间；Temporal 临时不可用时自动重试创建。请同时更新后端、抓取 Worker 和前端，三者分别提供调度、`ScrapeRssSearchPage` Activity 与订阅管理页面。EH 请求速率与共享代理在「流量与代理」页调整，保存后约 2 秒生效，无需重启。
 
 可检查：
 
