@@ -11,6 +11,8 @@ docker-compose.yml 会启动以下容器：
 | eh-backend | 8001 | Spring Boot API、Temporal Worker、下载和 Komga 入库确认 |
 | eh-scraper-worker | 8081 | EH 搜索、RSS 分页、画廊标签、封面指纹和下载直链 |
 | eh-ai-service | 8082 | AI 摘要、翻译、模型供应商调用和向量推理 |
+| eh-main-pixiv | 8003 | Pixiv 小说检索、归档和管理接口 |
+| eh-pixiv-worker | 内部 | Pixiv 小说抓取活动 |
 | eh-frontend | 8002 | Vue 管理页面和 Nginx API 反向代理 |
 | eh-redis | 6379 | JWT 黑名单、AI 缓存及 RSSHub 缓存 |
 | rsshub | 内部 1200 | EH 搜索 RSS 源；不向宿主机公开端口 |
@@ -163,6 +165,44 @@ docker compose exec backend sh -c 'test -r /data/komga-library && test -w /data/
 ~~~
 
 容器内固定使用 `/data/komga-library`。路径可读写时应用自动优先使用本地文件系统；没有使用该覆盖文件或挂载不可用时，继续回退到 SMB/SFTP。Komga 与后端必须挂载同一个实际目录。
+
+### 只挂载 Pixiv 小说书库
+
+EH 画廊仍走 SMB/SFTP、而 Pixiv 小说书库已挂载到 Docker 主机时，使用 `docker-compose.pixiv.mount.yml`。例如，服务器上的现有小说书库为 `/mnt/n8n_bot/pixiv_fiction`：
+
+~~~dotenv
+PIXIV_ARCHIVE_HOST_PATH=/mnt/n8n_bot/pixiv_fiction
+PIXIV_KOMGA_LIBRARY_ID=已有的 Pixiv 专用 Komga Library ID
+COMPOSE_FILE=docker-compose.yml:docker-compose.pixiv.mount.yml
+~~~
+
+以上三项写入服务器的 `.env`。`COMPOSE_FILE` 让后续 `bash deploy/up.sh` 和普通 `docker compose` 命令都沿用小说目录挂载。若 EH 与 Pixiv 两处书库均直接挂载，则继续使用 `docker-compose.mount.yml`，它包含两处挂载；不要同时加载两个挂载覆盖文件。
+
+### 从独立 Pixiv 项目迁移
+
+旧 `galleryimport-pixiv` 项目和主 `galleryimport` 项目使用相同的 `eh-main-pixiv`、`eh-pixiv-worker` 容器名，不能同时启动。迁移前先在主项目 `.env` 设置上述 Pixiv 挂载，并确认 `AI_CONFIG_MASTER_KEY`、`TEMPORAL_HOST`、`REDIS_DB`、`PIXIV_KOMGA_LIBRARY_ID` 与旧 Pixiv 容器使用的值一致；密钥改变会导致既有账号密文及未结束的 Temporal 工作流无法解密。原有代理地址可以暂留在 `.env`，之后可在前端“Pixiv 流量与代理”页保存。
+
+在旧容器仍运行时，先校验主项目配置并构建新镜像：
+
+~~~bash
+unset COMPOSE_FILE
+docker compose config --quiet
+docker compose config --format json | python3 -c 'import json,sys; c=json.load(sys.stdin); print(c["name"], next(v["source"] for v in c["services"]["main-pixiv"]["volumes"] if v["target"]=="/data/archive-pixiv"))'
+docker compose build main-pixiv pixiv-worker
+docker inspect -f '{{.Name}} {{index .Config.Labels "com.docker.compose.project"}}' eh-main-pixiv eh-pixiv-worker
+~~~
+
+确认两行都显示 `galleryimport-pixiv`、新配置的 `PIXIV_ARCHIVE_HOST_PATH` 指向旧容器挂载的同一书库后，执行一次切换。先列出旧项目容器，核对后仅移除带该项目标签的容器（包括旧 Watchtower）；不会删除小说目录、数据库或 Docker 卷：
+
+~~~bash
+docker ps -a --filter label=com.docker.compose.project=galleryimport-pixiv --format 'table {{.Names}}\t{{.Status}}'
+docker ps -aq --filter label=com.docker.compose.project=galleryimport-pixiv | xargs -r docker rm -f
+docker compose up -d redis rsshub backend scraper-worker ai-service main-pixiv pixiv-worker frontend
+docker inspect -f '{{.Name}} {{index .Config.Labels "com.docker.compose.project"}}{{range .Mounts}}{{if eq .Destination "/data/archive-pixiv"}} {{.Source}} -> {{.Destination}}{{end}}{{end}}' eh-main-pixiv
+docker compose ps
+~~~
+
+`eh-main-pixiv` 此时应属于 `galleryimport`，且 `/data/archive-pixiv` 应来自迁移前的同一宿主机目录。之后统一使用 `bash deploy/up.sh`；主项目的 `pixiv-worker` 从本仓库构建，不再由旧独立项目的 Watchtower 更新。
 
 画廊图片预览优先读取已挂载的本地 CBZ/ZIP，其次读取已关联的 Komga 图库，封面采用相同策略。预览不会访问 EH 源站，因此源站画廊丢失不会影响已有本地图片的浏览。上面的 SMB/SFTP 回退适用于原有归档读写流程；预览不会为了翻页从 SMB/SFTP 复制整本归档。没有可读归档且 Komga 未关联或不可用时，界面会提示先完成入库，或检查归档挂载与 Komga 书籍关联。
 

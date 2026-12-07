@@ -1,0 +1,9 @@
+# Mount only the Pixiv Komga library when the EH archive uses SMB/SFTP.
+services:
+  main-pixiv:
+    environment:
+      PIXIV_ARCHIVE_MOUNT_PATH: /data/archive-pixiv
+    volumes:
+      - type: bind
+        source: ${PIXIV_ARCHIVE_HOST_PATH:?Set PIXIV_ARCHIVE_HOST_PATH to the Pixiv Komga library root}
+        target: /data/archive-pixiv

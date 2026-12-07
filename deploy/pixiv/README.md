@@ -7,3 +7,5 @@
 Java 与 Python 的 Temporal Payload Codec 使用该密钥加密对象和数组参数，包括刷新令牌、小说正文与元数据。Java 对现有 EH 通知 Activity 的纯字符串参数保持兼容。更换密钥前需处理已有账号密文与未结束的 Temporal 工作流；否则旧数据无法解密。
 
 小说目录只挂载 `PIXIV_ARCHIVE_HOST_PATH`，Komga 使用 `PIXIV_KOMGA_LIBRARY_ID`。`pixiv_iamges` 保留给后续图片功能，不参与小说归档。
+
+新部署推荐把 Pixiv 服务归入主项目 `galleryimport`：在主项目 `.env` 设置 `PIXIV_ARCHIVE_HOST_PATH` 与 `COMPOSE_FILE=docker-compose.yml:docker-compose.pixiv.mount.yml`，然后使用 `bash deploy/up.sh`。本目录的独立 Compose 文件用于已有 `galleryimport-pixiv` 项目；迁移前请阅读仓库根目录 `DEPLOYMENT.md` 的“从独立 Pixiv 项目迁移”一节。

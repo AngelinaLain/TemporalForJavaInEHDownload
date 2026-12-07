@@ -278,6 +278,11 @@ Docker/Linux 直接挂载 Komga Library 时，设置 `ARCHIVE_HOST_PATH` 后使�
 docker compose -f docker-compose.yml -f docker-compose.mount.yml up -d --build
 ```
 
+只挂载 Pixiv 小说书库时，在 `.env` 中设置 `PIXIV_ARCHIVE_HOST_PATH`，并在 Linux 上设置
+`COMPOSE_FILE=docker-compose.yml:docker-compose.pixiv.mount.yml`；之后可继续使用
+`bash deploy/up.sh`。从旧的独立 `galleryimport-pixiv` 项目迁移时，先按
+[`DEPLOYMENT.md`](DEPLOYMENT.md) 中的迁移步骤核对挂载和密钥，再切换容器。
+
 挂载路径可读写时优先使用本地文件系统，未配置时自动保留 SMB/SFTP 兼容路径。完整说明见 `DEPLOYMENT.md`。
 
 启用完整可观测性组件：
