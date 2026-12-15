@@ -9,6 +9,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.io.IOException;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -33,6 +36,30 @@ class PixivCollectionServiceTest {
     }
 
     @Test
+    void secondBookLookupFailureWritesNeitherKomgaNorDatabase() throws Exception {
+        var collections = mock(PixivCollectionManager.class);
+        var novels = mock(PixivNovelManager.class);
+        var komga = mock(PixivKomgaManager.class);
+        var target = new PixivCollection();
+        target.setName("Target");
+        when(collections.get(2)).thenReturn(target);
+        for (long id : List.of(42L, 43L)) {
+            var novel = new PixivNovel();
+            novel.setNovelId(id);
+            novel.setStatus("IMPORTED");
+            novel.setKomgaBookId("book" + id);
+            when(novels.get(id)).thenReturn(novel);
+        }
+        when(komga.seriesIdForBook("book42", "library")).thenReturn("seriesA");
+        when(komga.seriesIdForBook("book43", "library")).thenThrow(new IOException("offline"));
+        var service = new PixivCollectionService(collections, novels, komga, "library", null);
+        assertThrows(IOException.class, () -> service.moveBooks(2, List.of(42L, 43L)));
+        assertThrows(IOException.class, () -> service.addBooks(2, List.of(42L, 43L)));
+        verify(komga, never()).applyCollectionChanges(any(), any(), any(), any());
+        verify(collections, never()).replaceMemberships(anyLong(), anyMap(), anyString(), anySet());
+    }
+
+    @Test
     void movesBooksAndKeepsOldKomgaSeriesWhenAnotherBookStillUsesIt() throws Exception {
         PixivCollectionManager collections = mock(PixivCollectionManager.class);
         PixivNovelManager novels = mock(PixivNovelManager.class);
@@ -53,7 +80,12 @@ class PixivCollectionServiceTest {
             novel.setKomgaBookId("book" + (id - 41));
             when(novels.get(id)).thenReturn(novel);
         }
-        when(komga.ensureCollectionMembership(anyString(), anyString(), anyString())).thenReturn("target-komga");
+        when(komga.applyCollectionChanges(eq("Target"), eq(Set.of("seriesA", "seriesB")),
+                eq(Map.of("old-komga", Set.of("seriesB"))), any())).thenAnswer(call -> {
+            Consumer<String> commit = call.getArgument(3);
+            commit.accept("target-komga");
+            return "target-komga";
+        });
         when(komga.seriesIdForBook("book1", "library")).thenReturn("seriesA");
         when(komga.seriesIdForBook("book2", "library")).thenReturn("seriesB");
         when(komga.seriesIdForBook("book3", "library")).thenReturn("seriesA");
@@ -61,7 +93,8 @@ class PixivCollectionServiceTest {
         PixivCollectionService service = new PixivCollectionService(collections, novels, komga, "library", mock(PixivNovelLinks.class));
         service.moveBooks(2, List.of(42L, 43L));
 
-        verify(komga).removeCollectionSeries("old-komga", java.util.Set.of("seriesB"));
+        verify(komga).applyCollectionChanges(eq("Target"), eq(Set.of("seriesA", "seriesB")),
+                eq(Map.of("old-komga", Set.of("seriesB"))), any());
         verify(collections).replaceMemberships(eq(2L), argThat(m -> m.size() == 2), eq("target-komga"),
                 eq(java.util.Set.of(1L)));
     }

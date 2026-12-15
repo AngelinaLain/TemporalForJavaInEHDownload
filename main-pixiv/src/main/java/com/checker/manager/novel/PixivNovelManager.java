@@ -210,6 +210,15 @@ public class PixivNovelManager {
                 seriesId, "%[pixiv-s" + seriesId + "]%.epub");
     }
 
+    /** 拆分前记录旧合并本的实际章节，避免只凭系列总数判断是否可删除。 */
+    public List<PixivNovel> mergedChapters(long seriesId) {
+        return mapper.selectList(new LambdaQueryWrapper<PixivNovel>()
+                .select(PixivNovel::getNovelId, PixivNovel::getArchivePath)
+                .eq(PixivNovel::getSeriesId, seriesId)
+                .apply("SUBSTRING_INDEX(archive_path, '/', -1) LIKE {0}", "[pixiv-s" + seriesId + "]%.epub")
+                .orderByAsc(PixivNovel::getNovelId));
+    }
+
     /**
      * 标记单本小说失败并记录错误信息，错误文本截断到 2000 字符。
      *

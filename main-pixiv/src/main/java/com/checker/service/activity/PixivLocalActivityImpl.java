@@ -63,9 +63,17 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
         return archive.archive(items, seriesTitle, collectionName, split);
     }
     @Override public void removeMergedSeries(long seriesId, String splitPath) {
+        // 旧工作流还会传入拆分文件路径请求扫描目录。仅允许删除确切合并本，且不能仍有章节引用。
+        String filename = splitPath.substring(splitPath.lastIndexOf('/') + 1);
+        if (!filename.startsWith("[pixiv-s" + seriesId + "]") || !filename.endsWith(".epub")) return;
+        if (!novels.mergedChapters(seriesId).isEmpty()) return;
         archive.removeMergedSeries(seriesId, splitPath);
     }
     @Override public List<String> mergedSeriesPaths(long seriesId) { return novels.mergedSeriesPaths(seriesId); }
+    @Override public List<MergedChapter> mergedChapters(long seriesId) {
+        return novels.mergedChapters(seriesId).stream()
+                .map(row -> new MergedChapter(row.getNovelId(), row.getArchivePath())).toList();
+    }
     @Override public List<PixivArchiveManager.Result> archiveSplit(List<PixivCrawlActivity.Novel> items,
                                                                     String seriesTitle, Long collectionId) {
         novels.status(items, "WAITING_KOMGA");

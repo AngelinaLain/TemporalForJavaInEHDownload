@@ -19,6 +19,12 @@
 
 
     <dependencies>
+        <!-- 只有主服务与 EH 爬虫显式导入共享的流量设置服务。 -->
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>

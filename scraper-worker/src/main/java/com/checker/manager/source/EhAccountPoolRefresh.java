@@ -46,8 +46,9 @@ public class EhAccountPoolRefresh {
                 for (String json : current) {
                     JsonNode account = mapper.readTree(json);
                     if (!account.path("enabled").asBoolean(false)) continue;
-                    ranked.add(new RankedCookie(account.path("priority").asInt(),
-                            parseCookies(cipher.decrypt(account.path("cookieCiphertext").asText()))));
+                    var cookies = EhNetworkConfig.Cookies.fromHeader(
+                            cipher.decrypt(account.path("cookieCiphertext").asText()));
+                    if (cookies.isConfigured()) ranked.add(new RankedCookie(account.path("priority").asInt(), cookies));
                 }
                 ranked.sort(Comparator.comparingInt(RankedCookie::priority).reversed());
                 client.applyCookieAccounts(ranked.stream().map(RankedCookie::cookies).toList());
@@ -58,23 +59,6 @@ public class EhAccountPoolRefresh {
             if (!readFailure) log.warn("EH 账号池暂时无法刷新：{}", failure.getClass().getSimpleName());
             readFailure = true;
         }
-    }
-
-    private static EhNetworkConfig.Cookies parseCookies(String header) {
-        EhNetworkConfig.Cookies cookies = new EhNetworkConfig.Cookies();
-        for (String entry : header.split(";")) {
-            String[] pair = entry.trim().split("=", 2);
-            if (pair.length != 2) continue;
-            switch (pair[0]) {
-                case "ipb_member_id" -> cookies.setMemberId(pair[1]);
-                case "ipb_pass_hash" -> cookies.setPassHash(pair[1]);
-                case "sk" -> cookies.setSk(pair[1]);
-                case "star" -> cookies.setStar(pair[1]);
-                default -> { }
-            }
-        }
-        if (!cookies.isConfigured()) throw new IllegalStateException("EH 账号 Cookie 已损坏");
-        return cookies;
     }
 
     private record RankedCookie(int priority, EhNetworkConfig.Cookies cookies) { }

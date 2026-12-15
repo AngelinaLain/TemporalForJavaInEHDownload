@@ -76,16 +76,16 @@ eh-config:
   visual-fingerprint:
     parallelism: ${VISUAL_FINGERPRINT_PARALLELISM:0}
   cookies:
-    member-id: ${EH_MEMBER_ID}
-    pass-hash: ${EH_PASS_HASH}
-    sk: ${EH_SK}
-    star: ${EH_STAR}
+    member-id: ${EH_MEMBER_ID:}
+    pass-hash: ${EH_PASS_HASH:}
+    sk: ${EH_SK:}
+    star: ${EH_STAR:}
   # 代理信息
   proxy:
-    host: ${PROXY_HOST}
+    host: ${PROXY_HOST:}
     port: ${PROXY_PORT:7893}
-    username: ${PROXY_USERNAME}
-    password: ${PROXY_PASSWORD}
+    username: ${PROXY_USERNAME:}
+    password: ${PROXY_PASSWORD:}
     type: ${PROXY_TYPE:http}
   synology:
     url: ${SYNOLOGY_URL}
@@ -126,16 +126,16 @@ eh-config:
     proxy-cooldown-seconds: 300 # 403/502 后当前代理冷却 5 分钟
   # 多代理轮换池（可选，配置后优先于单一 proxy 使用）
   # proxy-pool:
-  #   - host: ${PROXY_HOST}
+  #   - host: ${PROXY_HOST:}
   #     port: ${PROXY_PORT:7893}
-  #     username: ${PROXY_USERNAME}
-  #     password: ${PROXY_PASSWORD}
+  #     username: ${PROXY_USERNAME:}
+  #     password: ${PROXY_PASSWORD:}
   # 多账号 Cookie 轮转池（可选，配置后优先于单一 cookies 使用）
   # cookie-pool:
-  #   - member-id: ${EH_MEMBER_ID}
-  #     pass-hash: ${EH_PASS_HASH}
-  #     sk: ${EH_SK}
-  #     star: ${EH_STAR}
+  #   - member-id: ${EH_MEMBER_ID:}
+  #     pass-hash: ${EH_PASS_HASH:}
+  #     sk: ${EH_SK:}
+  #     star: ${EH_STAR:}
   # EhTagTranslation 翻译数据库自定义镜像（可选，优先于内置 raw.githubusercontent/jsDelivr 镜像）
   # tag-db:
   #   urls:

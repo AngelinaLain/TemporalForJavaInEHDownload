@@ -501,6 +501,10 @@ public class EhNetworkClient {
         IOException lastIoFailure = null;
         boolean sawBlockedProxy = false;
         int maxAttempts = Math.max(1, netConfig.getDownload().getMaxAttempts());
+        // 每次下载独立遍历账号，避免并发请求推进全局轮询指针后反复命中失效账号。
+        List<EhNetworkConfig.Cookies> accounts = cookieAccounts;
+        int first = accounts.isEmpty() ? 0 : Math.floorMod(cookieRoundRobin.getAndIncrement(), accounts.size());
+        int expired = 0;
 
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             long offset = Files.exists(partFile) ? Files.size(partFile) : 0;
@@ -516,9 +520,9 @@ public class EhNetworkClient {
             if (offset > 0 && metadata.validator() != null) {
                 builder.header("If-Range", metadata.validator());
             }
-            String cookie = pickCookie();
-            if (cookie != null) {
-                builder.header("Cookie", cookie);
+            if (!accounts.isEmpty()) {
+                var account = accounts.get((first + expired) % accounts.size());
+                builder.header("Cookie", account.getFullCookieString());
             }
 
             acquireRateLimitPermit(url);
@@ -560,8 +564,13 @@ public class EhNetworkClient {
                 if (isHtmlResponse(response)) {
                     String html = body.string();
                     if (html.contains("ipb_login_form") || html.contains("Please login to continue")) {
+                        if (++expired < accounts.size()) {
+                            // 换号不消耗网络重试次数，下一次仍从当前分片位置继续。
+                            attempt--;
+                            continue;
+                        }
                         throw ApplicationFailure.newNonRetryableFailure(
-                                "Cookie 已失效，需要人工更新", ErrorType.COOKIE_EXPIRED.getCode());
+                                "没有可用的登录 Cookie，请更新账号", ErrorType.COOKIE_EXPIRED.getCode());
                     }
                     if (html.contains("509 Bandwidth Limit Exceeded") || html.contains("You have exceeded your image viewing limits")) {
                         throw ApplicationFailure.newNonRetryableFailure(

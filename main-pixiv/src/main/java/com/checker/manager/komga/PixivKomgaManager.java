@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Pixiv 的 Komga 客户端，负责触发扫描、等待书目入库、确认合集归属与清理。
@@ -167,37 +168,102 @@ public class PixivKomgaManager {
      * @throws IOException 书目不属于目标库、缺少 Series ID、创建或查询合集失败时抛出
      */
     public synchronized String ensureCollectionMembership(String name, String bookId, String libraryId) throws IOException {
-        JsonNode book = mapper.readTree(execute(authorized(base + "/api/v1/books/" + bookId).get().build()));
-        if (!libraryId.equals(book.path("libraryId").asText()))
-            throw new IOException("该 Komga 书目不属于目标库");
-        String seriesId = book.path("seriesId").asText("");
-        if (seriesId.isBlank()) throw new IOException("Komga 书目缺少 Series ID");
+        return applyCollectionChanges(name, Set.of(seriesIdForBook(bookId, libraryId)), Map.of(), id -> {});
+    }
+
+    /** 每个合集至多写一次。远端写入或本地事务失败时，按相反顺序补偿本批次的修改。 */
+    public synchronized String applyCollectionChanges(String name, Set<String> additions,
+            Map<String, Set<String>> removals, Consumer<String> commit) throws IOException {
         String komgaName = "[Pixiv] " + name;
-        String id = findCollectionId(komgaName);
-        if (id.isBlank()) {
-            byte[] body = mapper.writeValueAsBytes(Map.of("name", komgaName, "ordered", false,
-                    "seriesIds", List.of(seriesId)));
-            try {
-                byte[] createdBody = execute(authorized(base + "/api/v1/collections")
-                        .post(RequestBody.create(body, MediaType.get("application/json"))).build());
-                JsonNode created = createdBody.length == 0 ? null : mapper.readTree(createdBody);
-                id = created == null ? "" : created.path("id").asText("");
-            } catch (IOException createFailure) {
-                id = findCollectionId(komgaName);
-                if (id.isBlank()) throw createFailure;
+        String target = findCollectionId(komgaName);
+        if (removals.containsKey(target)) throw new IOException("新旧 Komga 合集 ID 冲突");
+        List<CollectionChange> changes = new ArrayList<>();
+        if (!target.isBlank()) {
+            var before = readSeries(target);
+            var after = new LinkedHashSet<>(before);
+            if (after.addAll(additions)) changes.add(new CollectionChange(target, before, after));
+        }
+        for (var entry : removals.entrySet()) {
+            var before = readSeries(entry.getKey());
+            var after = new LinkedHashSet<>(before);
+            if (after.removeAll(entry.getValue())) changes.add(new CollectionChange(entry.getKey(), before, after));
+        }
+
+        List<CollectionChange> attempted = new ArrayList<>();
+        try {
+            if (target.isBlank()) {
+                byte[] body = mapper.writeValueAsBytes(Map.of("name", komgaName, "ordered", false,
+                        "seriesIds", additions));
+                boolean created = false;
+                try {
+                    byte[] result = execute(authorized(base + "/api/v1/collections")
+                            .post(RequestBody.create(body, MediaType.get("application/json"))).build());
+                    created = true;
+                    target = result.length == 0 ? "" : mapper.readTree(result).path("id").asText("");
+                } catch (IOException createFailure) {
+                    // 并发创建或响应丢失时按精确名称查回，不把归属不明的合集当作可删除的新建项。
+                    target = findCollectionId(komgaName);
+                    if (target.isBlank()) throw createFailure;
+                }
+                if (target.isBlank()) target = findCollectionId(komgaName);
+                if (target.isBlank()) throw new IOException("Komga 未返回新建合集的 ID，请核对合集");
+                if (removals.containsKey(target)) throw new IOException("新旧 Komga 合集 ID 冲突");
+                if (created) attempted.add(new CollectionChange(target, null, additions));
+                var actual = readSeries(target);
+                var after = new LinkedHashSet<>(actual);
+                if (after.addAll(additions)) changes.add(0, new CollectionChange(target, actual, after));
             }
-            if (id.isBlank()) id = findCollectionId(komgaName);
+            for (CollectionChange change : changes) {
+                // 请求超时也可能已经写入，补偿时重新检查实际状态。
+                attempted.add(change);
+                writeSeries(change.id(), change.after());
+            }
+            commit.accept(target);
+            return target;
+        } catch (IOException | RuntimeException failure) {
+            List<String> unresolved = new ArrayList<>();
+            for (int i = attempted.size() - 1; i >= 0; i--) {
+                CollectionChange change = attempted.get(i);
+                try {
+                    var actual = readSeries(change.id());
+                    if (actual.equals(change.before())) continue;
+                    if (!actual.equals(change.after())) {
+                        unresolved.add(change.id());
+                        continue;
+                    }
+                    if (change.before() == null) deleteCollection(change.id());
+                    else writeSeries(change.id(), change.before());
+                } catch (IOException | RuntimeException rollback) {
+                    failure.addSuppressed(rollback);
+                    unresolved.add(change.id());
+                }
+            }
+            if (!unresolved.isEmpty())
+                throw new CollectionRecoveryException(unresolved, failure);
+            throw failure;
         }
-        if (id.isBlank()) throw new IOException("Komga 未返回新建合集的 ID");
+    }
+
+    public static class CollectionRecoveryException extends IOException {
+        CollectionRecoveryException(List<String> ids, Throwable cause) {
+            super("Komga 合集未能完全恢复，请核对合集 ID " + ids, cause);
+        }
+    }
+
+    private record CollectionChange(String id, Set<String> before, Set<String> after) { }
+
+    private Set<String> readSeries(String id) throws IOException {
         JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + id).get().build()));
-        LinkedHashSet<String> seriesIds = new LinkedHashSet<>();
-        for (JsonNode existing : details.path("seriesIds")) seriesIds.add(existing.asText());
-        if (seriesIds.add(seriesId)) {
-            byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", new ArrayList<>(seriesIds)));
-            execute(authorized(base + "/api/v1/collections/" + id)
-                    .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
-        }
-        return id;
+        if (!details.path("seriesIds").isArray()) throw new IOException("Komga 合集缺少系列列表");
+        Set<String> series = new LinkedHashSet<>();
+        for (JsonNode item : details.path("seriesIds")) series.add(item.asText());
+        return series;
+    }
+
+    private void writeSeries(String id, Set<String> series) throws IOException {
+        byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", series));
+        execute(authorized(base + "/api/v1/collections/" + id)
+                .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
     }
 
     /** Read a book's Komga series after confirming that it belongs to the Pixiv library. */
@@ -213,13 +279,8 @@ public class PixivKomgaManager {
     /** Remove only series that have no books left in the old Pixiv category. */
     public synchronized void removeCollectionSeries(String collectionId, Set<String> seriesToRemove) throws IOException {
         if (collectionId == null || collectionId.isBlank() || seriesToRemove.isEmpty()) return;
-        JsonNode details = mapper.readTree(execute(authorized(base + "/api/v1/collections/" + collectionId).get().build()));
-        LinkedHashSet<String> remaining = new LinkedHashSet<>();
-        for (JsonNode series : details.path("seriesIds")) remaining.add(series.asText());
-        if (!remaining.removeAll(seriesToRemove)) return;
-        byte[] body = mapper.writeValueAsBytes(Map.of("seriesIds", new ArrayList<>(remaining)));
-        execute(authorized(base + "/api/v1/collections/" + collectionId)
-                .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
+        Set<String> remaining = readSeries(collectionId);
+        if (remaining.removeAll(seriesToRemove)) writeSeries(collectionId, remaining);
     }
 
     /**

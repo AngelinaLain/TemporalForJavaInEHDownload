@@ -55,12 +55,15 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
         if (novelId <= 0) throw ApplicationFailure.newNonRetryableFailure("作品 ID 非法", "InvalidRequest");
         boolean split = "SPLIT".equals(seriesImportMode);
         if (split && seriesId == null) throw ApplicationFailure.newNonRetryableFailure("SPLIT 模式必须指定系列", "InvalidRequest");
-        List<String> mergedPaths = split ? local.mergedSeriesPaths(seriesId) : List.of();
-        local.fetching(novelId);
+        boolean guardedSplit = split && Workflow.getVersion("pixiv-split-coverage", Workflow.DEFAULT_VERSION, 1) == 1;
+        List<String> legacyPaths = split && !guardedSplit ? local.mergedSeriesPaths(seriesId) : List.of();
+        boolean recording = !guardedSplit;
+        if (recording) local.fetching(novelId);
         List<PixivCrawlActivity.Novel> novels = new ArrayList<>();
         Set<Long> importedIds = new HashSet<>();
         boolean allChaptersImported = false;
         try {
+            List<PixivLocalActivity.MergedChapter> previous = guardedSplit ? local.mergedChapters(seriesId) : List.of();
             String seriesTitle = null;
             if (seriesId == null) {
                 PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(new PixivCrawlActivity.NovelRequest(novelId, token)));
@@ -69,31 +72,48 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             } else {
                 int chapterLimit = local.maxSeriesChapters();
                 Set<Long> seen = new HashSet<>();
+                int expected = 0;
                 Integer order = null;
                 do {
                     Integer cursor = order;
                     PixivCrawlActivity.SeriesResult page = withAccount(token ->
                             crawl.fetchSeries(new PixivCrawlActivity.SeriesRequest(seriesId, cursor, token)));
-                    if (page == null || page.chapters() == null) throw new IllegalStateException("系列分页结果为空");
+                    if (page == null || page.chapters() == null) throw incompleteSeries();
+                    if (guardedSplit) {
+                        if (page.seriesId() != seriesId || (expected > 0 && page.totalNovels() > 0
+                                && expected != page.totalNovels())) throw incompleteSeries();
+                        if (page.totalNovels() > 0) expected = page.totalNovels();
+                    }
                     seriesTitle = page.seriesTitle();
                     for (PixivCrawlActivity.Chapter chapter : page.chapters()) {
                         if (!seen.add(chapter.novelId())) continue;
-                        if (seen.size() > chapterLimit) throw new IllegalStateException("系列章节数超出上限");
+                        if (seen.size() > chapterLimit)
+                            throw ApplicationFailure.newNonRetryableFailure("系列章节数超出上限", "SeriesTooLarge");
                         PixivCrawlActivity.Novel novel = withAccount(token -> crawl.fetchNovel(
                                 new PixivCrawlActivity.NovelRequest(chapter.novelId(), token)));
-                        if (novel == null || novel.content() == null) throw new IllegalStateException("系列章节正文为空");
+                        if (novel == null || novel.content() == null) throw incompleteSeries();
+                        if (guardedSplit && (novel.novelId() != chapter.novelId() || novel.content().isBlank()))
+                            throw incompleteSeries();
                         novel = new PixivCrawlActivity.Novel(novel.novelId(), novel.title(), novel.authorId(),
                                 novel.authorName(), novel.tags(), novel.caption(), seriesId,
                                 chapter.seriesOrder(), novel.content(), novel.coverUrl(), novel.embeddedImages());
                         novels.add(novel);
-                        local.saveNovel(novel, seriesTitle);
+                        if (!guardedSplit) local.saveNovel(novel, seriesTitle);
                     }
                     if (!page.hasNext()) break;
-                    if (page.nextLastOrder() == null || page.nextLastOrder().equals(order)) {
-                        throw new IllegalStateException("系列分页游标未推进");
-                    }
+                    if (page.nextLastOrder() == null || page.nextLastOrder().equals(order)
+                            || (guardedSplit && order != null && page.nextLastOrder() < order))
+                        throw incompleteSeries();
                     order = page.nextLastOrder();
                 } while (true);
+                if (guardedSplit) {
+                    if (seen.isEmpty() || (expected > 0 && expected != seen.size())
+                            || (expected == 0 && !previous.isEmpty())
+                            || previous.stream().anyMatch(old -> !seen.contains(old.novelId())))
+                        throw incompleteSeries();
+                    recording = true;
+                    local.fetching(novelId);
+                }
                 novels.sort(Comparator.comparing(PixivCrawlActivity.Novel::seriesOrder,
                         Comparator.nullsLast(Comparator.naturalOrder())));
             }
@@ -103,7 +123,12 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                 local.packaging(novels);
                 List<com.checker.manager.archive.PixivArchiveManager.Result> results =
                         archive.archiveSplit(novels, seriesTitle, collectionId);
-                if (results.size() != novels.size()) throw new IllegalStateException("Komga 拆分结果不完整");
+                if (results == null || results.size() != novels.size() || (guardedSplit &&
+                        (results.stream().anyMatch(r -> r == null || r.bookId() == null || r.bookId().isBlank()
+                                || r.path() == null || r.path().isBlank())
+                        || results.stream().map(r -> r.bookId()).distinct().count() != novels.size()
+                        || results.stream().map(r -> r.path()).distinct().count() != novels.size())))
+                    throw ApplicationFailure.newNonRetryableFailure("Komga 拆分结果不完整", "IncompleteSplit");
                 String firstPath = null;
                 for (int index = 0; index < novels.size(); index++) {
                     PixivCrawlActivity.Novel chapter = novels.get(index);
@@ -115,9 +140,12 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                     if (firstPath == null) firstPath = result.path();
                 }
                 allChaptersImported = true;
-                // Every chapter is confirmed in Komga before the old combined EPUB is removed.
-                for (String mergedPath : mergedPaths) archive.removeMergedSeries(seriesId, mergedPath);
-                archive.removeMergedSeries(seriesId, firstPath);
+                // 新流程只清理已核对章节的确切路径。旧历史仍需重放原有的 Activity 调用。
+                List<String> paths = guardedSplit
+                        ? previous.stream().map(PixivLocalActivity.MergedChapter::path).distinct().toList()
+                        : legacyPaths;
+                for (String path : paths) archive.removeMergedSeries(seriesId, path);
+                if (!guardedSplit) archive.removeMergedSeries(seriesId, firstPath);
                 return firstPath;
             }
             local.packaging(novels);
@@ -133,12 +161,17 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                     e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             if (!allChaptersImported) {
                 if (seriesId != null) local.failedSeries(seriesId);
+                if (!recording) throw e;
                 if (!importedIds.contains(novelId)) local.failed(novelId, message);
                 for (PixivCrawlActivity.Novel novel : novels)
                     if (novel.novelId() != novelId && !importedIds.contains(novel.novelId())) local.failed(novel.novelId(), message);
             }
             throw e;
         }
+    }
+
+    private static ApplicationFailure incompleteSeries() {
+        return ApplicationFailure.newNonRetryableFailure("系列章节不完整，保留旧合并本", "IncompleteSeries");
     }
 
     /**

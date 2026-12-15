@@ -215,20 +215,22 @@ Pixiv 使用独立的 Komga Library（`PIXIV_KOMGA_LIBRARY_ID`），扫描确认
 - 目录：系列作品为 `作者/系列标题/`，单篇为 `作者/`；若指定了小说合集，则前置 `Collections/{合集名}/`。
 - 写入顺序：本地挂载（`PIXIV_ARCHIVE_MOUNT_PATH`）→ SMB/CIFS（`SMB_HOST` + `SMB_SHARE`）→ SFTP（`PIXIV_SFTP_*`）。挂载与 SMB 都不配置时必须提供 SFTP。
 - 系列归档策略由 `PIXIV_KOMGA_SERIES_STRATEGY` 控制，目前仅支持 `BY_AUTHOR_OR_SERIES`。单部系列默认最多 500 章（`PIXIV_MAX_SERIES_CHAPTERS`），超出时工作流直接失败，避免误拉超长连载。
-- 从「合并」改为「拆分」时，工作流会在逐章确认后删除旧的合并 EPUB，并同步清理 Komga 中对应记录。
+- 从「合并」改为「拆分」时，工作流会核对 Pixiv 报告的章节总数和旧合并本记录的章节 ID。数据不完整或无法核实总数时保留旧合并本。全部分卷在 Komga 确认入库后，只清理已核实且不再被引用的合并文件。
 
 ### Komga 书库与合集
 
 - 必须为 Pixiv 单独创建 Komga Library，并把 `PIXIV_KOMGA_LIBRARY_ID` 指向它；复用 EH 画廊库会导致扫描匹配混乱。
 - 保存作品后触发 `POST /api/v1/libraries/{id}/scan` 并轮询确认；确认到 BookID 后写入标题与作者（`authorsLock=true`）。
 - 指定 `collectionId` 时，书会被加入名称带 `[Pixiv]` 前缀的 Komga 合集；合集改名或删除会同步到 Komga。成员只允许同一 Pixiv 库内的书。
+- 批量加入或移动前会先校验整批书目。同步或本地提交失败时，系统会尝试恢复已经修改的 Komga 合集。若远端状态已被其他操作更改或无法恢复，页面会提示需要核对的合集 ID。
 
 ### 订阅
 
 - 订阅分两类：`SEARCH`（关键词/标签/作者条件）与 `SERIES`（指定 `seriesId` 追更）。
 - 轮询间隔 15–10080 分钟（默认 60），每轮最多 1–10 页（默认 3）；首轮可选择只收之后发布的新作（`NEW_ONLY`，默认）或补收当前可见作品（`CURRENT`）。
 - `SEARCH` 订阅按 `date_desc` 逐页扫描，直到达到页数上限或列表末尾，已收集过的作品会被去重；`SERIES` 订阅按 `lastOrder` 增量拉取，必要时补查历史章节。
-- 开启「自动导入」后，发现的新作品会立即启动导入；仅收集不导入时仍会记录作品与状态，后续可在「Pixiv 小说入库」中手动导入。
+- 开启「自动导入」后，搜索订阅将新作品记为 `PENDING`，每轮最多领取 200 条待处理或失败记录。启动失败的作品即使已经离开搜索页，也会在后续轮询重试。`NEW_ONLY` 首轮仅记录的历史作品不会加入补收队列。
+- 清空订阅的「存入合集」后，后续作品会使用默认书库。
 - 修改系列导入模式（合并/拆分）且开启自动导入时，会为已导入系列重新启动一次工作流以重建归档格式。
 
 ### 账号池
@@ -254,7 +256,8 @@ Pixiv 使用独立的 Komga Library（`PIXIV_KOMGA_LIBRARY_ID`），扫描确认
 | 共用 HTTP 代理 | `GET/PUT /api/pixiv/proxy-settings` | 仅 `http://host:port`；用户名/密码单独加密保存 |
 
 - Pixiv 速率存 Redis 哈希 `pixiv:traffic:settings:v1`，Python Worker 每 2 秒刷新一次，账号登录、检索、小说详情与嵌入图片元数据共用同一额度。
-- EH 速率存 Redis 哈希 `eh:traffic:settings:v1`，由 Resilience4j 令牌桶执行；EH 网页、API、图片下载与 Worker 共用额度，未保存时取 `eh-config.rate-limit` 默认值（60 次 / 60 秒、等待 120 秒、冷却 300 秒）。
+- EH 主服务与抓取 Worker 从同一个 Redis 哈希 `eh:traffic:settings:v1` 读取参数，各进程独立限流。未保存时取 `eh-config.rate-limit` 默认值（60 次 / 60 秒、等待 120 秒、冷却 300 秒）。
+- EH 服务与 Worker 应使用同一 `REDIS_HOST`、`REDIS_DB` 和 `AI_CONFIG_MASTER_KEY`。若爬虫需要通过不同主机名访问同一 Redis，可单独设置 `EH_REDIS_HOST`。本地下载遇到登录页会轮换到下一个账号，保留下载断点，所有账号失效才报告凭据错误。
 - 代理存 Redis 键 `pixiv:proxy:settings:v1`，EH 与 Pixiv（Java 封面下载和 Python 抓取）共用。密码用 `AI_CONFIG_MASTER_KEY` 加密，接口只返回 `passwordConfigured`。
 - 代理优先级：Redis 中保存的值 > 环境变量 `PIXIV_PROXY` / `PIXIV_PROXY_USERNAME` / `PIXIV_PROXY_PASSWORD` > 旧版 `PROXY_*`。前端保存带账号密码的完整代理地址时，会把凭据拆分后分别存储，地址中不再保留 userinfo。
 - 不要在容器上设置 `HTTP_PROXY` / `HTTPS_PROXY` 全局代理，否则 RSSHub、内部调用等不经过该页面的流量也会被劫持。
@@ -406,6 +409,8 @@ MySQL、Temporal 和 Nacos 目前由外部环境提供，不在 `docker-compose.
 mvn clean test
 mvn clean package -DskipTests
 ```
+
+可选集成测试使用独立的临时 MySQL 8 数据库。为 Pixiv 设置 `PIXIV_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:端口/pixiv_test` 和 `PIXIV_TEST_DB_PASSWORD`，为 RSS 设置 `RSS_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:端口/rss_test` 和 `RSS_TEST_DB_PASSWORD`。测试使用 root 运行迁移，RSS 测试还会清空测试表，请勿指向业务库。设置 `AI_MODEL_TEST_DIR` 为本地 ONNX 模型目录的绝对路径可启用模型兼容性测试。
 
 前端：
 

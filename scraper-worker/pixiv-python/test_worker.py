@@ -48,6 +48,15 @@ class FakeApi:
 
 
 class WorkerTest(unittest.TestCase):
+    def test_series_page_length_is_not_a_verified_total(self):
+        page = Obj(novel_series_detail=Obj(title="S"), novels=[Obj(id=42, title="chapter")])
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), \
+                patch.object(worker, "call", return_value=page):
+            request = {"series_id": 99, "refresh_token": "one"}
+            self.assertEqual(0, worker.fetch_pixiv_series(request)["total_novels"])
+            page.novel_series_detail.content_count = 2
+            self.assertEqual(2, worker.fetch_pixiv_series(request)["total_novels"])
+
     def test_clients_are_cached_per_token_and_proxy_is_only_on_api(self):
         FakeApi.instances.clear()
         manager = worker.PixivClientManager("http://10.10.10.32:7893", FakeApi)

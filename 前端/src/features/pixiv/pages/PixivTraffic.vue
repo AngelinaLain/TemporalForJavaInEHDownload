@@ -48,7 +48,7 @@
         <el-form-item label="启用限速"><el-switch v-model="ehForm.enabled" /></el-form-item>
         <el-form-item label="周期内最多请求数">
           <el-input-number v-model="ehForm.limitForPeriod" :min="1" :max="6000" :step="1" />
-          <div class="hint">EH 网页、API 和图片下载共用此请求额度。</div>
+          <div class="hint">EH 主服务和抓取 Worker 各自按此额度限流，各进程内的网页、API 和下载请求共享额度。</div>
         </el-form-item>
         <el-form-item label="刷新周期（秒）"><el-input-number v-model="ehForm.refreshPeriodSeconds" :min="1" :max="3600" :step="1" /></el-form-item>
         <el-form-item label="排队等待（秒）"><el-input-number v-model="ehForm.timeoutSeconds" :min="1" :max="3600" :step="1" /></el-form-item>

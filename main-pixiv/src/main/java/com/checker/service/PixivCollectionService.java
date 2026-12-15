@@ -110,7 +110,7 @@ public class PixivCollectionService {
      * @throws IllegalArgumentException 作品数量或 ID 非法、作品已在其它收藏夹、作品尚未导入时抛出
      * @throws IOException             同步 Komga 收藏失败时抛出
      */
-    public void addBooks(long id, List<Long> novelIds) throws IOException {
+    public synchronized void addBooks(long id, List<Long> novelIds) throws IOException {
         PixivCollection collection = collections.get(id);
         if (novelIds == null || novelIds.isEmpty() || novelIds.size() > 100)
             throw new IllegalArgumentException("请选择 1–100 本作品");
@@ -129,14 +129,11 @@ public class PixivCollectionService {
                 throw new IllegalArgumentException("作品尚未导入：" + novelId);
             selected.put(novelId, novel);
         }
-        for (PixivNovel novel : selected.values()) {
-            String komgaId = komga.ensureCollectionMembership(collection.getName(), novel.getKomgaBookId(), libraryId);
-            collections.addExisting(id, novel, komgaId);
-        }
+        syncMemberships(id, collection, selected, Map.of(), Set.of());
     }
 
     /** Move up to 100 imported novels into one category, updating Komga and local membership. */
-    public void moveBooks(long id, List<Long> novelIds) throws IOException {
+    public synchronized void moveBooks(long id, List<Long> novelIds) throws IOException {
         PixivCollection target = collections.get(id);
         if (novelIds == null || novelIds.isEmpty() || novelIds.size() > 100 ||
                 novelIds.stream().anyMatch(novelId -> novelId == null || novelId <= 0))
@@ -157,15 +154,18 @@ public class PixivCollectionService {
         if (previousIds.isEmpty() && uniqueIds.stream().allMatch(novelId ->
                 memberships.getOrDefault(novelId, List.of()).contains(id))) return;
 
-        String targetKomgaId = null;
-        for (String bookId : selected.values().stream().map(PixivNovel::getKomgaBookId).distinct().toList()) {
-            String currentId = komga.ensureCollectionMembership(target.getName(), bookId, libraryId);
-            if (targetKomgaId != null && !targetKomgaId.equals(currentId))
-                throw new IOException("目标 Komga 合集 ID 不一致");
-            targetKomgaId = currentId;
-        }
+        syncMemberships(id, target, selected, memberships, previousIds);
+    }
 
+    private void syncMemberships(long id, PixivCollection target, Map<Long, PixivNovel> selected,
+                                 Map<Long, List<Long>> memberships, Set<Long> previousIds) throws IOException {
+        // 先校验整个批次及旧合集剩余书目，全部成功后才向 Komga 写入。
         Map<String, String> seriesCache = new HashMap<>();
+        Set<String> additions = new LinkedHashSet<>();
+        for (PixivNovel novel : selected.values())
+            additions.add(seriesId(novel.getKomgaBookId(), seriesCache));
+        Map<String, Set<String>> removals = new LinkedHashMap<>();
+        List<Long> uniqueIds = List.copyOf(selected.keySet());
         for (Long previousId : previousIds) {
             PixivCollection previous = collections.get(previousId);
             if (previous.getKomgaCollectionId() == null) continue;
@@ -178,9 +178,10 @@ public class PixivCollectionService {
                     movedSeries.add(seriesId(entry.getValue().getKomgaBookId(), seriesCache));
             }
             movedSeries.removeAll(remainingSeries);
-            komga.removeCollectionSeries(previous.getKomgaCollectionId(), movedSeries);
+            if (!movedSeries.isEmpty()) removals.put(previous.getKomgaCollectionId(), movedSeries);
         }
-        collections.replaceMemberships(id, selected, targetKomgaId, previousIds);
+        komga.applyCollectionChanges(target.getName(), additions, removals,
+                komgaId -> collections.replaceMemberships(id, selected, komgaId, previousIds));
     }
 
     private String seriesId(String bookId, Map<String, String> cache) throws IOException {

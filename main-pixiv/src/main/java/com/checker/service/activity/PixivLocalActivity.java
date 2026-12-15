@@ -86,6 +86,9 @@ public interface PixivLocalActivity {
      * @return 归档路径列表
      */
     @ActivityMethod List<String> mergedSeriesPaths(long seriesId);
+
+    record MergedChapter(long novelId, String path) { }
+    @ActivityMethod List<MergedChapter> mergedChapters(long seriesId);
     /**
      * 按章节拆分打包并归档到 Komga。
      *

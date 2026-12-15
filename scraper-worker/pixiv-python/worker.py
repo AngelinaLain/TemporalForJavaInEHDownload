@@ -301,7 +301,7 @@ def fetch_pixiv_series(request: dict[str, Any]) -> dict[str, Any]:
     next_page = next_query(field(result, "next_url"))
     next_order = integer(next_page.get("last_order"))
     return {"series_id": series_id, "series_title": field(detail, "title", ""),
-            "total_novels": integer(field(detail, "content_count"), len(chapters)),
+            "total_novels": integer(field(detail, "content_count"), 0),
             "has_next": next_order is not None, "next_last_order": next_order, "chapters": chapters}
 
 

@@ -7,7 +7,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -16,7 +15,6 @@ import java.util.Map;
 
 /** Keeps EH's live client in sync with the shared Pixiv proxy and saved EH rate limits. */
 @Slf4j
-@Service
 public class EhTrafficSettingsService {
     private static final String RATE_KEY = "eh:traffic:settings:v1";
     private static final String PROXY_KEY = "pixiv:proxy:settings:v1";

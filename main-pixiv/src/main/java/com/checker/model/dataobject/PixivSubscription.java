@@ -1,5 +1,7 @@
 package com.checker.model.dataobject;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -29,7 +31,9 @@ public class PixivSubscription {
     /** 搜索目标类型。 */
     private String searchTarget;
     /** 绑定的系列 ID，可为空。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long seriesId;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String seriesTitle;
     /** 轮询间隔（分钟）。 */
     private Integer intervalMinutes;
@@ -45,6 +49,7 @@ public class PixivSubscription {
     /** 首次扫描是否已完成。 */
     private Boolean initialScanDone;
     /** 目标收藏夹主键，可为空。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long collectionId;
     /** 下次轮询时间。 */
     private LocalDateTime nextPollAt;

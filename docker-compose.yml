@@ -19,7 +19,7 @@ services:
       DOWNLOAD_TEMP_DIR: ${DOWNLOAD_TEMP_DIR:-/data/download-cache}
       RSS_ENABLED: ${RSS_ENABLED:-true}
       RSS_HUB_URL: http://rsshub:1200
-      REDIS_HOST: redis
+      REDIS_HOST: ${REDIS_HOST:-redis}
     volumes:
       - download-cache:/data/download-cache
     networks:
@@ -70,6 +70,8 @@ services:
         SERVICE_PORT: 8081
     container_name: eh-scraper-worker
     restart: unless-stopped
+    environment:
+      REDIS_HOST: ${REDIS_HOST:-redis}
     ports:
       - "8081:8081"
     env_file:
@@ -112,7 +114,7 @@ services:
       - path: .env
         format: raw
     environment:
-      REDIS_HOST: redis
+      REDIS_HOST: ${REDIS_HOST:-redis}
     volumes:
       - download-cache:/data/download-cache
     networks:
@@ -129,7 +131,7 @@ services:
       TEMPORAL_PORT: ${TEMPORAL_PORT:-7233}
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       AI_CONFIG_MASTER_KEY: ${AI_CONFIG_MASTER_KEY:?Set the shared AI_CONFIG_MASTER_KEY in .env}
-      REDIS_HOST: redis
+      REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

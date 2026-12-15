@@ -16,7 +16,7 @@ public class PixivSubscriptionItem {
     /** 所属系列 ID，可为空。 */
     private Long seriesId;
     private String title;
-    /** 导入状态，取值 DISCOVERED、IMPORTING、IMPORTED、FAILED。 */
+    /** 导入状态，取值 DISCOVERED、PENDING、IMPORTING、IMPORTED、FAILED。 */
     private String status;
     /** 首次发现时间。 */
     private LocalDateTime discoveredAt;

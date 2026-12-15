@@ -50,16 +50,16 @@ eh-config:
     parallelism: ${VISUAL_FINGERPRINT_PARALLELISM:0}
   # Cookie 信息
   cookies:
-    member-id: ${EH_MEMBER_ID}
-    pass-hash: ${EH_PASS_HASH}
-    sk: ${EH_SK}
-    star: ${EH_STAR}
+    member-id: ${EH_MEMBER_ID:}
+    pass-hash: ${EH_PASS_HASH:}
+    sk: ${EH_SK:}
+    star: ${EH_STAR:}
   # 代理信息
   proxy:
-    host: ${PROXY_HOST}
+    host: ${PROXY_HOST:}
     port: ${PROXY_PORT:}
-    username: ${PROXY_USERNAME}
-    password: ${PROXY_PASSWORD}
+    username: ${PROXY_USERNAME:}
+    password: ${PROXY_PASSWORD:}
     type: "http"
   synology:
     url: ${SYNOLOGY_URL}

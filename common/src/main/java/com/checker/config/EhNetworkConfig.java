@@ -47,19 +47,40 @@ public class EhNetworkConfig {
         public String getFullCookieString() {
             StringBuilder value = new StringBuilder("ipb_member_id=").append(memberId)
                     .append("; ipb_pass_hash=").append(passHash).append(';');
-            if (sk != null && !sk.isBlank()) value.append(" sk=").append(sk).append(';');
-            if (star != null && !star.isBlank()) value.append(" star=").append(star).append(';');
+            if (hasValue(sk)) value.append(" sk=").append(sk).append(';');
+            if (hasValue(star)) value.append(" star=").append(star).append(';');
             return value.toString();
         }
 
         /**
-         * 检查该账号或代理是否具备参与请求所需的基本配置。
+         * 检查账号的必要字段，sk 和 star 可选。
          *
-         * @return member_id、pass_hash、sk 和 star 均非空时为 {@code true}
+         * @return member_id 和 pass_hash 均有效时为 {@code true}
          */
         public boolean isConfigured() {
-            return memberId != null && !memberId.isBlank()
-                    && passHash != null && !passHash.isBlank();
+            return hasValue(memberId) && hasValue(passHash);
+        }
+
+        /** 兼容已持久化的旧账号，未解析的环境变量不能进入轮询池。 */
+        public static Cookies fromHeader(String header) {
+            Cookies cookies = new Cookies();
+            if (header == null) return cookies;
+            for (String entry : header.split(";")) {
+                String[] pair = entry.trim().split("=", 2);
+                if (pair.length != 2) continue;
+                switch (pair[0]) {
+                    case "ipb_member_id" -> cookies.setMemberId(pair[1]);
+                    case "ipb_pass_hash" -> cookies.setPassHash(pair[1]);
+                    case "sk" -> cookies.setSk(pair[1]);
+                    case "star" -> cookies.setStar(pair[1]);
+                    default -> { }
+                }
+            }
+            return cookies;
+        }
+
+        private static boolean hasValue(String value) {
+            return value != null && !value.isBlank() && !value.contains("${");
         }
     }
 

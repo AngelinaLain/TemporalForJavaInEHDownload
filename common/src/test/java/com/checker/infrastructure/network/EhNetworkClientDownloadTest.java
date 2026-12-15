@@ -16,12 +16,14 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EhNetworkClientDownloadTest {
 
@@ -46,6 +48,55 @@ class EhNetworkClientDownloadTest {
     @AfterEach
     void tearDown() {
         if (server != null) server.stop(0);
+    }
+
+    private void configureAccounts() {
+        var config = (EhNetworkConfig) ReflectionTestUtils.getField(client, "netConfig");
+        config.getDownload().setMaxAttempts(1);
+        client.applyCookieAccounts(List.of("first", "second").stream().map(id -> {
+            var account = new EhNetworkConfig.Cookies();
+            account.setMemberId(id);
+            account.setPassHash("demo");
+            return account;
+        }).toList());
+    }
+
+    @Test
+    void switchesExpiredAccountWithoutLosingRangeOrSpendingIoRetry() throws Exception {
+        configureAccounts();
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        server.createContext("/switch", exchange -> {
+            boolean first = exchange.getRequestHeaders().getFirst("Cookie").contains("id=first;");
+            calls.add((first ? "first:" : "second:") + exchange.getRequestHeaders().getFirst("Range"));
+            if (first) {
+                exchange.getResponseHeaders().set("Content-Type", "text/html");
+                send(exchange, 200, "Please login to continue".getBytes(StandardCharsets.UTF_8));
+            } else {
+                exchange.getResponseHeaders().set("Content-Range", "bytes 3-5/6");
+                send(exchange, 206, "def".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        Files.writeString(tempDir.resolve("a.zip.part"), "abc");
+        Path target = tempDir.resolve("a.zip");
+        assertEquals(6, client.downloadWithResume(url("/switch"), target));
+        assertEquals("abcdef", Files.readString(target));
+        assertEquals(List.of("first:bytes=3-", "second:bytes=3-"), calls);
+    }
+
+    @Test
+    void stopsAfterEveryAccountExpired() {
+        configureAccounts();
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/login", exchange -> {
+            requests.incrementAndGet();
+            exchange.getResponseHeaders().set("Content-Type", "text/html");
+            send(exchange, 200, "ipb_login_form".getBytes(StandardCharsets.UTF_8));
+        });
+        var failure = assertThrows(ApplicationFailure.class,
+                () -> client.downloadWithResume(url("/login"), tempDir.resolve("a.zip")));
+        assertEquals(ErrorType.COOKIE_EXPIRED.getCode(), failure.getType());
+        assertTrue(failure.isNonRetryable());
+        assertEquals(2, requests.get());
     }
 
     @Test

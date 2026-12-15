@@ -1,5 +1,7 @@
 package com.checker;
 
+import com.checker.service.network.EhTrafficSettingsService;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -9,6 +11,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @SpringBootApplication
 @EnableScheduling
+@Import(EhTrafficSettingsService.class)
 public class ScraperWorkerApplication {
 
     /** 启动应用并注册抓取任务的处理方法。 */

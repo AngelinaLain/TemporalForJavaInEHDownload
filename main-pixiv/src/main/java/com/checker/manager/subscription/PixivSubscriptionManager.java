@@ -95,7 +95,8 @@ public class PixivSubscriptionManager {
         try { value.setTags(json.writeValueAsString(tags)); }
         catch (JsonProcessingException e) { throw new IllegalArgumentException("标签内容非法", e); }
         value.setAuthorId(authorId); value.setAuthorName(authorName); value.setSearchTarget(target);
-        value.setSeriesId(request.seriesId()); value.setSeriesTitle(request.seriesTitle());
+        value.setSeriesId("SERIES".equals(scope) ? request.seriesId() : null);
+        value.setSeriesTitle("SERIES".equals(scope) ? request.seriesTitle() : null);
         value.setIntervalMinutes(interval); value.setMaxPages(pages);
         value.setEnabled(request.enabled() == null || request.enabled());
         value.setAutoImport(request.autoImport() == null || request.autoImport());
@@ -159,6 +160,18 @@ public class PixivSubscriptionManager {
     public int discover(long id, long novelId, Long seriesId, String title) {
         return items.insertIfAbsent(id, novelId, seriesId, title == null ? "" : title);
     }
+    public boolean enqueue(long id, long novelId, Long seriesId, String title) {
+        return items.enqueue(id, novelId, seriesId, title == null ? "" : title) > 0;
+    }
+
+    public List<Long> pendingSearch(long id, boolean includeCurrent) {
+        return items.pendingSearch(id, includeCurrent);
+    }
+
+    public boolean claimImport(long id, long novelId) { return items.claimImport(id, novelId) > 0; }
+
+    public void launchFailed(long id, long novelId) { items.launchFailed(id, novelId); }
+
     /**
      * 更新订阅作品的处理状态。
      *

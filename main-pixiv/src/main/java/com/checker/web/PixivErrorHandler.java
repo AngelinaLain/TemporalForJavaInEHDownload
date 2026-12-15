@@ -1,6 +1,7 @@
 package com.checker.web;
 
 import com.checker.shared.Result;
+import com.checker.manager.komga.PixivKomgaManager.CollectionRecoveryException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -12,6 +13,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  */
 @RestControllerAdvice
 public class PixivErrorHandler {
+    @ExceptionHandler(CollectionRecoveryException.class)
+    public Result<Void> collectionRecovery(CollectionRecoveryException exception) {
+        return Result.error(503, exception.getMessage());
+    }
+
     /**
      * 处理参数非法类异常，返回 400。
      *

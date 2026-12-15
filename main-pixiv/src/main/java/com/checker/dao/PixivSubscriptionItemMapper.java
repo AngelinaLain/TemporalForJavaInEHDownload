@@ -28,6 +28,26 @@ public interface PixivSubscriptionItemMapper {
     int insertIfAbsent(@Param("subscriptionId") long subscriptionId, @Param("novelId") long novelId,
                        @Param("seriesId") Long seriesId, @Param("title") String title);
 
+    /** 发现和加入导入队列在同一条 SQL 中完成，重复发现不覆盖已有状态。 */
+    @Insert("INSERT IGNORE INTO pixiv_subscription_items(subscription_id,novel_id,series_id,title,status) " +
+            "VALUES(#{subscriptionId},#{novelId},#{seriesId},#{title},'PENDING')")
+    int enqueue(@Param("subscriptionId") long subscriptionId, @Param("novelId") long novelId,
+                @Param("seriesId") Long seriesId, @Param("title") String title);
+
+    // 旧版本 CURRENT 模式启动失败会留下 DISCOVERED。NEW_ONLY 的首轮基线不能补收。
+    @Select("SELECT novel_id FROM pixiv_subscription_items WHERE subscription_id=#{id} AND " +
+            "(status IN ('PENDING','FAILED') OR (#{includeCurrent} AND status='DISCOVERED')) " +
+            "ORDER BY updated_at,novel_id LIMIT 200")
+    List<Long> pendingSearch(@Param("id") long id, @Param("includeCurrent") boolean includeCurrent);
+
+    @Update("UPDATE pixiv_subscription_items SET status='IMPORTING' WHERE subscription_id=#{id} " +
+            "AND novel_id=#{novelId} AND status IN ('PENDING','FAILED','DISCOVERED')")
+    int claimImport(@Param("id") long id, @Param("novelId") long novelId);
+
+    @Update("UPDATE pixiv_subscription_items SET status='FAILED' WHERE subscription_id=#{id} " +
+            "AND novel_id=#{novelId} AND status='IMPORTING'")
+    int launchFailed(@Param("id") long id, @Param("novelId") long novelId);
+
     /**
      * 按订阅与作品更新明细状态。
      *
@@ -48,7 +68,8 @@ public interface PixivSubscriptionItemMapper {
      * @param status  目标状态
      * @return 受影响行数
      */
-    @Update("UPDATE pixiv_subscription_items SET status=#{status} WHERE novel_id=#{novelId}")
+    @Update("UPDATE pixiv_subscription_items SET status=#{status} WHERE novel_id=#{novelId} " +
+            "AND (#{status} <> 'FAILED' OR status='IMPORTING')")
     int statusByNovel(@Param("novelId") long novelId, @Param("status") String status);
 
     /**
@@ -59,7 +80,8 @@ public interface PixivSubscriptionItemMapper {
      * @return 受影响行数
      */
     @Update("UPDATE pixiv_subscription_items SET status=#{status} WHERE series_id=#{seriesId} " +
-            "AND status IN ('DISCOVERED','IMPORTING','FAILED')")
+            "AND status IN ('DISCOVERED','IMPORTING','FAILED') " +
+            "AND subscription_id IN (SELECT id FROM pixiv_subscriptions WHERE scope='SERIES')")
     int statusBySeries(@Param("seriesId") long seriesId, @Param("status") String status);
 
     /**

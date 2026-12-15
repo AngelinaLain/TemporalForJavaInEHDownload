@@ -106,7 +106,8 @@ public class EhAccountService {
         if (!current.equals(applied)) {
             List<EhNetworkConfig.Cookies> cookies = current.stream().filter(Account::enabled)
                     .sorted(Comparator.comparingInt(Account::priority).reversed())
-                    .map(a -> parseCookies(cipher.decrypt(a.cookieCiphertext()))).toList();
+                    .map(a -> EhNetworkConfig.Cookies.fromHeader(cipher.decrypt(a.cookieCiphertext())))
+                    .filter(EhNetworkConfig.Cookies::isConfigured).toList();
             client.applyCookieAccounts(cookies);
             applied = current;
         }
@@ -125,23 +126,6 @@ public class EhAccountService {
                     Instant.now().toString());
             persist(imported);
         }
-    }
-
-    private static EhNetworkConfig.Cookies parseCookies(String cookieHeader) {
-        EhNetworkConfig.Cookies cookies = new EhNetworkConfig.Cookies();
-        for (String entry : cookieHeader.split(";")) {
-            String[] pair = entry.trim().split("=", 2);
-            if (pair.length != 2) continue;
-            switch (pair[0]) {
-                case "ipb_member_id" -> cookies.setMemberId(pair[1]);
-                case "ipb_pass_hash" -> cookies.setPassHash(pair[1]);
-                case "sk" -> cookies.setSk(pair[1]);
-                case "star" -> cookies.setStar(pair[1]);
-                default -> { }
-            }
-        }
-        if (!cookies.isConfigured()) throw new IllegalStateException("EH 账号 Cookie 已损坏");
-        return cookies;
     }
 
     private List<Account> accounts() {

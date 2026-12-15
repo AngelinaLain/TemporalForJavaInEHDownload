@@ -104,9 +104,10 @@ public class PixivSubscriptionService {
     private void seedSelection(PixivSubscription subscription, List<Long> ids) {
         if (ids == null) return;
         for (Long novelId : ids.stream().distinct().toList()) {
-            if (subscriptions.discover(subscription.getId(), novelId, null, "Pixiv #" + novelId) > 0
-                    && Boolean.TRUE.equals(subscription.getAutoImport()))
-                startImport(subscription, novelId, null);
+            if (Boolean.TRUE.equals(subscription.getAutoImport())) {
+                if (subscriptions.enqueue(subscription.getId(), novelId, null, "Pixiv #" + novelId))
+                    startImport(subscription, novelId, null);
+            } else subscriptions.discover(subscription.getId(), novelId, null, "Pixiv #" + novelId);
         }
     }
     private void validateSelection(List<Long> ids) {
@@ -160,14 +161,26 @@ public class PixivSubscriptionService {
             if (result.novels() == null) break;
             for (PixivCrawlActivity.Novel novel : result.novels()) {
                 if (novel.novelId() <= 0 || !seen.add(novel.novelId())) continue;
-                boolean fresh = subscriptions.discover(subscription.getId(), novel.novelId(), novel.seriesId(), novel.title()) > 0;
-                if (fresh && Boolean.TRUE.equals(subscription.getAutoImport())
+                if (Boolean.TRUE.equals(subscription.getAutoImport())
                         && (!first || "CURRENT".equals(subscription.getInitialMode())))
-                    startImport(subscription, novel.novelId(), null);
+                    subscriptions.enqueue(subscription.getId(), novel.novelId(), novel.seriesId(), novel.title());
+                else
+                    subscriptions.discover(subscription.getId(), novel.novelId(), novel.seriesId(), novel.title());
             }
             if (!result.hasNext() || result.nextOffset() <= offset) break;
             offset = result.nextOffset();
         }
+        if (!Boolean.TRUE.equals(subscription.getAutoImport())) return;
+        // 即使作品已翻出当前搜索页，也能在后续轮询补偿。单篇失败不能挡住其他作品。
+        RuntimeException firstFailure = null;
+        for (long id : subscriptions.pendingSearch(subscription.getId(), "CURRENT".equals(subscription.getInitialMode()))) {
+            try {
+                startImport(subscription, id, null);
+            } catch (RuntimeException failure) {
+                if (firstFailure == null) firstFailure = failure;
+            }
+        }
+        if (firstFailure != null) throw firstFailure;
     }
     private void pollSeries(PixivSubscription subscription) {
         Integer lastOrder = null;
@@ -200,12 +213,13 @@ public class PixivSubscriptionService {
     }
     private void startImport(PixivSubscription subscription, long novelId, Long seriesId) {
         if (seriesId != null) subscriptions.statusBySeries(seriesId, "IMPORTING");
+        else if (!subscriptions.claimImport(subscription.getId(), novelId)) return;
         try {
             novels.importNovel(novelId, seriesId, subscription.getCollectionId(),
                     seriesId == null ? "MERGED" : subscription.getSeriesImportMode());
-            if (seriesId == null) subscriptions.status(subscription.getId(), novelId, "IMPORTING");
         } catch (RuntimeException failure) {
             if (seriesId != null) subscriptions.statusBySeries(seriesId, "FAILED");
+            else subscriptions.launchFailed(subscription.getId(), novelId);
             throw failure;
         }
     }
