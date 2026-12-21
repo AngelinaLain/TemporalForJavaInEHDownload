@@ -6,3 +6,4 @@ target/
 前端/dist/
 前端/.tmp-build/
 .env
+.env.*

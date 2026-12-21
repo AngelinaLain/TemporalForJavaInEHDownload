@@ -33,7 +33,7 @@ public class VisualReviewActivityImpl implements VisualReviewActivity {
     public void execute(String jobId) {
         try {
             Activity.getExecutionContext().heartbeat("开始视觉向量复核");
-            reviewService.execute(jobId);
+            reviewService.execute(jobId, () -> Activity.getExecutionContext().heartbeat("生成视觉复核证据"));
             Activity.getExecutionContext().heartbeat("视觉向量复核完成");
         } catch (RuntimeException failure) {
             throw failure;

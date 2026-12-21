@@ -2,7 +2,7 @@
   <div class="ai-settings">
     <PageHeading title="AI 设置" eyebrow="MODEL CONFIGURATION" description="管理模型供应商、分析策略和提示词，让自动化能力按需运行。" />
     <el-alert
-      title="默认仅在本地生成视觉向量。只有选择“视觉 LLM”并同时开启供应商与任务的图片权限时，图片才会发送给模型服务。"
+      title="启用内网 Image AI 后，复核会向 GPU 服务发送抽样页缩略图。仅在选择视觉 LLM 且供应商与任务均允许传图时，才会另发采样图给 LLM。"
       type="info" :closable="false" show-icon class="notice"
     />
 
@@ -46,7 +46,7 @@
           <el-form label-width="150px" class="use-case-form">
             <el-form-item label="分析模式" v-if="item.useCase === 'VISUAL_DUPLICATE_REVIEW'">
               <el-select v-model="item.analysisMode" @change="modeChanged(item)">
-                <el-option label="本地向量（不调用 LLM）" value="EMBEDDING_ONLY" />
+                <el-option label="向量分析（不调用 LLM）" value="EMBEDDING_ONLY" />
                 <el-option label="向量统计 + 文本 LLM" value="EMBEDDING_TEXT_LLM" />
                 <el-option label="视觉 LLM 复核" value="VISION_LLM" />
               </el-select>
@@ -62,7 +62,7 @@
               </el-select>
               <el-button class="inline-button" :disabled="!item.providerId" @click="loadModels(item.providerId)">刷新模型</el-button>
             </el-form-item>
-            <el-form-item label="允许发送图片" v-if="item.useCase === 'VISUAL_DUPLICATE_REVIEW'">
+            <el-form-item label="允许向 LLM 发送图片" v-if="item.useCase === 'VISUAL_DUPLICATE_REVIEW'">
               <el-switch v-model="item.allowImageTransmission" :disabled="item.analysisMode !== 'VISION_LLM' || !selectedProvider(item)?.allowVisualInput" />
               <span class="field-help">还需要所选供应商开启图片权限；线上供应商建议保持关闭。</span>
             </el-form-item>

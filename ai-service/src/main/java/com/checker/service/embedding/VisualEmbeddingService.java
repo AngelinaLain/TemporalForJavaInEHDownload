@@ -5,15 +5,12 @@ import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 import com.checker.config.VisualEmbeddingProperties;
+import com.checker.dedupe.VisualThumbnail;
 import com.checker.dto.VisualEmbedding;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
-import javax.imageio.ImageIO;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,11 +51,7 @@ public class VisualEmbeddingService {
     public VisualEmbedding embed(byte[] imageBytes) throws IOException, OrtException {
         if (!properties.isEnabled()) throw new IllegalStateException("本地视觉向量功能未启用");
         if (imageBytes == null || imageBytes.length == 0) throw new IllegalArgumentException("图片不能为空");
-        BufferedImage source = ImageIO.read(new ByteArrayInputStream(imageBytes));
-        if (source == null) throw new IllegalArgumentException("无法解码图片");
-        if ((long) source.getWidth() * source.getHeight() > properties.getMaxImagePixels()) {
-            throw new IllegalArgumentException("图片像素数超过安全限制");
-        }
+        BufferedImage source = VisualThumbnail.decode(imageBytes, properties.getMaxImagePixels());
 
         OrtSession current = requireSession();
         float[][][][] input = preprocess(source, properties.getInputSize());
@@ -116,20 +109,20 @@ public class VisualEmbeddingService {
 
     /** 将配置中的模型位置整理成当前进程使用的绝对路径。 */
     private Path modelPath() {
-        return Path.of(properties.getModelPath()).toAbsolutePath().normalize();
+        Path configured = Path.of(properties.getModelPath()).toAbsolutePath().normalize();
+        if (Files.isRegularFile(configured) || !"/models/dinov2-small-ONNX_int8.onnx".equals(properties.getModelPath())) {
+            return configured;
+        }
+        // IDE 可从仓库根目录或 ai-service 启动。显式配置的其它路径始终按原值解析。
+        Path local = Path.of("models").resolve(configured.getFileName());
+        if (Files.isRegularFile(local)) return local.toAbsolutePath().normalize();
+        Path parent = Path.of("..").resolve(local);
+        return Files.isRegularFile(parent) ? parent.toAbsolutePath().normalize() : configured;
     }
 
     /** 将图片缩放到模型输入尺寸，并按 RGB 通道分别减均值、除标准差。 */
     private static float[][][][] preprocess(BufferedImage source, int size) {
-        BufferedImage resized = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
-        Graphics2D graphics = resized.createGraphics();
-        try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            graphics.drawImage(source, 0, 0, size, size, null);
-        } finally {
-            graphics.dispose();
-        }
+        BufferedImage resized = VisualThumbnail.resize(source, size, size);
         float[][][][] tensor = new float[1][3][size][size];
         // 模型使用“批次、颜色通道、纵坐标、横坐标”的顺序，不是普通图片的逐像素排列。
         for (int y = 0; y < size; y++) {

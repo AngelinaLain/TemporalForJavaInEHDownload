@@ -8,7 +8,7 @@ logging:
 
 spring:
   config:
-    import: "optional:file:.env[.properties],optional:file:../.env[.properties]"
+    import: "optional:file:.env[.properties],optional:file:../.env[.properties],optional:file:../.env.image-ai[.properties],optional:file:.env.image-ai[.properties]"
   servlet:
     multipart:
       max-file-size: 20MB
@@ -52,6 +52,12 @@ management:
 
 ai:
   internal-token: ${AI_INTERNAL_TOKEN:}
+  image:
+    enabled: ${IMAGE_AI_ENABLED:false}
+    base-url: ${IMAGE_AI_BASE_URL:}
+    api-key: ${IMAGE_AI_API_KEY:}
+    timeout-seconds: ${IMAGE_AI_TIMEOUT_SECONDS:20}
+    clip-enabled: ${IMAGE_AI_CLIP_ENABLED:true}
   embedding:
     enabled: ${AI_EMBEDDING_ENABLED:false}
     model-path: ${AI_EMBEDDING_MODEL_PATH:/models/dinov2-small-ONNX_int8.onnx}

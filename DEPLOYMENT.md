@@ -249,7 +249,21 @@ AI_INTERNAL_TOKEN=<至少 16 个字符的随机字符串>
 
 `AI_INTERNAL_TOKEN` 少于 16 个字符时，ai-service 会对向量与动态模型接口直接返回 503，视觉复核任务必然失败。更换 ONNX 权重或预处理方式后必须同时修改 `AI_EMBEDDING_MODEL_VERSION`，旧向量会自动失效并重算。
 
-部署后可在“AI 设置”页添加 OpenAI 兼容供应商（例如本地 Ollama 填 `http://ollama:11434`；容器内不能用 localhost 访问宿主机服务），并为“视觉重复复核”选择分析模式。默认的 `EMBEDDING_ONLY` 只做本地向量与感知哈希比对，不需要 LLM。AI 结论仅作为人工审核证据，不会自动提交去重结论。
+若使用 Image AI v1.2，在仓库根目录单独创建 `.env.image-ai`。Compose 和 IDE 仅为 `ai-service` 加载这个文件，文件已排除在 Git 和镜像构建上下文之外。保留上方本地模型配置用于 CPU 降级。分别部署时，请只给 `ai-service` 注入下列变量。
+
+~~~dotenv
+IMAGE_AI_ENABLED=true
+IMAGE_AI_BASE_URL=http://<内网主机>:8000
+IMAGE_AI_API_KEY=<Image AI 密钥>
+IMAGE_AI_TIMEOUT_SECONDS=20
+IMAGE_AI_CLIP_ENABLED=true
+~~~
+
+地址不带 `/v1` 或 `/docs`。服务会带上 `X-API-Key` 请求 `/v1/info`。仅在受信任网络中使用 HTTP，跨网部署请配置 HTTPS。支持 384 维 DINOv2-small 和 512 维 CLIP。升级时先部署 `ai-service`，再部署 `main-service`（Flyway V28）和前端。仅使用本地 ONNX 时将 `IMAGE_AI_ENABLED` 设为 `false`。
+
+在“视觉去重”页提交两个已归档 GID，结果会显示 DINOv2 来源、模型版本和 CLIP 分类。DINOv2 使用 224×224 PNG，CLIP 使用保留比例、长边最多 512 像素的 PNG。缩略图不含原文件名，每批最多 16 张。GPU 服务忙时按 `Retry-After` 最多等待 5 秒并重试一次。DINOv2 远端请求失败后对整对画廊使用 CPU。本地与远端各自缓存，下次任务重新检测 GPU。CLIP 只提供参考标签，不参与去重。
+
+默认的 `EMBEDDING_ONLY` 不调用 LLM。若另行启用视觉 LLM，向 LLM 发送图片仍需供应商和用例同时授权。AI 结论仅作为人工审核证据。Image AI 的开关独立于 LLM 传图权限。
 
 ## 4. 首次启动和升级
 

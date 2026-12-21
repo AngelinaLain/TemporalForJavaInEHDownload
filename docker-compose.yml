@@ -94,6 +94,9 @@ services:
     env_file:
       - path: .env
         format: raw
+      - path: .env.image-ai
+        required: false
+        format: raw
     volumes:
       - ./models:/models:ro
     networks:

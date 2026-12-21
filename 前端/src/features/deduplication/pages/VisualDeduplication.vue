@@ -32,7 +32,7 @@
         <div class="header-row">
           <div>
             <strong>AI 视觉复核</strong>
-            <p class="review-hint">输入两个候选画廊 GID。默认只运行本地向量分析，是否调用 LLM 由“AI 设置”决定。</p>
+            <p class="review-hint">DINOv2 复核重复内容。启用 Image AI 后优先发送抽样页缩略图到内网 GPU，不可用时改用本地 CPU。CLIP 标签仅供参考。</p>
           </div>
           <el-button @click="$router.push('/ai-settings')">AI 设置</el-button>
         </div>
@@ -52,11 +52,31 @@
         <dl v-if="reviewState.result" class="job-facts review-result">
           <div><dt>判断</dt><dd>{{ decisionLabel(reviewState.result.decision) }}</dd></div>
           <div><dt>置信度</dt><dd>{{ percent(reviewState.result.confidence) }}</dd></div>
-          <div><dt>向量相似度</dt><dd>{{ percent(reviewState.result.embeddingSimilarity) }}</dd></div>
+          <div><dt>DINOv2 相似度</dt><dd>{{ percent(reviewState.result.embeddingSimilarity) }}</dd></div>
           <div><dt>感知哈希</dt><dd>{{ percent(reviewState.result.perceptualHashSimilarity) }}</dd></div>
           <div><dt>匹配页面</dt><dd>{{ reviewState.result.matchedPages }}/{{ reviewState.result.comparedPages }}</dd></div>
-          <div><dt>图片已外发</dt><dd>{{ reviewState.result.imagesTransmitted ? '是' : '否' }}</dd></div>
+          <div><dt>LLM 传图</dt><dd>{{ reviewState.result.imagesTransmitted ? '是' : '否' }}</dd></div>
         </dl>
+        <section v-if="evidence" class="model-evidence">
+          <div class="model-row">
+            <el-tag :type="evidence.backend === 'REMOTE_GPU' ? 'success' : 'info'">
+              {{ evidence.backend === 'REMOTE_GPU' ? '远端 GPU' : '本地 CPU' }}{{ evidence.dinoCached ? ' · 向量缓存' : '' }}
+            </el-tag>
+            <span>{{ evidence.gpuName }} {{ evidence.modelVersion }}</span>
+            <span>{{ evidence.remoteImagesAttempted ? '已请求 GPU 处理缩略图' : '本次未向 GPU 发送图片' }}</span>
+          </div>
+          <template v-if="evidence.clipVersion">
+            <strong>CLIP 页面类型推测</strong>
+            <span class="review-hint"> {{ evidence.clipVersion }} · 页码从 1 开始，标签不参与判重</span>
+            <div v-for="side in semanticSides" :key="side.gid" class="model-row">
+              <b>GID {{ side.gid }}</b>
+              <el-tag v-for="(pages, label) in side.labels" :key="label" type="info" effect="plain">
+                {{ label }} · {{ pages.join('、') }} 页
+              </el-tag>
+              <span v-if="!side.labels">未能识别</span>
+            </div>
+          </template>
+        </section>
         <el-alert v-if="reviewState.result?.reason" :title="reviewState.result.reason" type="info" :closable="false" show-icon />
       </template>
     </el-card>
@@ -116,6 +136,11 @@ const reviewLoading = ref(false)
 const status = reactive({ algorithmVersion: 0, fingerprintedGalleries: 0, latestJob: null, failedGalleries: [] })
 const reviewForm = reactive({ leftGid: null, rightGid: null })
 const reviewState = reactive({ job: null, result: null })
+const evidence = computed(() => reviewState.result?.visualEvidence)
+const semanticSides = computed(() => [
+  { gid: reviewState.job?.leftGid, labels: evidence.value?.leftLabels },
+  { gid: reviewState.job?.rightGid, labels: evidence.value?.rightLabels }
+])
 const selectedFailures = ref([])
 const job = computed(() => status.latestJob)
 const failedGalleries = computed(() => status.failedGalleries || [])
@@ -140,7 +165,7 @@ const jobTag = computed(() => ({
 }[job.value?.status] || { label: job.value?.status || '-', type: 'info' }))
 const reviewTag = computed(() => ({
   QUEUED: { label: '等待执行', type: 'info' }, RUNNING: { label: '分析中', type: 'warning' },
-  COMPLETED: { label: '已完成', type: 'success' }, COMPLETED_WITH_WARNINGS: { label: '完成（LLM 不可用）', type: 'warning' },
+  COMPLETED: { label: '已完成', type: 'success' }, COMPLETED_WITH_WARNINGS: { label: '完成（有提示）', type: 'warning' },
   FAILED: { label: '失败', type: 'danger' }
 }[reviewState.job?.status] || { label: reviewState.job?.status || '-', type: 'info' }))
 
@@ -240,6 +265,9 @@ onBeforeUnmount(() => window.clearInterval(timer))
 .review-form { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .review-status { display: flex; justify-content: space-between; align-items: center; color: var(--app-text-secondary, #64748b); }
 .review-result { margin-bottom: 12px; }
+.model-evidence { margin-bottom: 16px; overflow-wrap: anywhere; }
+.model-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0; font-size: 13px; }
+.model-row .el-tag { white-space: normal; height: auto; padding-block: 5px; max-width: 100%; }
 .job-facts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin: 18px 0; }
 .job-facts div { padding: 10px; border-radius: 6px; background: var(--app-surface-muted, #f6f8fc); text-align: center; }
 .job-facts dt { color: var(--app-text-muted, #8492a8); font-size: calc(12px * var(--app-font-scale, 1)); }

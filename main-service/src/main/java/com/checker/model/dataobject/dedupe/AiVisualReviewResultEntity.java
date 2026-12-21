@@ -3,6 +3,9 @@ package com.checker.model.dataobject.dedupe;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
+import java.util.Map;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -12,7 +15,7 @@ import java.util.Date;
  * 保存 AI 视觉复核的判断、相似度和理由，作为人工去重审核的参考证据。
  */
 @Data
-@TableName("ai_visual_review_results")
+@TableName(value = "ai_visual_review_results", autoResultMap = true)
 public class AiVisualReviewResultEntity {
     /** 主键。 */
     @TableId(type = IdType.AUTO)
@@ -39,8 +42,11 @@ public class AiVisualReviewResultEntity {
     private Boolean requiresHumanReview;
     /** 是否实际调用了大模型。 */
     private Boolean llmUsed;
-    /** 是否向模型传输了图片。 */
+    /** 是否向视觉 LLM 传输了图片，独立于内部 GPU 缩略图。 */
     private Boolean imagesTransmitted;
+    /** DINOv2 推理来源、缓存信息与 CLIP 语义标签。旧任务为空。 */
+    @TableField(typeHandler = JacksonTypeHandler.class)
+    private Map<String, Object> visualEvidence;
     /** 创建时间。 */
     private Date createdAt;
 }

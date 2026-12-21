@@ -442,7 +442,7 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 
 `POST /api/visual-dedup/ai-review` 与去重审核页的入口等价：两个 GID 必须不同、均为正数且存在于数据库。相同候选对已有 `QUEUED` 或 `RUNNING` 任务时复用该任务；工作流启动失败会返回 `503` 并把任务标记为 `FAILED`。
 
-任务执行会复用两侧画廊当前算法版本的页面视觉指纹；任一缺失或仅有旧版本时，先从归档自动补算并保存，再继续复核。归档不可读、无法生成有效指纹或 `ai-service` 的本地向量模型不可用时，任务以 `FAILED` 结束，原因见 `lastError`。
+任务复用当前版本的页面视觉指纹，缺失时先从归档补算。启用 Image AI 后优先使用远端 DINOv2，失败时两侧均使用本地 ONNX。归档无法提供必要页面、无法生成有效指纹或两种 DINOv2 后端均不可用时任务失败，原因见 `lastError`。
 
 任务状态取值：
 
@@ -451,7 +451,7 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 | `QUEUED` | 已创建，等待 Activity 执行 |
 | `RUNNING` | 正在计算向量与比对采样页 |
 | `COMPLETED` | 完成，结果已写入 |
-| `COMPLETED_WITH_WARNINGS` | 本地向量判断完成，但 LLM 复核失败，`lastError` 记录原因 |
+| `COMPLETED_WITH_WARNINGS` | DINOv2 判断已完成，CPU 降级、CLIP 或 LLM 异常的原因见 `lastError` |
 | `FAILED` | 任务失败，`lastError` 记录原因 |
 
 `GET /api/visual-dedup/ai-review/{jobId}` 的 `data` 包含两个字段：`job` 是任务记录（`id`、`workflowId`、`leftGid`、`rightGid`、`status`、`analysisMode`、阈值、`lastError`、各时间戳），`result` 是结果记录，未完成时为 `null`。`result` 字段：
@@ -466,7 +466,9 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 | `pageOrderConsistency` | 页序一致性 |
 | `reason` | 中文判断原因，LLM 复核成功时替换为模型给出的原因 |
 | `requiresHumanReview` | 本地判断固定为 `true`；LLM 复核模式沿用模型返回值，但仍需管理员处置 |
-| `llmUsed` / `imagesTransmitted` | 是否调用 LLM、是否实际发送了图片 |
+| `llmUsed` / `imagesTransmitted` | 是否调用 LLM、是否向 LLM 发送图片 |
+| `visualEvidence` | V28 新增，历史记录可为空。含 `backend`（`REMOTE_GPU` 或 `LOCAL_CPU`）、`modelVersion`、`dinoCached`（两侧 DINOv2 全部命中缓存）、`remoteImagesAttempted`（尝试请求 GPU 处理缩略图）及可选的 `gpuName` |
+| `visualEvidence.clipVersion` / `leftLabels` / `rightLabels` | CLIP 版本及两侧页面推测分类，按标签列出从 1 开始的页码。不可用时省略，不影响判重 |
 
 ## 8. AI 配置
 

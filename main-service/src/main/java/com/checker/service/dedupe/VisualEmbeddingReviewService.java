@@ -16,7 +16,6 @@ import com.checker.manager.archive.ArchiveSampleImageExtractor;
 import com.checker.manager.archive.SynologyArchiveReader;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.checker.dto.GalleryPageFingerprint;
-import com.checker.dto.VisualEmbedding;
 import com.checker.model.dataobject.ai.AiPromptVersionEntity;
 import com.checker.model.dataobject.ai.AiProviderConfigEntity;
 import com.checker.entity.EhGalleriesEntity;
@@ -28,12 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,7 +37,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** 执行视觉复核：补齐采样页向量、计算相似证据，并按配置决定是否调用语言或视觉模型。 */
 @Service
@@ -109,6 +104,10 @@ public class VisualEmbeddingReviewService {
      * @throws Exception 读取文件或调用模型失败时抛出
      */
     public void execute(String jobId) throws Exception {
+        execute(jobId, () -> {});
+    }
+
+    public void execute(String jobId, Runnable heartbeat) throws Exception {
         AiVisualReviewJobEntity job = jobMapper.selectById(jobId);
         if (job == null) throw new IllegalArgumentException("视觉复核任务不存在");
         if (Set.of("COMPLETED", "COMPLETED_WITH_WARNINGS").contains(job.getStatus())) return;
@@ -118,7 +117,7 @@ public class VisualEmbeddingReviewService {
         job.setLastError(null);
         jobMapper.updateById(job);
         try {
-            doExecute(job);
+            doExecute(job, heartbeat);
         } catch (Exception failure) {
             job.setStatus("FAILED");
             job.setLastError(truncate(rootMessage(failure), 950));
@@ -129,88 +128,36 @@ public class VisualEmbeddingReviewService {
     }
 
     /** 读取固定的任务配置和双方采样证据，按分析模式生成最终复核结果。 */
-    private void doExecute(AiVisualReviewJobEntity job) throws Exception {
+    private void doExecute(AiVisualReviewJobEntity job, Runnable heartbeat) throws Exception {
         EhGalleriesEntity leftGallery = requireGallery(job.getLeftGid());
         EhGalleriesEntity rightGallery = requireGallery(job.getRightGid());
         List<GalleryPageFingerprint> leftHashes = fingerprints(leftGallery);
         List<GalleryPageFingerprint> rightHashes = fingerprints(rightGallery);
 
-        Map<String, Object> embeddingStatus = aiClient.embeddingStatus();
-        if (!Boolean.TRUE.equals(embeddingStatus.get("available"))) {
-            throw new IllegalStateException("ai-service 本地视觉模型不可用，请检查 AI_EMBEDDING_ENABLED 和模型挂载");
-        }
-        String modelVersion = String.valueOf(embeddingStatus.get("modelVersion"));
-        // 先得到可复用的本地向量证据；外部模型失败时仍有完整的本地判断可展示。
-        Map<Integer, GalleryPageEmbeddingEntity> leftEmbeddings = ensureEmbeddings(leftGallery, leftHashes, modelVersion);
-        Map<Integer, GalleryPageEmbeddingEntity> rightEmbeddings = ensureEmbeddings(rightGallery, rightHashes, modelVersion);
-
+        var vectors = new ReviewVectors(aiClient, embeddingMapper, this::readSamples, heartbeat)
+                .load(new ReviewVectors.Side(leftGallery, leftHashes), new ReviewVectors.Side(rightGallery, rightHashes));
         double ambiguous = decimal(job.getAmbiguousMinSimilarity(), 0.86D);
         double high = decimal(job.getHighSimilarity(), 0.94D);
-        Evidence evidence = compare(leftHashes, rightHashes, leftEmbeddings, rightEmbeddings, ambiguous, high);
+        Evidence evidence = compare(leftHashes, rightHashes, vectors.left(), vectors.right(), ambiguous, high);
         AiVisualReviewResultEntity result = toResult(job, evidence);
 
-        boolean warning = false;
-        // 只有本地判为可能存在版本差异的灰区才继续请求模型，明确结果不再重复消耗模型请求。
+        result.setVisualEvidence(vectors.details());
+        var warnings = new ArrayList<>(vectors.warnings());
+        // 只有向量判为可能存在版本差异的灰区才继续请求模型，明确结果不再重复消耗模型请求。
         if (!"EMBEDDING_ONLY".equals(job.getAnalysisMode()) && "POSSIBLE_VARIANT".equals(result.getDecision())) {
             try {
                 applyLlm(job, leftGallery, rightGallery, evidence, result);
             } catch (Exception llmFailure) {
-                warning = true;
-                job.setLastError("本地向量分析已完成，但 LLM 复核失败: " + truncate(rootMessage(llmFailure), 850));
-                result.setReason(truncate(result.getReason() + "；LLM 复核不可用，已保留本地判断", 1900));
+                warnings.add("向量分析已完成，LLM 复核失败：" + truncate(rootMessage(llmFailure), 700));
+                result.setReason(truncate(result.getReason() + "。LLM 复核不可用，已保留向量判断", 1900));
             }
         }
+        boolean warning = !warnings.isEmpty();
+        if (warning) job.setLastError(truncate(String.join("。", warnings), 950));
         saveResult(result);
         job.setStatus(warning ? "COMPLETED_WITH_WARNINGS" : "COMPLETED");
         job.setFinishedAt(new Date());
         jobMapper.updateById(job);
-    }
-
-    /** 只为缺失或已过期的采样向量重新计算，已有相同来源指纹可复用。 */
-    private Map<Integer, GalleryPageEmbeddingEntity> ensureEmbeddings(EhGalleriesEntity gallery,
-                                                                       List<GalleryPageFingerprint> hashes,
-                                                                       String modelVersion) throws Exception {
-        List<GalleryPageFingerprint> selected = hashes.stream()
-                .sorted(Comparator.comparing(GalleryPageFingerprint::getPageIndex))
-                .limit(MAX_PAGES).toList();
-        List<GalleryPageEmbeddingEntity> persisted = embeddingMapper.selectList(
-                new QueryWrapper<GalleryPageEmbeddingEntity>()
-                        .eq("gid", gallery.getGid()).eq("model_version", modelVersion).eq("crop_type", "FULL"));
-        Map<Integer, GalleryPageEmbeddingEntity> current = persisted.stream()
-                .collect(Collectors.toMap(GalleryPageEmbeddingEntity::getPageIndex, item -> item, (a, b) -> a));
-        Set<Integer> missing = new LinkedHashSet<>();
-        // 同一页的源指纹或模型版本变化后才重算，避免每次复核都重新读取图片和生成向量。
-        for (GalleryPageFingerprint hash : selected) {
-            GalleryPageEmbeddingEntity existing = current.get(hash.getPageIndex());
-            if (existing == null || !sourceFingerprint(hash).equals(existing.getSourceFingerprint())) {
-                missing.add(hash.getPageIndex());
-            }
-        }
-        if (!missing.isEmpty()) {
-            Map<Integer, ArchiveSampleImageExtractor.SampleImage> images = readSamples(gallery, missing);
-            for (GalleryPageFingerprint hash : selected) {
-                if (!missing.contains(hash.getPageIndex())) continue;
-                ArchiveSampleImageExtractor.SampleImage image = images.get(hash.getPageIndex());
-                if (image == null) throw new IllegalStateException("归档中缺少采样页 " + hash.getPageIndex());
-                VisualEmbedding embedding = aiClient.embed(image.bytes(), image.pageName());
-                if (embedding == null || embedding.getValues() == null || embedding.getValues().length == 0) {
-                    throw new IllegalStateException("ai-service 返回了空向量");
-                }
-                GalleryPageEmbeddingEntity entity = current.get(hash.getPageIndex());
-                if (entity == null) entity = new GalleryPageEmbeddingEntity();
-                entity.setGid(gallery.getGid());
-                entity.setPageIndex(hash.getPageIndex());
-                entity.setCropType("FULL");
-                entity.setModelName(embedding.getModel());
-                entity.setModelVersion(embedding.getModelVersion());
-                entity.setDimensions(embedding.getDimensions());
-                entity.setEmbedding(EmbeddingCodec.encode(embedding.getValues()));
-                entity.setSourceFingerprint(sourceFingerprint(hash));
-                if (entity.getId() == null) embeddingMapper.insert(entity); else embeddingMapper.updateById(entity);
-                current.put(entity.getPageIndex(), entity);
-            }
-        }
-        return current;
     }
 
     /** 比较两侧采样向量，汇总相似页、覆盖率和阈值证据。 */
@@ -238,7 +185,9 @@ public class VisualEmbeddingReviewService {
                     || usedRight.contains(candidate.rightPage())) continue;
             GalleryPageEmbeddingEntity left = leftEmbeddings.get(candidate.leftPage());
             GalleryPageEmbeddingEntity right = rightEmbeddings.get(candidate.rightPage());
-            if (!left.getDimensions().equals(right.getDimensions())) continue;
+            if (!left.getModelVersion().equals(right.getModelVersion()) || !left.getDimensions().equals(right.getDimensions())) {
+                throw new IllegalStateException("两侧 DINOv2 向量版本或维度不一致");
+            }
             double cosine = VectorSimilarity.cosine(
                     EmbeddingCodec.decode(left.getEmbedding(), left.getDimensions()),
                     EmbeddingCodec.decode(right.getEmbedding(), right.getDimensions()));
@@ -432,14 +381,6 @@ public class VisualEmbeddingReviewService {
         int end = normalized.lastIndexOf('}');
         if (start < 0 || end < start) throw new IllegalStateException("LLM 未返回 JSON");
         return objectMapper.readTree(normalized.substring(start, end + 1));
-    }
-
-    private static String sourceFingerprint(GalleryPageFingerprint value) throws Exception {
-        String source = value.getPerceptualHash() + ":" + value.getCenterHash() + ":" + value.getAlgorithmVersion();
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8));
-        StringBuilder hex = new StringBuilder(64);
-        for (byte item : digest) hex.append(String.format("%02x", item));
-        return hex.toString();
     }
 
     private static Map<String, Object> metadata(EhGalleriesEntity gallery) {

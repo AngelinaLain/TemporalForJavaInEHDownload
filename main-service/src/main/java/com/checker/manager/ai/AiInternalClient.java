@@ -3,6 +3,7 @@ package com.checker.manager.ai;
 import com.checker.model.dataobject.ai.AiProviderConfigEntity;
 import com.checker.manager.ai.AiProviderSecretCipher;
 import com.checker.dto.VisualEmbedding;
+import com.checker.dto.VisualBatch;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -83,8 +84,26 @@ public class AiInternalClient {
                 new HttpEntity<>(parts, headers), VisualEmbedding.class);
     }
 
+    public VisualBatch embedBatch(String model, String version, List<byte[]> pages) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
+        for (byte[] png : pages) {
+            parts.add("images", new ByteArrayResource(png) {
+                @Override public String getFilename() { return "page.png"; }
+            });
+        }
+        return restTemplate.postForObject("http://eh-ai-service/api/ai/embedding/batch?model={model}&version={version}",
+                new HttpEntity<>(parts, headers), VisualBatch.class, model, version);
+    }
+
+    public VisualBatch embedTexts(String version, List<String> prompts) {
+        return restTemplate.postForObject("http://eh-ai-service/api/ai/embedding/text?version={version}",
+                prompts, VisualBatch.class, version);
+    }
+
     /**
-     * 读取本地向量模型状态，用于界面展示和任务启动前检查。
+     * 查看远端 GPU 和本地模型的可用性及各自版本。
      *
      * @return 向量模型状态键值对；服务未返回内容时为空映射
      */

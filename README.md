@@ -51,7 +51,7 @@ Temporal 工作流使用版本标记兼容已存在的历史记录，升级后�
 | --- | ---: | --- |
 | `main-service` | `8001` | REST API、Temporal 编排与 Activity、数据库迁移、EH 下载/归档/Komga 集成、RSS 订阅 |
 | `scraper-worker` | `8081` | EHentai 搜索、详情抓取与下载地址解析 |
-| `ai-service` | `8082` | 简介生成、标签翻译与本地视觉向量（ONNX），并提供动态模型调用代理 |
+| `ai-service` | `8082` | 简介生成、标签翻译、Image AI 批量推理、本地 ONNX 降级和动态模型调用代理 |
 | `main-pixiv` | `8003` | Pixiv REST API、导入/订阅工作流、EPUB 打包、账号池、流量与代理设置 |
 | `pixiv-worker` | 无公开端口 | Python Temporal Worker：Pixiv 登录、检索、小说与系列抓取，按共享流量设置限速 |
 | `前端` | `8002` | Vue 3 管理后台；Nginx 将 `/api/pixiv` 反向代理到 `main-pixiv`，其余 `/api` 到 `main-service` |
@@ -147,14 +147,14 @@ Docker Compose 默认把 `/data/download-cache` 挂载到命名卷 `download-cac
 
 | 分析模式 | 行为 |
 | --- | --- |
-| `EMBEDDING_ONLY` | 只比较本地 DINOv2 向量与感知哈希，不调用 LLM（默认） |
-| `EMBEDDING_TEXT_LLM` | 本地向量判为“可能是变体”时，把数值证据和标题/标签交给文本 LLM 复核 |
+| `EMBEDDING_ONLY` | 比较 DINOv2 向量与感知哈希，不调用 LLM（默认） |
+| `EMBEDDING_TEXT_LLM` | 向量判为“可能是变体”时，把数值证据和标题/标签交给文本 LLM 复核 |
 | `VISION_LLM` | 在上述基础上再发送抽样页图片，需要供应商开启“允许视觉输入” |
 
 ### 视觉复核流程
 
 1. 在「去重审核」页点击「AI 视觉复核」，或在「视觉去重」页手动指定两个 GID 发起。
-2. 系统读取两侧已生成的页面感知哈希；再从归档中取出对应抽样页，缺向量时调用 `ai-service` 的 ONNX 模型生成并写入 `eh_gallery_page_embeddings`。
+2. 系统读取两侧的页面感知哈希，每侧最多采样 16 页。启用 Image AI 后，缺失的 DINOv2 向量优先通过远端 GPU 批量生成。远端无法完成时，整对画廊都改用本地 ONNX。向量按模型、预处理版本和页面指纹分别缓存。
 3. 按哈希距离配对采样页，计算向量余弦相似度、哈希相似度、匹配页比例和页序一致性，加权得出 0–1 的置信度。
 4. 同一候选对已有 `QUEUED` 或 `RUNNING` 任务时直接复用，不会重复提交。
 5. 任务状态与结果可在「视觉去重」页查看，也可调用 `GET /api/visual-dedup/ai-review/{jobId}`。
@@ -168,13 +168,15 @@ Docker Compose 默认把 `/data/download-cache` 挂载到命名卷 `download-cac
 | `DIFFERENT_CONTENT` | 未达到上述任何条件 |
 | `INSUFFICIENT_EVIDENCE` | 没有可对齐的采样页 |
 
-任务状态取值为 `QUEUED`、`RUNNING`、`COMPLETED`、`COMPLETED_WITH_WARNINGS`（本地判断成功但 LLM 复核失败）和 `FAILED`；失败原因写入 `last_error`。
+任务状态包括 `QUEUED`、`RUNNING`、`COMPLETED`、`COMPLETED_WITH_WARNINGS`（回退 CPU、CLIP 或 LLM 不可用）和 `FAILED`。降级和失败原因见 `last_error`。
+
+CLIP 使用同版本图文向量，按余弦相似度为每页选出最相近的候选类别。复核结果展示封面、漫画正文、整页插画、广告或招募、制作人员页、空白页的推测页码。标签只供人工参考，不修改作品元数据、匹配分数或 LLM 输入。详见 [部署说明](DEPLOYMENT.md#ai-视觉复核可选)。
 
 ### 限制与前置条件
 
 - AI 结论只是审核证据：系统不会据此自动写入 `MATCH`、`DIFFERENT` 或 `VARIANT` 结论，本地向量判断的 `requiresHumanReview` 固定为 `true`。
 - 复核会复用两侧画廊当前算法版本的页面视觉指纹；任一缺失或仅有旧版本时，会先从归档自动补算并保存，再继续分析。归档不可读或无法生成有效指纹时任务失败，原因写入 `last_error`。
-- 复核依赖 `ai-service` 的本地向量模型：需要设置 `AI_EMBEDDING_ENABLED=true` 并让模型文件可读（Compose 已把 `./models` 只读挂载到 `/models`），否则任务会直接失败。
+- 复核需要 `ai-service` 和至少一个可用的 DINOv2 后端。建议启用 `AI_EMBEDDING_ENABLED=true` 并让本地模型文件可读，确保远端服务不可用时仍可复核。只启用本地 ONNX 时不发送 GPU 请求。
 - `main-service` 调用 `ai-service` 的内部接口需要 `AI_INTERNAL_TOKEN`（至少 16 个字符），未配置时 ai-service 对这些接口返回 `503`。
 - 修改 `AI_EMBEDDING_MODEL_VERSION`、更换 ONNX 权重或改动预处理方式后，旧向量视为失效并自动重算。
 
@@ -411,6 +413,8 @@ mvn clean package -DskipTests
 ```
 
 可选集成测试使用独立的临时 MySQL 8 数据库。为 Pixiv 设置 `PIXIV_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:端口/pixiv_test` 和 `PIXIV_TEST_DB_PASSWORD`，为 RSS 设置 `RSS_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:端口/rss_test` 和 `RSS_TEST_DB_PASSWORD`。测试使用 root 运行迁移，RSS 测试还会清空测试表，请勿指向业务库。设置 `AI_MODEL_TEST_DIR` 为本地 ONNX 模型目录的绝对路径可启用模型兼容性测试。
+
+视觉复核集成测试需单独设置进程环境变量。设置 `VISUAL_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:端口/visual_test` 和 `VISUAL_TEST_DB_PASSWORD` 可在空的临时 MySQL 库中验证向量缓存与 V28 结果回读。设置 `IMAGE_AI_SMOKE=true`、`IMAGE_AI_BASE_URL` 和 `IMAGE_AI_API_KEY` 可使用合成图验证内网 GPU 的 DINOv2 批量推理和 CLIP 图文向量。测试默认不连接外部服务。
 
 前端：
 
