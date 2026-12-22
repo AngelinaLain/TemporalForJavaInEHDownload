@@ -37,6 +37,9 @@ import static com.checker.shared.SynologyTaskStatus.*;
 public class SynologyActivityImpl implements SynologyActivity {
 
     @Autowired
+    private com.checker.service.content.ComicQueue comicQueue;
+
+    @Autowired
     private EhNetworkConfig netConfig;
 
     @Autowired
@@ -58,6 +61,7 @@ public class SynologyActivityImpl implements SynologyActivity {
         } catch (Exception failure) {
             log.warn("群晖归档视觉索引需后续补全, GID: {}, 原因: {}", gid, failure.getMessage());
         }
+        comicQueue.onArchived(gid);
     }
 
 

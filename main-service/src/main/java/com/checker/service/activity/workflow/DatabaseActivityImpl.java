@@ -604,10 +604,8 @@ public class DatabaseActivityImpl implements DatabaseActivity {
     @Override
     public void updateGallerySummary(Long gid, String summary) {
         if (gid == null || summary == null || summary.isBlank()) return;
-        EhGalleriesEntity updateEntity = new EhGalleriesEntity();
-        updateEntity.setGid(gid);
-        updateEntity.setSummary(summary);
-        galleriesMapper.updateById(updateEntity);
-        log.info("🤖 AI 概述存库完成, GID: {}", gid);
+        // 标题标签生成的简介只填空，避免重试覆盖已审核的正文简介。
+        galleriesMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<EhGalleriesEntity>()
+                .eq("gid",gid).and(w->w.isNull("summary").or().eq("summary","")).set("summary",summary).set("summary_source","SUMMARY"));
     }
 }

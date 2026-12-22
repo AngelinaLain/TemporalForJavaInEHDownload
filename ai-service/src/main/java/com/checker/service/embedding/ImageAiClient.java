@@ -28,6 +28,7 @@ import java.util.function.Supplier;
 public class ImageAiClient {
     private final ImageAiProperties config;
     private final RestTemplate http;
+    private final RestTemplate contentHttp;
     private final Semaphore slot = new Semaphore(1, true);
     private final String base;
 
@@ -44,6 +45,45 @@ public class ImageAiClient {
         factory.setConnectTimeout(2500);
         factory.setReadTimeout(Math.max(2, Math.min(30, config.getTimeoutSeconds())) * 1000);
         this.http = new RestTemplate(factory);
+        var slow = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String method) throws IOException {
+                super.prepareConnection(connection, method);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        slow.setConnectTimeout(3000);
+        slow.setReadTimeout(170000);
+        contentHttp = new RestTemplate(slow);
+    }
+
+    /** 正文只交给显式配置的内网 Image AI，不走通用供应商。 */
+    public JsonNode comic(String route, Object body) {
+        var uri = java.net.URI.create(base);
+        try {
+            var host = java.net.InetAddress.getByName(uri.getHost());
+            if (!host.isSiteLocalAddress() && !host.isLoopbackAddress()) throw new IllegalStateException("仅允许内网节点");
+        } catch (java.net.UnknownHostException e) {
+            throw new IllegalStateException("内网节点不可达");
+        }
+        if (!java.util.Set.of("info", "ocr", "comic/layout", "vision/describe", "content/summarize").contains(route))
+            throw new IllegalArgumentException("未知正文任务");
+        var request = new HttpEntity<>(body, headers());
+        for (int attempt=0; ; attempt++) {
+            try {
+                return contentHttp.exchange(base + route, body == null ? HttpMethod.GET : HttpMethod.POST,
+                        request, JsonNode.class).getBody();
+            } catch (RestClientResponseException ex) {
+                if (ex.getStatusCode().value()!=429 || attempt>=2) throw ex;
+                String delay = ex.getResponseHeaders()==null ? null : ex.getResponseHeaders().getFirst("Retry-After");
+                int seconds = delay!=null && delay.matches("[0-9]{1,2}") ? Integer.parseInt(delay) : 2;
+                try { Thread.sleep(Math.min(10, Math.max(1, seconds))*1000L); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("正文任务中断");
+                }
+            }
+        }
     }
 
     private HttpHeaders headers() {

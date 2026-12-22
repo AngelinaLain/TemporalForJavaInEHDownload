@@ -1,0 +1,86 @@
+package com.checker.web.ai;
+
+import com.checker.dao.catalog.EhGalleriesMapper;
+import com.checker.service.content.*;
+import com.checker.shared.Result;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.*;
+
+@RestController
+@RequestMapping("/api/comic-content")
+@RequiredArgsConstructor
+public class ComicController {
+    private final ComicQueue queue;
+    private final ComicEvidence evidence;
+    private final ComicMetadata metadata;
+    private final ComicArchive archive;
+    private final EhGalleriesMapper galleries;
+    private final JdbcTemplate db;
+
+    public record Start(List<Long> gids,Integer history,String mode,String lang,String direction,boolean retry) {}
+
+    @PostMapping("/jobs")
+    public Result<Integer> start(@RequestBody Start request) {
+        if(request.mode==null || request.lang==null || request.direction==null) return Result.error(400,"缺少参数");
+        if(request.history!=null) {
+            if(request.history<1 || request.history>500) return Result.error(400,"每次补全 1–500 本");
+            return Result.success(queue.history(request.history,request.mode,request.lang,request.direction));
+        }
+        if(request.gids==null || request.gids.isEmpty() || request.gids.size()>100 || request.gids.stream().anyMatch(v->v==null || v<=0))
+            return Result.error(400,"请选择 1–100 个 GID");
+        int count=0;
+        for(long gid:new LinkedHashSet<>(request.gids))
+            count+=queue.submit(gid,request.mode,request.lang,request.direction,request.retry);
+        return Result.success(count);
+    }
+
+    @GetMapping("/jobs")
+    public Result<?> list(@RequestParam(defaultValue="0",name="page") int page,
+                          @RequestParam(defaultValue="0",name="gid") long gid) {
+        return Result.success(db.queryForList("""
+            SELECT c.*,g.title,g.summary_source,g.summary AS existing_summary FROM eh_comic_content c
+            JOIN eh_galleries g ON g.gid=c.gid WHERE (?=0 OR c.gid=?)
+            ORDER BY c.updated_at DESC,c.gid LIMIT 21 OFFSET ?
+            """,gid,gid,Math.max(0,page)*20L));
+    }
+
+    @GetMapping("/capabilities")
+    public Result<?> capabilities() {
+        try { return Result.success(evidence.capabilities()); }
+        catch(RuntimeException ex) { return Result.error(503,"本地模型服务不可用"); }
+    }
+
+    @PostMapping("/{gid}/accept")
+    public Result<Void> accept(@PathVariable("gid") long gid,@RequestBody ComicMetadata.Decision choice) {
+        metadata.decide(gid,choice,false);
+        return Result.success();
+    }
+
+    @PostMapping("/{gid}/revoke")
+    public Result<Void> revoke(@PathVariable("gid") long gid,@RequestBody ComicMetadata.Decision choice) {
+        metadata.decide(gid,choice,true);
+        return Result.success();
+    }
+
+    @PostMapping("/{gid}/sync/{target}")
+    public Result<Integer> sync(@PathVariable("gid") long gid,@PathVariable("target") String target) {
+        return Result.success(metadata.retry(gid,target));
+    }
+
+    @GetMapping("/{gid}/preview/{page}")
+    public ResponseEntity<byte[]> preview(@PathVariable("gid") long gid,@PathVariable("page") int page) throws Exception {
+        if(page<1 || db.queryForObject("SELECT COUNT(*) FROM eh_comic_page_cache WHERE gid=? AND page_no=?",Integer.class,gid,page)==0)
+            return ResponseEntity.notFound().build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.IMAGE_JPEG)
+                .body(archive.preview(galleries.selectById(gid),page));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public Result<Void> conflict(IllegalArgumentException e) {
+        return Result.error(409,e.getMessage());
+    }
+}

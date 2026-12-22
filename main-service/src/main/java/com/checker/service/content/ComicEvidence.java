@@ -1,0 +1,80 @@
+package com.checker.service.content;
+
+import com.fasterxml.jackson.databind.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.web.client.RestTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class ComicEvidence {
+    static final String BASE="http://eh-ai-service/api/ai/embedding/content";
+    private final RestTemplate http;
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
+
+    public JsonNode capabilities() { return http.getForObject(BASE,JsonNode.class); }
+
+    JsonNode page(long gid, int number, String kind, byte[] image, String lang, String direction,
+                  String version, String context) throws Exception {
+        var digest=MessageDigest.getInstance("SHA-256");
+        digest.update(image);
+        String key=HexFormat.of().formatHex(digest.digest(("jpeg2200-v1|"+lang+"|"+direction+"|"+version+"|"+context)
+                .getBytes(StandardCharsets.UTF_8)));
+        var cached=db.queryForList("SELECT evidence FROM eh_comic_page_cache WHERE gid=? AND page_no=? AND kind=? AND cache_key=?",
+                String.class,gid,number,kind,key);
+        if (!cached.isEmpty()) return json.readTree(cached.get(0));
+        var parts=new LinkedMultiValueMap<String,Object>();
+        parts.add("image",new ByteArrayResource(image) {
+            @Override public String getFilename(){return "page.jpg";}
+        });
+        parts.add("kind",kind);
+        parts.add("pageNumber",String.valueOf(number));
+        parts.add("language",lang);
+        parts.add("direction",direction);
+        parts.add("context",context);
+        var response=http.postForObject(BASE+"/page",parts,JsonNode.class);
+        if (response==null || response.path("pageNumber").asInt()!=number
+                || !version.equals(response.path("modelVersion").asText())) throw new IllegalStateException("证据版本或页码错误");
+        db.update("""
+            INSERT INTO eh_comic_page_cache(gid,page_no,cache_key,kind,evidence) VALUES(?,?,?,?,?)
+            ON DUPLICATE KEY UPDATE cache_key=?,evidence=?
+            """,gid,number,key,kind,response.toString(),key,response.toString());
+        return response;
+    }
+
+    record Part(List<Integer> pages,String text) { }
+    /** 分级合并，既限制模型上下文长度，也保证最终引用页均来自实际输入。 */
+    JsonNode summarize(List<Part> parts,String version,Runnable heartbeat) {
+        while (parts.size()>12) {
+            var next=new ArrayList<Part>();
+            for (int i=0;i<parts.size();i+=12) {
+                var batch=parts.subList(i,Math.min(parts.size(),i+12));
+                var node=call(batch,false,version,heartbeat);
+                List<Integer> pages=new ArrayList<>();
+                node.path("evidencePages").forEach(p->pages.add(p.asInt()));
+                next.add(new Part(pages,node.path("summary").asText()+" "+node.path("plot").asText()));
+            }
+            parts=next;
+        }
+        return call(parts,true,version,heartbeat);
+    }
+
+    private JsonNode call(List<Part> parts,boolean last,String version,Runnable heartbeat) {
+        heartbeat.run();
+        var result=http.postForObject(BASE+"/summary",Map.of("segments",parts,"final",last,"promptVersion",version),JsonNode.class);
+        Set<Integer> pages=new HashSet<>();
+        parts.forEach(p->pages.addAll(p.pages()));
+        if(result==null || result.path("summary").asText("").isBlank() || result.path("evidencePages").isEmpty())
+            throw new IllegalArgumentException("证据不足");
+        for(var p:result.path("evidencePages")) if(!pages.contains(p.asInt())) throw new IllegalArgumentException("页码不符");
+        return result;
+    }
+}

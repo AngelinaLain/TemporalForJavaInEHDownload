@@ -1,0 +1,11 @@
+# 最后加载此覆盖文件，保留站点自定义端口、卷及 .env。
+services:
+  backend:
+    build: !reset null
+    image: ghcr.io/angelinalain/galleryimport-backend:${GALLERY_TAG:-latest}
+  ai-service:
+    build: !reset null
+    image: ghcr.io/angelinalain/galleryimport-ai-service:${GALLERY_TAG:-latest}
+  frontend:
+    build: !reset null
+    image: ghcr.io/angelinalain/galleryimport-frontend:${GALLERY_TAG:-latest}

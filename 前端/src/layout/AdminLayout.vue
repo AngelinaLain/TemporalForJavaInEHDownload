@@ -83,7 +83,7 @@ const navigation = [
   { label: '画廊管理', index: 'gallery', icon: markRaw(Collection), children: galleryNavigation },
   { label: 'Pixiv 小说', index: 'pixiv', icon: markRaw(Reading), children: pixivNavigation },
   item('/pixiv-traffic', '流量与代理', Operation),
-  { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
+  { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/comic-content', '漫画内容理解', Reading), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
   { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
 ]
 const activeSubmenu = computed(() => navigation.find(entry => entry.children?.some(item => item.path === route.path))?.index)

@@ -8,6 +8,9 @@ import java.util.function.LongConsumer;
  * 实现优先使用可写挂载目录，其次尝试 SMB/CIFS，再回退到 SFTP（SSH）。
  */
 public interface SynologyUploadService {
+    default void replaceMetadata(Path file,String directory,String filename) throws Exception {
+        throw new UnsupportedOperationException("存储不支持安全更新");
+    }
 
     /**
      * 上传本地文件到群晖 Komga 库目录。

@@ -70,6 +70,9 @@ public class LocalImportActivityImpl implements LocalImportActivity {
     private SynologyUploadService uploadService;
 
     @Autowired
+    private com.checker.service.content.ComicQueue comicQueue;
+
+    @Autowired
     private EhNetworkConfig netConfig;
 
     @Autowired
@@ -224,6 +227,7 @@ public class LocalImportActivityImpl implements LocalImportActivity {
             update.setSeriesSyncSignature(placement.signature());
             galleriesMapper.updateById(update);
 
+            comicQueue.onArchived(gid);
             succeeded = true;
             log.info("🎉 本地导入完成, GID: {}, 文件: {}", gid, targetFilename);
         } catch (ActivityCompletionException e) {

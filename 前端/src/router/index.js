@@ -65,6 +65,12 @@ const routes = [
         meta: { title: '去重审核' }
       },
       {
+        path: 'comic-content',
+        name: 'ComicContent',
+        component: () => import('../features/content/ComicContent.vue'),
+        meta: { title: '漫画内容理解' }
+      },
+      {
         path: 'visual-dedup',
         name: 'VisualDeduplication',
         component: () => import('../features/deduplication/pages/VisualDeduplication.vue'),

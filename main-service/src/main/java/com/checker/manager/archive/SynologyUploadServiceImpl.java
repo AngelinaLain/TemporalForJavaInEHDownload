@@ -51,6 +51,17 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
     @Override
     public void upload(Path localFile, String relativeDirectory, String targetFilename,
                        LongConsumer progress) throws Exception {
+        publish(localFile,relativeDirectory,targetFilename,progress,false);
+    }
+
+    /** 元数据更新禁止先删后传和同 GID 副本清理。 */
+    @Override
+    public void replaceMetadata(Path file,String directory,String filename) throws Exception {
+        publish(file,directory,filename,n->{},true);
+    }
+
+    private void publish(Path localFile,String relativeDirectory,String targetFilename,
+                         LongConsumer progress,boolean metadata) throws Exception {
         String safeDirectory = validateRelativeDirectory(relativeDirectory);
         if (mountedStorage.isWritable()) {
             mountedStorage.upload(localFile, safeDirectory, targetFilename, progress);
@@ -59,7 +70,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
         EhNetworkConfig.Smb smb = netConfig.getSmb();
         if (smb != null && StrUtil.isNotBlank(smb.getHost()) && StrUtil.isNotBlank(smb.getShare())) {
             try {
-                uploadViaSmb(localFile, safeDirectory, targetFilename, smb, progress);
+                uploadViaSmb(localFile, safeDirectory, targetFilename, smb, progress, metadata);
                 return;
             } catch (ActivityCompletionException e) {
                 // heartbeat 发现 Activity 已取消或超时，必须立即停止，不能再尝试 SFTP。
@@ -71,12 +82,12 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
         } else {
             log.warn("未配置 SMB，直接使用 SFTP 上传");
         }
-        uploadViaSftp(localFile, safeDirectory, targetFilename, progress);
+        uploadViaSftp(localFile, safeDirectory, targetFilename, progress,metadata);
     }
 
     /** 通过 SMB 上传临时文件，完成后发布正式文件并清理同 GID 旧副本。 */
     private void uploadViaSmb(Path localFile, String relativeDirectory, String targetFilename, EhNetworkConfig.Smb smb,
-                              LongConsumer progress) throws Exception {
+                              LongConsumer progress,boolean metadata) throws Exception {
         long localSize = Files.size(localFile);
         try (SMBClient client = new SMBClient()) {
             try (Connection connection = client.connect(smb.getHost())) {
@@ -112,6 +123,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
                         try {
                             file.rename(remotePath, true);
                         } catch (Exception renameFailure) {
+                            if (metadata) throw renameFailure;
                             log.debug("SMB 覆盖式 rename 失败，尝试删除旧目标后重命名: {}", renameFailure.getMessage());
                             // 部分 SMB 实现不支持覆盖式 rename：先删除旧目标再发布
                             try {
@@ -122,7 +134,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
                             file.rename(remotePath, false);
                         }
                     }
-                    cleanupSmbGidDuplicates(share, dir, targetFilename);
+                    if(!metadata) cleanupSmbGidDuplicates(share, dir, targetFilename);
                     log.info("✅ SMB 上传成功: //{}/{}", smb.getHost(), remotePath.replace('\\', '/'));
                 }
             }
@@ -160,7 +172,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
 
     /** 通过 SFTP 上传并回报进度，目标发布完成后再清理历史副本。 */
     private void uploadViaSftp(Path localFile, String relativeDirectory, String targetFilename,
-                               LongConsumer progress) throws Exception {
+                               LongConsumer progress,boolean metadata) throws Exception {
         EhNetworkConfig.Synology synology = netConfig.getSynology();
         String host = parseSynologyHost();
         String username = synology.getUsername();
@@ -196,6 +208,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
                 try {
                     sftp.rename(tempFilename, targetFilename);
                 } catch (SftpException renameFailure) {
+                            if (metadata) throw renameFailure;
                     // 部分 SFTP 服务不支持覆盖式 rename；删除旧最终文件后再发布已校验的临时文件。
                     try {
                         sftp.rm(targetFilename);
@@ -204,7 +217,7 @@ public class SynologyUploadServiceImpl implements SynologyUploadService {
                     }
                     sftp.rename(tempFilename, targetFilename);
                 }
-                cleanupSftpGidDuplicates(sftp, targetFilename);
+                if(!metadata) cleanupSftpGidDuplicates(sftp, targetFilename);
                 log.info("✅ SFTP 上传成功: {} -> {}/{}", host, dir, targetFilename);
             } finally {
                 sftp.disconnect();
