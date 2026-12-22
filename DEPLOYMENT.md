@@ -106,7 +106,7 @@ nano .env
 | AI_BASE_URL、AI_API_KEY、AI_MODEL | ai-service 调用 OpenAI 兼容服务的兜底配置 |
 | AI_CONFIG_MASTER_KEY | 加密数据库内供应商 API Key、Pixiv refresh token 与 Temporal 加密载荷，至少 16 个字符；`backend`、`main-pixiv`、`pixiv-worker` 三处须一致，勿与 JWT_SECRET 复用 |
 | AI_INTERNAL_TOKEN | main-service 调用 ai-service 内部接口的令牌，至少 16 个字符 |
-| AI_EMBEDDING_* | 本地视觉向量模型，启用 AI 视觉复核时才需要 |
+| AI_EMBEDDING_* | V3 归档索引与 AI 复核的本地 DINOv2 模型及 CPU 降级配置 |
 
 Compose 内的服务不能用 localhost 访问宿主机服务。若 MySQL、Nacos、Temporal 或 Komga 在 10.10.10.175 上运行，应填写 10.10.10.175；如果 Redis 使用 Compose 自带容器，建议设置：
 
@@ -234,7 +234,7 @@ NOTIFICATION_TIME_ZONE=Asia/Shanghai
 
 ### AI 视觉复核（可选）
 
-`ai-service` 默认不加载模型文件。启用 AI 视觉复核需要两步：
+`ai-service` 默认不加载模型文件。按以下步骤启用本地 DINOv2 和 CPU 降级。
 
 1. 确认仓库 `models/` 目录存在视觉模型（默认 `dinov2-small-ONNX_int8.onnx`）。Compose 已把 `./models` 只读挂载到容器内 `/models`。
 2. 在 `.env` 中补充：
@@ -259,7 +259,9 @@ IMAGE_AI_TIMEOUT_SECONDS=20
 IMAGE_AI_CLIP_ENABLED=true
 ~~~
 
-地址不带 `/v1` 或 `/docs`。服务会带上 `X-API-Key` 请求 `/v1/info`。仅在受信任网络中使用 HTTP，跨网部署请配置 HTTPS。支持 384 维 DINOv2-small 和 512 维 CLIP。升级时先部署 `ai-service`，再部署 `main-service`（Flyway V28）和前端。仅使用本地 ONNX 时将 `IMAGE_AI_ENABLED` 设为 `false`。
+地址不带 `/v1` 或 `/docs`。服务会带上 `X-API-Key` 请求 `/v1/info`。仅在受信任网络中使用 HTTP，跨网部署请配置 HTTPS。支持 384 维 DINOv2-small 和 512 维 CLIP。升级时先部署 `ai-service`，再部署 `main-service`（Flyway V29）和前端。仅使用本地 ONNX 时将 `IMAGE_AI_ENABLED` 设为 `false`。
+
+视觉算法 V3 启用后，本地导入、群晖 Download Station 归档和历史补全都会自动使用配置的推理服务。开启 Image AI 会将抽样缩略图发送到该地址。升级保留 V2 哈希和既有审核记录，不自动扫描库存。建议先在「视觉去重」补全两本并对照，确认模型来源和 CLIP 标签后再按需补全历史库存。
 
 在“视觉去重”页提交两个已归档 GID，结果会显示 DINOv2 来源、模型版本和 CLIP 分类。DINOv2 使用 224×224 PNG，CLIP 使用保留比例、长边最多 512 像素的 PNG。缩略图不含原文件名，每批最多 16 张。GPU 服务忙时按 `Retry-After` 最多等待 5 秒并重试一次。DINOv2 远端请求失败后对整对画廊使用 CPU。本地与远端各自缓存，下次任务重新检测 GPU。CLIP 只提供参考标签，不参与去重。
 
@@ -286,7 +288,7 @@ docker compose build --pull
 docker compose up -d --remove-orphans
 ~~~
 
-应用启动时会自动执行 Flyway 数据库迁移：主服务当前已推进到 `V27__rss_collection_placement_matching.sql`，Pixiv 服务使用独立历史表 `pixiv_flyway_schema_history`，已推进到 `V4__pixiv_import_events.sql`。两套迁移都随容器启动自动执行，不要手工重复执行迁移 SQL。
+应用启动时会自动执行 Flyway 数据库迁移。主服务当前已推进到 `V29__gallery_visual_index.sql`，Pixiv 服务使用独立历史表 `pixiv_flyway_schema_history`，已推进到 `V4__pixiv_import_events.sql`。两套迁移都随容器启动自动执行，不要手工重复执行迁移 SQL。
 
 ### 去重策略设置
 

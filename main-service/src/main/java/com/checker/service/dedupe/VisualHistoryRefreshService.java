@@ -1,6 +1,6 @@
 package com.checker.service.dedupe;
 
-import com.checker.dedupe.PerceptualHash;
+import com.checker.dedupe.GalleryVisualMatching;
 import com.checker.dao.dedupe.VisualRefreshFailureMapper;
 import com.checker.dao.dedupe.VisualRefreshJobMapper;
 import com.checker.manager.dedupe.ArchiveVisualFingerprintExtractor;
@@ -139,6 +139,14 @@ public class VisualHistoryRefreshService {
      * @return 画廊数量
      */
     public long fingerprintedGalleries() {
+        return fingerprintService.countIndexes(true);
+    }
+
+    public long partialGalleries() {
+        return fingerprintService.countIndexes(false);
+    }
+
+    public long hashedGalleries() {
         return fingerprintService.countCurrentGalleries();
     }
 
@@ -163,19 +171,33 @@ public class VisualHistoryRefreshService {
             query.isNotNull("filename")
                     .ne("filename", "")
                     .orderByAsc("gid")
-                    .isNull("duplicate_of_gid");
+                    .isNull(selectedGids == null, "duplicate_of_gid");
+            if (selectedGids != null) query.in("gid", selectedGids);
             List<EhGalleriesEntity> all = galleriesMapper.selectList(query);
             List<EhGalleriesEntity> targets;
             if (selectedGids != null) {
                 targets = all.stream().filter(gallery -> selectedGids.contains(gallery.getGid())).toList();
+                var unavailable = new LinkedHashSet<>(selectedGids);
+                targets.forEach(g -> unavailable.remove(g.getGid()));
+                for (Long gid : unavailable) {
+                    var failure = new VisualRefreshFailureEntity();
+                    failure.setJobId(jobId);
+                    failure.setGid(gid);
+                    failure.setError("画廊不存在或没有归档文件名");
+                    failureMapper.insert(failure);
+                    job.setLastError("GID " + gid + " 缺少归档文件");
+                }
+                job.setFailed(unavailable.size());
+                job.setProcessed(unavailable.size());
             } else {
+                Set<Long> indexed = force ? Set.of() : fingerprintService.indexedGids();
                 targets = force ? all : all.stream()
-                        .filter(gallery -> !fingerprintService.hasArchiveFingerprints(gallery.getGid()))
+                        .filter(gallery -> !indexed.contains(gallery.getGid()))
                         .toList();
             }
             job.setStatus("RUNNING");
             job.setStartedAt(new Date());
-            job.setTotal(targets.size());
+            job.setTotal(targets.size() + job.getFailed());
             jobMapper.updateById(job);
             log.info("视觉指纹刷新开始, jobId: {}, force: {}, total: {}", jobId, force, targets.size());
 
@@ -183,9 +205,7 @@ public class VisualHistoryRefreshService {
                 for (EhGalleriesEntity gallery : targets) {
                     job.setCurrentGid(gallery.getGid());
                     try {
-                        int inserted = refreshGallery(archiveSession, gallery);
-                        if (inserted <= 0) throw new IllegalStateException("归档中没有可解码的采样图片");
-                        reviewService.refreshVisualEvidenceForGid(gallery.getGid());
+                        refreshGallery(archiveSession, gallery, () -> {});
                         job.setSucceeded(job.getSucceeded() + 1);
                     } catch (Exception failure) {
                         String error = truncate(describe(failure));
@@ -218,9 +238,34 @@ public class VisualHistoryRefreshService {
         }
     }
 
-    /** 定位归档、计算采样指纹并保存；单本失败不阻止其余记录继续处理。 */
-    private int refreshGallery(SynologyArchiveReader.ArchiveSession archiveSession,
-                               EhGalleriesEntity gallery) throws Exception {
+    public void indexDownloaded(Long gid, Runnable heartbeat) throws Exception {
+        var gallery = galleriesMapper.selectById(gid);
+        if (gallery == null || gallery.getFilename() == null || gallery.getFilename().isBlank()) {
+            throw new IllegalStateException("缺少群晖下载文件名");
+        }
+        heartbeat.run();
+        // Download Station 下载完成时尚未归入合集。
+        gallery.setStoragePath("");
+        try (var session = archiveReader.openSession()) {
+            refreshGallery(session, gallery, heartbeat);
+        }
+    }
+
+    private void refreshGallery(SynologyArchiveReader.ArchiveSession session,
+                                EhGalleriesEntity gallery, Runnable heartbeat) throws Exception {
+        var sample = locateSamples(session, gallery);
+        int pages = fingerprintService.replace(gallery.getGid(), sample.pages());
+        if (pages <= 0) throw new IllegalStateException("归档中没有可解码的采样图片");
+        try {
+            var index = fingerprintService.generateIndex(gallery, sample, heartbeat);
+            if (!index.isComplete()) throw new IllegalStateException("V3 已保留 DINOv2，需补全：" + index.getWarning());
+        } finally {
+            reviewService.refreshVisualEvidenceForGid(gallery.getGid());
+        }
+    }
+
+    private ArchiveVisualFingerprintExtractor.Samples locateSamples(SynologyArchiveReader.ArchiveSession archiveSession,
+                                                                    EhGalleriesEntity gallery) throws Exception {
         String primaryDirectory = normalizeDirectory(gallery.getStoragePath());
         try {
             return readFingerprints(archiveSession, primaryDirectory, gallery.getFilename(), gallery);
@@ -255,11 +300,11 @@ public class VisualHistoryRefreshService {
     }
 
     /** 复用任务级归档连接读取指纹，减少批量刷新时的反复建连。 */
-    private int readFingerprints(SynologyArchiveReader.ArchiveSession archiveSession,
+    private ArchiveVisualFingerprintExtractor.Samples readFingerprints(SynologyArchiveReader.ArchiveSession archiveSession,
                                  String directory, String filename,
                                  EhGalleriesEntity gallery) throws Exception {
-        return archiveSession.read(directory, filename, input -> fingerprintService.replace(gallery.getGid(),
-                extractor.extract(input, gallery.getGid(), gallery.getPageCount())));
+        return archiveSession.read(directory, filename,
+                input -> extractor.capture(input, gallery.getGid(), gallery.getPageCount()));
     }
 
     private static String normalizeDirectory(String value) {
@@ -284,7 +329,7 @@ public class VisualHistoryRefreshService {
         job.setId(UUID.randomUUID().toString());
         job.setStatus("QUEUED");
         job.setForceRefresh(force);
-        job.setAlgorithmVersion(PerceptualHash.ALGORITHM_VERSION);
+        job.setAlgorithmVersion(GalleryVisualMatching.ALGORITHM_VERSION);
         job.setTotal(0);
         job.setProcessed(0);
         job.setSucceeded(0);

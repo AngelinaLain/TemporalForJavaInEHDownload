@@ -36,7 +36,7 @@
       <el-alert :title="item.matchReason || '没有详细匹配理由'" type="warning" :closable="false" show-icon />
       <div v-if="hasVisualEvidence(item)" class="visual-evidence">
         <div class="visual-summary">
-          <div><span>视觉相似度</span><strong>{{ item.visualSimilarity }}%</strong></div>
+          <div><span>视觉相似度 {{ item.visualAlgorithmVersion ? 'V' + item.visualAlgorithmVersion : '' }}</span><strong>{{ item.visualSimilarity }}%</strong></div>
           <div><span>匹配采样页</span><strong>{{ item.visualMatchedPages }}</strong></div>
           <div><span>采样覆盖率</span><strong>{{ item.visualSampleCoverage }}%</strong></div>
           <div><span>质量差</span><strong>{{ item.visualQualityDelta }}%</strong></div>

@@ -6,12 +6,16 @@ import com.checker.dto.GalleryVisualMatch;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 
 /**
  * 按页面先后顺序比较两本画廊的抽样指纹，允许中间多出广告页或缺页，输出相似度与推荐版本。
  */
 public final class GalleryVisualMatching {
+    /** V3 组合 V2 感知哈希和同版本 DINOv2。不得修改元数据分桶或原有哈希的版本。 */
+    public static final int ALGORITHM_VERSION = 3;
     private GalleryVisualMatching() {
     }
 
@@ -34,6 +38,38 @@ public final class GalleryVisualMatching {
     public static GalleryVisualMatch match(Long leftGid, List<GalleryPageFingerprint> leftInput,
                                            Long rightGid, List<GalleryPageFingerprint> rightInput,
                                            DedupeSettings settings) {
+        return align(leftGid, leftInput, rightGid, rightInput, settings, null, null);
+    }
+
+    /** 向量不完整或版本不同，整对退回 V2，不能把缺失页当成反例。 */
+    public static GalleryVisualMatch matchV3(Long leftGid, List<GalleryPageFingerprint> left,
+                                             Long rightGid, List<GalleryPageFingerprint> right,
+                                             DedupeSettings settings, Vectors a, Vectors b) {
+        if (a == null || b == null || a.version() == null || a.version().isBlank() || !a.version().equals(b.version())
+                || !a.covers(left) || !b.covers(right)) {
+            return match(leftGid, left, rightGid, right, settings);
+        }
+        return align(leftGid, left, rightGid, right, settings, a, b);
+    }
+
+    public record Vectors(String version, Map<Integer, float[]> pages) {
+        private boolean covers(List<GalleryPageFingerprint> hashes) {
+            if (hashes == null || hashes.isEmpty() || pages == null) return false;
+            for (var page : hashes) {
+                if (page == null || page.getPageIndex() == null) return false;
+                float[] values = pages.get(page.getPageIndex());
+                if (values == null || values.length != 384) return false;
+                double norm = 0;
+                for (float v : values) norm += (double) v * v;
+                if (!Double.isFinite(norm) || Math.abs(norm - 1) > 0.001) return false;
+            }
+            return true;
+        }
+    }
+
+    private static GalleryVisualMatch align(Long leftGid, List<GalleryPageFingerprint> leftInput,
+                                            Long rightGid, List<GalleryPageFingerprint> rightInput,
+                                            DedupeSettings settings, Vectors a, Vectors b) {
         if (settings == null) throw new IllegalArgumentException("去重参数不能为空");
         List<GalleryPageFingerprint> left = ordered(leftInput);
         List<GalleryPageFingerprint> right = ordered(rightInput);
@@ -44,6 +80,7 @@ public final class GalleryVisualMatching {
         int[][] dp = new int[left.size() + 1][right.size() + 1];
         int[][] costs = new int[left.size() + 1][right.size() + 1];
         byte[][] steps = new byte[left.size() + 1][right.size() + 1];
+        double[][] similarities = new double[left.size()][right.size()];
         for (int i = 0; i < left.size(); i++) {
             for (int j = 0; j < right.size(); j++) {
                 int bestCount = dp[i][j + 1];
@@ -55,10 +92,18 @@ public final class GalleryVisualMatching {
                     step = 2;
                 }
                 int distance = pageDistance(left.get(i), right.get(j));
+                boolean eligible = distance <= settings.visualPageDistance();
+                double cosine = 0;
+                if (a != null) {
+                    cosine = VectorSimilarity.cosine(a.pages().get(left.get(i).getPageIndex()),
+                            b.pages().get(right.get(j).getPageIndex()));
+                    similarities[i][j] = cosine;
+                    eligible = cosine >= 0.94 || (eligible && cosine >= 0.86);
+                }
                 int diagonalCount = dp[i][j] + 1;
-                int diagonalCost = costs[i][j] + distance;
+                int diagonalCost = costs[i][j] + distance + (a == null ? 0 : (int) Math.round((1 - cosine) * 128));
                 // 先尽量匹配更多页面；有多个同样长的对齐结果时，选整体哈希差异更小的一组。
-                if (distance <= settings.visualPageDistance()
+                if (eligible
                         && (better(diagonalCount, diagonalCost, bestCount, bestCost)
                         || diagonalCount == bestCount && diagonalCost == bestCost)) {
                     bestCount = diagonalCount;
@@ -75,6 +120,8 @@ public final class GalleryVisualMatching {
         int j = right.size();
         int matched = 0;
         int totalDistance = 0;
+        double totalCosine = 0;
+        int recovered = 0;
         long leftPixels = 0;
         long rightPixels = 0;
         int leftQuality = 0;
@@ -84,7 +131,10 @@ public final class GalleryVisualMatching {
                 GalleryPageFingerprint lp = left.get(i - 1);
                 GalleryPageFingerprint rp = right.get(j - 1);
                 matched++;
-                totalDistance += pageDistance(lp, rp);
+                int distance = pageDistance(lp, rp);
+                totalDistance += distance;
+                totalCosine += similarities[i - 1][j - 1];
+                if (distance > settings.visualPageDistance()) recovered++;
                 leftPixels += pixels(lp);
                 rightPixels += pixels(rp);
                 leftQuality += value(lp.getQuality());
@@ -100,6 +150,9 @@ public final class GalleryVisualMatching {
 
         int coverage = (int) Math.round(matched * 100D / Math.min(left.size(), right.size()));
         int pageSimilarity = matched == 0 ? 0 : (int) Math.round((1D - totalDistance / (64D * matched)) * 100D);
+        if (a != null && matched > 0) {
+            pageSimilarity = (int) Math.round(0.30 * pageSimilarity + 70 * totalCosine / matched);
+        }
         int similarity = matched == 0 ? 0 : (int) Math.round(coverage * 0.70 + pageSimilarity * 0.30);
         double leftScore = qualityScore(leftPixels, leftQuality, matched);
         double rightScore = qualityScore(rightPixels, rightQuality, matched);
@@ -119,13 +172,17 @@ public final class GalleryVisualMatching {
             reason += "；画质差距未达到 " + settings.visualQualityDelta() + "%，暂不推荐版本";
         }
 
+        if (a != null) {
+            reason = "V3 DINOv2 + 感知哈希 · " + reason;
+            if (matched > 0) reason += String.format(Locale.ROOT, "；匹配页向量均值 %.3f，跨哈希阈值找回 %d 页", totalCosine / matched, recovered);
+        }
         return GalleryVisualMatch.builder()
                 .leftGid(leftGid).rightGid(rightGid)
                 .similarity(similarity).matchedPages(matched)
                 .leftSamples(left.size()).rightSamples(right.size())
                 .sampleCoverage(coverage).orderConsistency(matched > 1 ? 100 : matched * 100)
                 .recommendedGid(recommended).qualityDelta(qualityDelta)
-                .reason(reason).algorithmVersion(PerceptualHash.ALGORITHM_VERSION)
+                .reason(reason).algorithmVersion(a == null ? PerceptualHash.ALGORITHM_VERSION : ALGORITHM_VERSION)
                 .build();
     }
 

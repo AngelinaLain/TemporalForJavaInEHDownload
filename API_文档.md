@@ -430,13 +430,16 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 
 | 方法 | 路径 | 请求/响应 |
 | --- | --- | --- |
-| GET | `/api/visual-dedup/status` | 返回 `algorithmVersion`、`fingerprintedGalleries`、`latestJob`、`failedGalleries` |
+| GET | `/api/visual-dedup/status` | `algorithmVersion=3`，`hashedGalleries` 为 V2 哈希数（按画廊计），`fingerprintedGalleries` 和 `partialGalleries` 分别为完整和待补全的 V3 索引数，另有 `latestJob`、`failedGalleries` |
+| GET | `/api/visual-dedup/compare?leftGid=123&rightGid=456` | 只读对照。`baseline` 是 V2，`current` 按可用证据返回 V3 或回退 V2，`galleries` 含两侧模型来源、版本、可选 CLIP 标签和告警 |
 | POST | `/api/visual-dedup/refresh` | 可选请求体 `{"force":false}`；启动历史指纹刷新并返回任务 |
-| POST | `/api/visual-dedup/refresh/retry` | 请求体 `{"gids":[123,456]}`；重试指定失败项并返回任务 |
+| POST | `/api/visual-dedup/refresh/retry` | 请求体 `{"gids":[123,456]}`，仅补全指定归档或重试失败项，允许指定已有重复标记的画廊 |
 | POST | `/api/visual-dedup/ai-review` | 请求体 `{"leftGid":123,"rightGid":456}`；发起 AI 视觉复核，返回 `jobId` 与 `workflowId` |
 | GET | `/api/visual-dedup/ai-review/{jobId}` | 返回 `{job, result}`；任务不存在时返回业务码 `404` |
 
 已有刷新任务运行时返回业务码 `409`；重试列表非法时返回 `400`。
+
+普通补全跳过已完成的同版本索引，强制刷新会重读归档并复用仍匹配的向量。启用 Image AI 时会发送抽样缩略图。仅 CPU 降级或 CLIP 失败时，已生成的 DINOv2 仍可供同版本比较，该项会列入补全失败记录以便重试。对照不触发 NAS 读取、推理、聚类或审核写入。
 
 ### AI 视觉复核任务
 
@@ -690,7 +693,7 @@ X-AI-Internal-Token: <AI_INTERNAL_TOKEN>
 
 ### `GET /api/ai/embedding/status`
 
-返回 `enabled`、`available`、`model`、`modelVersion`、`inputSize`、`modelPath`。只有 `available` 为 `true` 时视觉复核才能执行，该字段同时要求功能开启且模型文件存在。
+本地配置包括 `enabled`、`available`、`model`、`modelVersion`、`inputSize`、`modelPath`。`available` 仅表示本地功能已开启且模型文件存在。启用远端推理时，还会返回 `remoteEnabled` 及探测到的 `dinoVersion`、`clipVersion` 或故障说明 `remoteError`。远端 DINOv2 可用时，视觉 V3 与 AI 复核均可在没有本地模型的情况下运行。
 
 ### `POST /api/ai/embedding`
 

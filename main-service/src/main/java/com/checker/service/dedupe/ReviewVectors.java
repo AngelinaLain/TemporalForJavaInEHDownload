@@ -20,9 +20,9 @@ import java.util.*;
 /** 只在一次复核内共享状态。两侧的 DINOv2 必须使用同一个后端及同一个预处理版本。 */
 final class ReviewVectors {
     private static final List<String> PROMPTS = List.of(
-            "a manga cover with a title", "a comic story page with panels and speech bubbles",
-            "a full page illustration", "an advertisement or recruitment poster",
-            "a page of translation credits", "a blank page");
+            "a manga book cover with large stylized title lettering", "a manga comic strip page in black and white",
+            "a colorful anime drawing without text or panels", "a recruitment flyer with a QR code and contact details",
+            "a plain page containing only a list of credits in small text", "a solid blank page with no text");
     private static final List<String> LABELS = List.of("封面", "漫画正文", "整页插画", "广告或招募", "制作人员页", "空白页");
 
     @FunctionalInterface
@@ -34,7 +34,7 @@ final class ReviewVectors {
     record Pair(Map<Integer, GalleryPageEmbeddingEntity> left, Map<Integer, GalleryPageEmbeddingEntity> right,
                 Map<String, Object> details, List<String> warnings) {}
 
-    private record Model(String name, String version, int dimension) {
+    record Model(String name, String version, int dimension) {
         boolean local() { return name.equals("local"); }
         boolean clip() { return name.equals("clip"); }
         String cacheKey() {
@@ -60,6 +60,15 @@ final class ReviewVectors {
     }
 
     Pair load(Side left, Side right) throws Exception {
+        return loadSides(left, Objects.requireNonNull(right));
+    }
+
+    /** 单本建索引沿用复核的版本校验、缓存与 CPU 回退。 */
+    Pair index(Side gallery) throws Exception {
+        return loadSides(gallery, null);
+    }
+
+    private Pair loadSides(Side left, Side right) throws Exception {
         var status = ai.embeddingStatus();
         boolean local = Boolean.TRUE.equals(status.get("available"));
         String dino = (String) status.get("dinoVersion");
@@ -68,14 +77,14 @@ final class ReviewVectors {
             Model gpu = new Model("dinov2", dino, 384);
             try {
                 var first = remoteSide(left, gpu, clip);
-                var second = remoteSide(right, gpu, clip);
+                var second = right == null ? new RemoteSide(null, null) : remoteSide(right, gpu, clip);
                 if (clip != null) describe(first.clip(), second.clip(), clip);
                 else if (Boolean.TRUE.equals(status.get("clipEnabled"))) warnings.add("未发现兼容的 CLIP 模型");
                 details.put("gpuName", status.get("gpuName"));
                 return result(first.dino(), second.dino(), gpu);
             } catch (GpuFailure failure) {
                 if (!local) throw new IllegalStateException("远端 DINOv2 推理失败，且本地 ONNX 不可用");
-                warnings.add("远端 DINOv2 推理失败，已对两侧使用本地 CPU");
+                warnings.add("远端 DINOv2 推理失败，已使用本地 CPU");
             }
         } else if (Boolean.TRUE.equals(status.get("remoteEnabled"))) {
             warnings.add(status.getOrDefault("remoteError", "GPU 不可用") + "，已使用本地 CPU");
@@ -85,7 +94,7 @@ final class ReviewVectors {
         }
         dinoComputed = false;
         Model cpu = new Model("local", version, 0);
-        return result(localSide(left, cpu), localSide(right, cpu), cpu);
+        return result(localSide(left, cpu), right == null ? null : localSide(right, cpu), cpu);
     }
 
     private Pair result(Cache left, Cache right, Model model) {
@@ -93,7 +102,7 @@ final class ReviewVectors {
         details.put("modelVersion", model.version());
         details.put("dinoCached", !dinoComputed);
         details.put("remoteImagesAttempted", sentImages);
-        return new Pair(left.rows, right.rows, details, warnings);
+        return new Pair(left.rows, right == null ? Map.of() : right.rows, details, warnings);
     }
 
     private record RemoteSide(Cache dino, Cache clip) {}
@@ -150,18 +159,21 @@ final class ReviewVectors {
     }
 
     private void remoteBatch(Cache cache, List<byte[]> pages) {
-        VisualBatch batch;
         Model model = cache.model;
-        heartbeat.run();
-        try {
-            sentImages = true;
-            batch = ai.embedBatch(model.name(), model.version(), pages);
-            batch.validate(model.version(), model.dimension(), pages.size());
-        } catch (Exception failure) {
-            throw new GpuFailure(failure);
-        }
-        for (int i = 0; i < cache.missing.size(); i++) {
-            cache.save(cache.missing.get(i), batch.model(), batch.vectors()[i]);
+        for (int start = 0; start < pages.size(); start += 16) {
+            List<byte[]> chunk = pages.subList(start, Math.min(start + 16, pages.size()));
+            VisualBatch batch;
+            heartbeat.run();
+            try {
+                sentImages = true;
+                batch = ai.embedBatch(model.name(), model.version(), chunk);
+                batch.validate(model.version(), model.dimension(), chunk.size());
+            } catch (Exception failure) {
+                throw new GpuFailure(failure);
+            }
+            for (int i = 0; i < chunk.size(); i++) {
+                cache.save(cache.missing.get(start + i), batch.model(), batch.vectors()[i]);
+            }
         }
     }
 
@@ -202,18 +214,33 @@ final class ReviewVectors {
         Map<String, List<Integer>> result = new LinkedHashMap<>();
         cache.rows.forEach((index, row) -> {
             float[] image = EmbeddingCodec.decode(row.getEmbedding(), row.getDimensions());
-            double best = Double.NEGATIVE_INFINITY;
-            int label = 0;
-            for (int i = 0; i < prompts.length; i++) {
-                double similarity = VectorSimilarity.cosine(image, prompts[i]);
-                if (similarity > best) {
-                    best = similarity;
-                    label = i;
-                }
-            }
-            result.computeIfAbsent(LABELS.get(label), ignored -> new ArrayList<>()).add(index + 1);
+            result.computeIfAbsent(classify(image, prompts), ignored -> new ArrayList<>()).add(index + 1);
         });
         return result;
+    }
+
+    static String classify(float[] image, float[][] prompts) {
+        double best = Double.NEGATIVE_INFINITY, second = Double.NEGATIVE_INFINITY;
+        int label = 0;
+        for (int i = 0; i < prompts.length; i++) {
+            double similarity = VectorSimilarity.cosine(image, prompts[i]);
+            if (similarity > best) {
+                second = best;
+                best = similarity;
+                label = i;
+            } else second = Math.max(second, similarity);
+        }
+        // 两个候选过于接近时不强行分类。余弦差不是置信概率。
+        return best - second < 0.005 ? "待确认" : LABELS.get(label);
+    }
+
+    static String fingerprint(GalleryPageFingerprint page) {
+        String source = page.getPerceptualHash() + ":" + page.getCenterHash() + ":" + page.getAlgorithmVersion();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     /** 只返回本次抽样中指纹仍然有效的向量，避免旧页干扰覆盖率。 */
@@ -229,10 +256,8 @@ final class ReviewVectors {
             gid = side.gallery().getGid();
             var persisted = mapper.selectList(new QueryWrapper<GalleryPageEmbeddingEntity>()
                     .eq("gid", gid).eq("model_version", model.cacheKey()).eq("crop_type", "FULL"));
-            var digest = MessageDigest.getInstance("SHA-256");
             for (var page : side.pages()) {
-                String source = page.getPerceptualHash() + ":" + page.getCenterHash() + ":" + page.getAlgorithmVersion();
-                fingerprints.put(page.getPageIndex(), HexFormat.of().formatHex(digest.digest(source.getBytes(StandardCharsets.UTF_8))));
+                fingerprints.put(page.getPageIndex(), fingerprint(page));
             }
             for (var row : persisted) {
                 if (model.cacheKey().equals(row.getModelVersion()) && fingerprints.containsKey(row.getPageIndex())

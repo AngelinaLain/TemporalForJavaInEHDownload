@@ -156,6 +156,14 @@ public class SingleGalleryDownloadWorkflowImpl implements SingleGalleryDownloadW
 
                     databaseActivity.updateGalleryStatus(gallery.getGid(), DownloadStatus.DOWNLOADED.getValue());
 
+                    if (Workflow.getVersion("synology-visual-index-v3", Workflow.DEFAULT_VERSION, 1) == 1) {
+                        try {
+                            synologyLongPollActivity.indexSynologyArchive(gallery.getGid());
+                        } catch (ActivityFailure failure) {
+                            log.warn("群晖归档视觉索引失败，继续入库, GID: {}", gallery.getGid());
+                        }
+                    }
+
                     runKomgaImport(gallery, settings,
                             "⚠️ Komga 入库超时",
                             "未识别或尝试补偿入库失败: " + gallery.getTitle(),

@@ -2,6 +2,7 @@ package com.checker.manager.dedupe;
 
 import com.checker.dedupe.PerceptualHash;
 import com.checker.dto.GalleryPageFingerprint;
+import com.checker.manager.archive.ArchiveSampleImageExtractor.SampleImage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -14,6 +15,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -48,6 +51,20 @@ public class ArchiveVisualFingerprintExtractor {
      * @throws IOException 所有采样页的视觉指纹均计算失败时抛出
      */
     public List<GalleryPageFingerprint> extract(InputStream archive, Long gid, Integer expectedPages) throws IOException {
+        return scan(archive, gid, expectedPages, null);
+    }
+
+    public record Samples(List<GalleryPageFingerprint> pages, Map<Integer, SampleImage> images) {}
+
+    /** 在同一次 ZIP 扫描中保留待推理的压缩图片，避免再次读 NAS。 */
+    public Samples capture(InputStream archive, Long gid, Integer expectedPages) throws IOException {
+        Map<Integer, SampleImage> images = new LinkedHashMap<>();
+        var pages = scan(archive, gid, expectedPages, images);
+        return new Samples(pages, images);
+    }
+
+    private List<GalleryPageFingerprint> scan(InputStream archive, Long gid, Integer expectedPages,
+                                               Map<Integer, SampleImage> images) throws IOException {
         Set<Integer> selected = sampleIndexes(expectedPages, SAMPLE_COUNT);
         List<PendingFingerprint> pending = new ArrayList<>();
         int imageIndex = 0;
@@ -58,12 +75,21 @@ public class ArchiveVisualFingerprintExtractor {
                     zip.closeEntry();
                     continue;
                 }
-                boolean shouldHash = isLikelyCover(entry.getName())
-                        || (selected.isEmpty() ? imageIndex < SAMPLE_COUNT : selected.contains(imageIndex));
-                if (shouldHash) {
-                    byte[] image = zip.readAllBytes();
+                // 最多额外保留一张命名封面，均匀抽取的尾页仍要参与比较。
+                boolean regular = selected.isEmpty() ? imageIndex < SAMPLE_COUNT : selected.contains(imageIndex);
+                boolean extraCover = isLikelyCover(entry.getName()) && !regular
+                        && pending.stream().noneMatch(p -> isLikelyCover(p.pageName()));
+                if (regular || extraCover) {
+                    byte[] image = zip.readNBytes(20 * 1024 * 1024 + 1);
+                    if (image.length > 20 * 1024 * 1024) {
+                        log.warn("跳过超过 20 MiB 的抽样页, gid={}, page={}", gid, imageIndex);
+                        zip.closeEntry();
+                        imageIndex++;
+                        continue;
+                    }
                     int pageIndex = imageIndex;
                     String pageName = entry.getName();
+                    if (images != null) images.put(pageIndex, new SampleImage(pageIndex, pageName, "application/octet-stream", image));
                     CompletableFuture<GalleryPageFingerprint> future = CompletableFuture.supplyAsync(() -> {
                         try {
                             return PerceptualHash.fingerprint(new ByteArrayInputStream(image),

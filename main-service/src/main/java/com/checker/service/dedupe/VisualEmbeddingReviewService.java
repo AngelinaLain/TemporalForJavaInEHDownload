@@ -181,7 +181,7 @@ public class VisualEmbeddingReviewService {
         Set<Integer> usedRight = new HashSet<>();
         List<PageScore> scores = new ArrayList<>();
         for (PageCandidate candidate : candidates) {
-            if (candidate.hashDistance() > 20 || usedLeft.contains(candidate.leftPage())
+            if (usedLeft.contains(candidate.leftPage())
                     || usedRight.contains(candidate.rightPage())) continue;
             GalleryPageEmbeddingEntity left = leftEmbeddings.get(candidate.leftPage());
             GalleryPageEmbeddingEntity right = rightEmbeddings.get(candidate.rightPage());
@@ -191,6 +191,7 @@ public class VisualEmbeddingReviewService {
             double cosine = VectorSimilarity.cosine(
                     EmbeddingCodec.decode(left.getEmbedding(), left.getDimensions()),
                     EmbeddingCodec.decode(right.getEmbedding(), right.getDimensions()));
+            if (candidate.hashDistance() > 20 && cosine < high) continue;
             scores.add(new PageScore(candidate.leftPage(), candidate.rightPage(), candidate.hashDistance(), cosine));
             usedLeft.add(candidate.leftPage());
             usedRight.add(candidate.rightPage());
@@ -216,9 +217,14 @@ public class VisualEmbeddingReviewService {
         if (embeddingSimilarity >= high && coverage >= 0.6D) {
             decision = "SAME_CONTENT";
             reason = "向量相似度和采样页覆盖率均达到高相似阈值";
-        } else if (embeddingSimilarity >= ambiguous || (hashSimilarity >= 0.82D && coverage >= 0.35D)) {
+        } else if ((embeddingSimilarity >= ambiguous && (matched >= 2 || possible <= 2))
+                || (hashSimilarity >= 0.82D && coverage >= 0.35D)) {
             decision = "POSSIBLE_VARIANT";
             reason = "存在较强视觉相似证据，但尚不足以自动确认同一内容";
+        } else if (matched == 1 && possible > 2) {
+            decision = "INSUFFICIENT_EVIDENCE";
+            confidence = 0.2D;
+            reason = "仅一页向量相似，可能是共用封面或尾页，需更多正文证据";
         } else {
             decision = "DIFFERENT_CONTENT";
             confidence = clamp(1D - confidence);

@@ -1,12 +1,17 @@
 package com.checker.service.dedupe;
 
 import com.checker.dao.dedupe.GalleryPageEmbeddingMapper;
+import com.checker.dao.dedupe.VisualIndexMapper;
+import com.checker.dedupe.DedupeSettings;
+import com.checker.dedupe.GalleryVisualMatching;
 import com.checker.dto.GalleryPageFingerprint;
 import com.checker.dto.VisualBatch;
 import com.checker.dto.VisualEmbedding;
 import com.checker.entity.EhGalleriesEntity;
 import com.checker.manager.ai.AiInternalClient;
 import com.checker.manager.archive.ArchiveSampleImageExtractor.SampleImage;
+import com.checker.manager.dedupe.ArchiveVisualFingerprintExtractor.Samples;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.checker.model.dataobject.dedupe.GalleryPageEmbeddingEntity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -63,6 +68,65 @@ class ReviewVectorsTest {
             return batch(invocation.getArgument(1), clip ? 512 : 384, 1);
         });
         when(ai.embedTexts(eq("clip"), anyList())).thenReturn(batch("clip", 512, 6));
+    }
+
+    @Test
+    void publishedIndexReadsOnlyTheSameArchivePagesAndStopsUsingChangedEvidence() throws Exception {
+        var indexes = mock(VisualIndexMapper.class);
+        var service = new VisualIndexService(indexes, mapper, ai, new ObjectMapper());
+        var page = left.pages().get(0);
+        page.setAlgorithmVersion(2);
+        page.setSource("ARCHIVE");
+        page.setPerceptualHash("aaaaaaaaaaaaaaaa");
+        page.setCenterHash("aaaaaaaaaaaaaaaa");
+        List<GalleryPageEmbeddingEntity> rows = new ArrayList<>();
+        when(mapper.upsert(any())).thenAnswer(call -> { rows.add(call.getArgument(0)); return 1; });
+        var samples = new Samples(left.pages(), images.read(left.gallery(), Set.of(4)));
+        var index = service.generate(left.gallery(), samples, () -> {});
+        assertTrue(index.isComplete());
+        assertEquals("gpu-dino224-v1:dino", index.getDinoVersion());
+        assertEquals("gpu-clip512-v1:clip", index.getClipVersion());
+        verify(indexes).publish(index);
+        when(indexes.selectById(1L)).thenReturn(index);
+        when(mapper.selectList(any())).thenReturn(rows);
+        assertTrue(service.summary(1L).get("labels").toString().contains("封面"));
+        var stored = service.vectors(1L, left.pages());
+        assertEquals(384, stored.pages().get(4).length);
+        page.setCenterHash("0000000000000000");
+        var changed = service.vectors(1L, left.pages());
+        assertTrue(changed.pages().isEmpty());
+        assertEquals(2, GalleryVisualMatching.matchV3(1L, left.pages(), 2L, left.pages(),
+                DedupeSettings.defaults(), changed, stored).getAlgorithmVersion());
+        page.setSource("PREVIEW");
+        assertNull(service.vectors(1L, left.pages()));
+    }
+
+    @Test
+    void offlineGpuPublishesRetryableCpuIndexWithoutClipLabels() throws Exception {
+        var indexes = mock(VisualIndexMapper.class);
+        var service = new VisualIndexService(indexes, mapper, ai, new ObjectMapper());
+        when(ai.embeddingStatus()).thenReturn(Map.of("available", true, "remoteEnabled", true, "modelVersion", "cpu"));
+        when(ai.embed(any(), anyString())).thenReturn(VisualEmbedding.builder().model("int8").modelVersion("cpu")
+                .dimensions(384).values(batch("cpu", 384, 1).vectors()[0]).build());
+        var samples = new Samples(left.pages(), images.read(left.gallery(), Set.of(4)));
+        var index = service.generate(left.gallery(), samples, () -> {});
+        verify(indexes).publish(index);
+        assertFalse(index.isComplete());
+        assertEquals("LOCAL_CPU", index.getBackend());
+        assertEquals("cpu", index.getDinoVersion());
+        assertNull(index.getLabels());
+        assertNotNull(index.getWarning());
+    }
+
+    @Test
+    void indexesOneArchiveAndAbstainsWhenLabelsTie() throws Exception {
+        var result = new ReviewVectors(ai, mapper, images, () -> {}).index(left);
+        assertEquals(Map.of("封面", List.of(5)), result.details().get("leftLabels"));
+        assertFalse(result.details().containsKey("rightLabels"));
+        assertTrue(result.right().isEmpty());
+        assertEquals("待确认", ReviewVectors.classify(new float[]{1, 0}, new float[][]{{1, 0}, {1, 0}}));
+        verify(images).read(any(), anySet());
+        verify(mapper, times(2)).upsert(any());
     }
 
     @Test

@@ -39,9 +39,15 @@ class VisualHistoryRefreshServiceTest {
     private final DedupeReviewService reviewService = mock(DedupeReviewService.class);
     private final AtomicReference<VisualRefreshJobEntity> storedJob = new AtomicReference<>();
     private VisualHistoryRefreshService service;
+    private final ArchiveVisualFingerprintExtractor.Samples samples =
+            new ArchiveVisualFingerprintExtractor.Samples(List.of(new com.checker.dto.GalleryPageFingerprint()), java.util.Map.of());
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
+        var ready = new com.checker.model.dataobject.dedupe.VisualIndexEntity();
+        ready.setComplete(true);
+        when(fingerprintService.replace(any(), any())).thenReturn(1);
+        when(fingerprintService.generateIndex(any(), any(), any())).thenReturn(ready);
         doAnswer(invocation -> {
             storedJob.set(invocation.getArgument(0));
             return 1;
@@ -50,6 +56,18 @@ class VisualHistoryRefreshServiceTest {
         when(archiveReader.openSession()).thenReturn(archiveSession);
         service = new VisualHistoryRefreshService(galleriesMapper, jobMapper, failureMapper,
                 fingerprintService, extractor, archiveReader, reviewService, Runnable::run);
+    }
+
+    @Test
+    void downloadStationUsesTheSameSingleArchiveIndexAndRefreshesReviews() throws Exception {
+        var gallery = gallery(7L, "archive.zip");
+        when(galleriesMapper.selectById(7L)).thenReturn(gallery);
+        when(archiveSession.read(anyString(), anyString(), any())).thenReturn(samples);
+        Runnable heartbeat = () -> {};
+        service.indexDownloaded(7L, heartbeat);
+        verify(fingerprintService).generateIndex(gallery, samples, heartbeat);
+        verify(reviewService).refreshVisualEvidenceForGid(7L);
+        verify(archiveSession).close();
     }
 
     @Test
@@ -69,16 +87,18 @@ class VisualHistoryRefreshServiceTest {
     }
 
     @Test
-    void nonForcedRefreshStillSkipsGalleriesWithArchiveFingerprints() throws Exception {
+    void nonForcedRefreshSkipsOnlyCurrentV3IndexesEvenWhenBothHaveV2Hashes() throws Exception {
         when(galleriesMapper.selectList(any())).thenReturn(List.of(
                 gallery(1L, "existing.cbz"), gallery(2L, "missing.cbz")));
         when(fingerprintService.hasArchiveFingerprints(1L)).thenReturn(true);
-        when(fingerprintService.hasArchiveFingerprints(2L)).thenReturn(false);
-        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(1);
+        when(fingerprintService.hasArchiveFingerprints(2L)).thenReturn(true);
+        when(fingerprintService.indexedGids()).thenReturn(java.util.Set.of(1L));
+        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(samples);
 
         VisualRefreshJobEntity result = service.start(false);
 
         assertEquals(1, result.getTotal());
+        assertEquals(3, result.getAlgorithmVersion());
         assertEquals(1, result.getSucceeded());
         verify(archiveSession, never()).read(nullable(String.class), org.mockito.ArgumentMatchers.eq("existing.cbz"), any());
         verify(archiveSession).read(nullable(String.class), org.mockito.ArgumentMatchers.eq("missing.cbz"), any());
@@ -89,7 +109,7 @@ class VisualHistoryRefreshServiceTest {
         when(galleriesMapper.selectList(any())).thenReturn(List.of(
                 gallery(10L, "chosen.cbz"), gallery(20L, "other.cbz")));
         when(fingerprintService.hasArchiveFingerprints(10L)).thenReturn(true);
-        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(1);
+        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(samples);
 
         VisualRefreshJobEntity result = service.retry(List.of(10L, 10L));
 
@@ -105,7 +125,7 @@ class VisualHistoryRefreshServiceTest {
         when(galleriesMapper.selectList(any())).thenReturn(List.of(
                 gallery(1L, "first.cbz"), gallery(2L, "second.cbz")));
         when(fingerprintService.hasArchiveFingerprints(any())).thenReturn(false);
-        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(1);
+        when(archiveSession.read(nullable(String.class), anyString(), any())).thenReturn(samples);
 
         VisualRefreshJobEntity result = service.start(false);
 
@@ -125,7 +145,7 @@ class VisualHistoryRefreshServiceTest {
                 .thenThrow(new NoSuchFileException("/data/komga-library/missing-series"));
         when(archiveSession.listArchives("")).thenReturn(List.of("[303] actual title.cbz"));
         when(archiveSession.read(org.mockito.ArgumentMatchers.eq(""),
-                org.mockito.ArgumentMatchers.eq("[303] actual title.cbz"), any())).thenReturn(1);
+                org.mockito.ArgumentMatchers.eq("[303] actual title.cbz"), any())).thenReturn(samples);
 
         VisualRefreshJobEntity result = service.start(false);
 

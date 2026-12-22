@@ -63,6 +63,28 @@ class DedupeReviewServiceTest {
     }
 
     @Test
+    void archivedV3ConflictBlocksAutomaticMatchButHumanDecisionStillWins() {
+        var reviews = mock(DedupeReviewMapper.class);
+        var visual = mock(VisualFingerprintService.class);
+        var configured = new DedupeReviewService(reviews, null, visual, settingsService);
+        var first = gallery(1L, "作品", "同名作品", "artist:a");
+        var second = gallery(2L, "作品", "同名作品", "artist:a");
+        first.setFilename("a.zip");
+        second.setFilename("b.zip");
+        var pair = List.of(first, second);
+        var evidence = GalleryVisualMatch.builder().algorithmVersion(3).leftSamples(16).rightSamples(16)
+                .matchedPages(1).sampleCoverage(6).similarity(34).reason("V3").build();
+        when(visual.compare(anyLong(), anyLong(), any())).thenReturn(evidence);
+        when(visual.matchAndPersist(anyLong(), anyLong(), any())).thenReturn(evidence);
+        configured.ensureGrayZoneReviews("bucket", pair, DedupeSettings.defaults());
+        assertEquals(1, pendingInsertCount(reviews));
+        assertEquals(2, configured.cluster(pair, List.of()).size());
+        assertEquals(1, configured.cluster(pair, List.of(review(1L, 2L, DedupeReviewService.MATCH, 1L))).size());
+        evidence.setAlgorithmVersion(2);
+        assertEquals(1, configured.cluster(pair, List.of()).size());
+    }
+
+    @Test
     void latestHumanPreferredVersionWins() {
         EhGalleriesEntity first = gallery(20L, "作品", "作品", "artist:a");
         EhGalleriesEntity second = gallery(21L, "作品", "作品", "artist:a");

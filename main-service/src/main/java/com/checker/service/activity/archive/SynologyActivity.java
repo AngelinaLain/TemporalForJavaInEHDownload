@@ -46,6 +46,10 @@ public interface SynologyActivity {
     @ActivityMethod
     SynologyDownloadResult waitForDownloadComplete(Long gid, String downloadUrl, long estimatedWaitSeconds);
 
+    /** 完整性校验通过后，从群晖下载目录读取归档，写入视觉证据。 */
+    @ActivityMethod
+    void indexSynologyArchive(Long gid);
+
     /**
      * 通过 FileStation API（失败则 SSH）对物理文件重命名为 [GID] 标题格式
      *

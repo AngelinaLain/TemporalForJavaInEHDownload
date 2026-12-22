@@ -1,10 +1,12 @@
 package com.checker.web.dedupe;
 
-import com.checker.dedupe.PerceptualHash;
+import com.checker.dedupe.GalleryVisualMatching;
 import com.checker.model.dataobject.dedupe.AiVisualReviewJobEntity;
 import com.checker.model.dataobject.dedupe.VisualRefreshJobEntity;
 import com.checker.service.dedupe.AiVisualReviewJobService;
 import com.checker.service.dedupe.VisualHistoryRefreshService;
+import com.checker.service.dedupe.VisualFingerprintService;
+import org.springframework.web.bind.annotation.RequestParam;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.checker.shared.Result;
 import com.checker.shared.Constants;
@@ -34,6 +36,7 @@ public class VisualDeduplicationController {
     private final VisualHistoryRefreshService refreshService;
     private final AiVisualReviewJobService reviewJobService;
     private final WorkflowClient workflowClient;
+    private final VisualFingerprintService fingerprints;
 
     /**
      * 注入指纹刷新、AI 复核任务与 Temporal 工作流客户端。
@@ -44,10 +47,18 @@ public class VisualDeduplicationController {
      */
     public VisualDeduplicationController(VisualHistoryRefreshService refreshService,
                                          AiVisualReviewJobService reviewJobService,
-                                         WorkflowClient workflowClient) {
+                                         WorkflowClient workflowClient, VisualFingerprintService fingerprints) {
         this.refreshService = refreshService;
         this.reviewJobService = reviewJobService;
         this.workflowClient = workflowClient;
+        this.fingerprints = fingerprints;
+    }
+
+    @GetMapping("/compare")
+    public Result<Map<String, Object>> compare(@RequestParam("leftGid") long leftGid,
+                                               @RequestParam("rightGid") long rightGid) {
+        if (leftGid <= 0 || rightGid <= 0 || leftGid == rightGid) return Result.error(400, "请选择两个不同的有效 GID");
+        return Result.success(fingerprints.comparison(leftGid, rightGid));
     }
 
     /**
@@ -58,7 +69,9 @@ public class VisualDeduplicationController {
     @GetMapping("/status")
     public Result<Map<String, Object>> status() {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("algorithmVersion", PerceptualHash.ALGORITHM_VERSION);
+        payload.put("algorithmVersion", GalleryVisualMatching.ALGORITHM_VERSION);
+        payload.put("partialGalleries", refreshService.partialGalleries());
+        payload.put("hashedGalleries", refreshService.hashedGalleries());
         payload.put("fingerprintedGalleries", refreshService.fingerprintedGalleries());
         VisualRefreshJobEntity latestJob = refreshService.latest();
         payload.put("latestJob", latestJob);

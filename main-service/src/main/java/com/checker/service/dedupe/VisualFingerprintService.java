@@ -11,10 +11,15 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.checker.dto.GalleryPageFingerprint;
 import com.checker.dto.GalleryVisualMatch;
+import com.checker.entity.EhGalleriesEntity;
+import com.checker.manager.dedupe.ArchiveVisualFingerprintExtractor;
+import com.checker.model.dataobject.dedupe.VisualIndexEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** 保存和读取画廊页面指纹，比较两本画廊后持久化可复用的视觉匹配证据。 */
 @Service
@@ -22,6 +27,7 @@ public class VisualFingerprintService {
     private final GalleryPageHashMapper pageHashMapper;
     private final VisualMatchMapper visualMatchMapper;
     private final DedupeSettingsService settingsService;
+    private final VisualIndexService indexService;
 
     /**
      * 注入页哈希映射器、视觉匹配映射器与去重设置服务。
@@ -31,10 +37,11 @@ public class VisualFingerprintService {
      * @param settingsService   去重设置服务
      */
     public VisualFingerprintService(GalleryPageHashMapper pageHashMapper, VisualMatchMapper visualMatchMapper,
-                                    DedupeSettingsService settingsService) {
+                                    DedupeSettingsService settingsService, VisualIndexService indexService) {
         this.pageHashMapper = pageHashMapper;
         this.visualMatchMapper = visualMatchMapper;
         this.settingsService = settingsService;
+        this.indexService = indexService;
     }
 
     /**
@@ -50,6 +57,7 @@ public class VisualFingerprintService {
         boolean incomingPreview = fingerprints.stream().allMatch(item -> "PREVIEW".equals(item.getSource()));
         // 归档页来自实际文件，比源站预览页更完整，因此已有归档证据时保留它。
         if (incomingPreview && hasArchiveFingerprints(gid)) return 0;
+        indexService.invalidate(gid);
         QueryWrapper<GalleryPageHashEntity> delete = new QueryWrapper<>();
         delete.eq("gid", gid).eq("algorithm_version", PerceptualHash.ALGORITHM_VERSION);
         pageHashMapper.delete(delete);
@@ -126,11 +134,10 @@ public class VisualFingerprintService {
     public GalleryVisualMatch matchAndPersist(Long firstGid, Long secondGid, DedupeSettings settings) {
         long leftGid = Math.min(firstGid, secondGid);
         long rightGid = Math.max(firstGid, secondGid);
-        GalleryVisualMatch match = GalleryVisualMatching.match(
-                leftGid, find(leftGid), rightGid, find(rightGid), settings);
+        GalleryVisualMatch match = compare(leftGid, rightGid, settings);
         QueryWrapper<VisualMatchEntity> query = new QueryWrapper<>();
         query.eq("left_gid", leftGid).eq("right_gid", rightGid)
-                .eq("algorithm_version", PerceptualHash.ALGORITHM_VERSION);
+                .eq("algorithm_version", match.getAlgorithmVersion());
         VisualMatchEntity entity = visualMatchMapper.selectOne(query);
         if (entity == null) {
             entity = new VisualMatchEntity();
@@ -145,6 +152,26 @@ public class VisualFingerprintService {
         return match;
     }
 
+    public GalleryVisualMatch compare(Long leftGid, Long rightGid, DedupeSettings settings) {
+        var left = find(leftGid);
+        var right = find(rightGid);
+        return GalleryVisualMatching.matchV3(leftGid, left, rightGid, right, settings,
+                indexService.vectors(leftGid, left), indexService.vectors(rightGid, right));
+    }
+
+    /** 同一批抽样页、同一套设置的对照，不访问归档、不创建复核任务。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> comparison(long leftGid, long rightGid) {
+        var settings = settingsService.current();
+        var left = find(leftGid);
+        var right = find(rightGid);
+        var baseline = GalleryVisualMatching.match(leftGid, left, rightGid, right, settings);
+        var current = GalleryVisualMatching.matchV3(leftGid, left, rightGid, right, settings,
+                indexService.vectors(leftGid, left), indexService.vectors(rightGid, right));
+        return Map.of("baseline", baseline, "current", current, "galleries",
+                List.of(indexService.summary(leftGid), indexService.summary(rightGid)));
+    }
+
     /**
      * 统计具有当前算法版本指纹的画廊数量。
      *
@@ -152,6 +179,19 @@ public class VisualFingerprintService {
      */
     public long countCurrentGalleries() {
         return pageHashMapper.countCurrentGalleries(PerceptualHash.ALGORITHM_VERSION);
+    }
+
+    public VisualIndexEntity generateIndex(EhGalleriesEntity gallery, ArchiveVisualFingerprintExtractor.Samples sample,
+                                           Runnable heartbeat) throws Exception {
+        return indexService.generate(gallery, sample, heartbeat);
+    }
+
+    public long countIndexes(boolean complete) {
+        return indexService.count(complete);
+    }
+
+    public Set<Long> indexedGids() {
+        return indexService.currentGids();
     }
 
     private GalleryPageHashEntity toEntity(GalleryPageFingerprint dto) {

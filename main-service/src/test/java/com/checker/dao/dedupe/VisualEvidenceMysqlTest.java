@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.checker.model.dataobject.dedupe.AiVisualReviewResultEntity;
 import com.checker.model.dataobject.dedupe.GalleryPageEmbeddingEntity;
+import com.checker.model.dataobject.dedupe.VisualIndexEntity;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.flywaydb.core.Flyway;
@@ -28,6 +29,7 @@ class VisualEvidenceMysqlTest {
         var config = new MybatisConfiguration(new Environment("test", new JdbcTransactionFactory(), ds));
         config.setMapUnderscoreToCamelCase(true);
         config.addMapper(GalleryPageEmbeddingMapper.class);
+        config.addMapper(VisualIndexMapper.class);
         config.addMapper(AiVisualReviewResultMapper.class);
         try (var session = new MybatisSqlSessionFactoryBuilder().build(config).openSession()) {
             var mapper = session.getMapper(GalleryPageEmbeddingMapper.class);
@@ -44,6 +46,27 @@ class VisualEvidenceMysqlTest {
                 mapper.upsert(row);
             }
             assertEquals(2L, mapper.selectCount(null));
+            var indexes = session.getMapper(VisualIndexMapper.class);
+            var index = new VisualIndexEntity();
+            index.setGid(42L);
+            index.setAlgorithmVersion(3);
+            index.setBackend("REMOTE_GPU");
+            index.setDinoVersion(row.getModelVersion());
+            index.setSampleCount(1);
+            index.setWarning("等待 CLIP");
+            indexes.publish(index);
+            assertFalse(indexes.selectById(42L).isComplete());
+            index.setClipVersion("gpu-clip512-v1:test");
+            index.setLabels("{\"封面\":[1]}");
+            index.setWarning(null);
+            index.setComplete(true);
+            indexes.publish(index);
+            session.clearCache();
+            assertEquals(1L, indexes.selectCount(null));
+            var stored = indexes.selectById(42L);
+            assertTrue(stored.isComplete());
+            assertNull(stored.getWarning());
+            assertEquals(index.getLabels(), stored.getLabels().replace(" ", ""));
             String jobId = UUID.randomUUID().toString();
             try (var sql = session.getConnection().prepareStatement(
                     "INSERT INTO ai_visual_review_jobs(id,left_gid,right_gid,status,analysis_mode) VALUES (?,1,2,'COMPLETED','EMBEDDING_ONLY')")) {

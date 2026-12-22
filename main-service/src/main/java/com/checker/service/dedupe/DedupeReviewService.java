@@ -1,6 +1,7 @@
 package com.checker.service.dedupe;
 
 import com.checker.dedupe.GalleryDeduplication;
+import com.checker.dedupe.GalleryVisualMatching;
 import com.checker.dedupe.DedupeSettings;
 import com.checker.dao.dedupe.DedupeReviewMapper;
 import com.checker.model.dataobject.dedupe.DedupeReviewEntity;
@@ -152,17 +153,16 @@ public class DedupeReviewService {
                 }
                 GalleryDeduplication.MatchResult match = GalleryDeduplication.match(left, right, settings);
                 // 章节冲突或页数悬殊即使总分较高，也必须停在人工审核，不能只比较分数上限。
-                if (match.score() < settings.reviewScore()
-                        || GalleryDeduplication.isAutomaticMatch(left, right, settings)) {
-                    continue;
-                }
+                if (match.score() < settings.reviewScore()) continue;
+                boolean automatic = GalleryDeduplication.isAutomaticMatch(left, right, settings);
+                if (automatic && !visualConflict(left, right, settings)) continue;
                 GalleryVisualMatch visual = visualFingerprintService == null ? null
                         : visualFingerprintService.matchAndPersist(pair.left(), pair.right(), settings);
                 Long recommended = visual != null && visual.getRecommendedGid() != null
                         ? visual.getRecommendedGid()
                         : GalleryDeduplication.choosePreferred(List.of(left, right)).getGid();
                 created += reviewMapper.insertPending(candidateKey, pair.left(), pair.right(),
-                        match.score(), match.reason(),
+                        match.score(), automatic ? "V3 抽样页与元数据判断冲突，需人工核对。" + match.reason() : match.reason(),
                         visual == null ? null : visual.getSimilarity(),
                         visual == null ? null : visual.getMatchedPages(),
                         visual == null ? null : visual.getSampleCoverage(),
@@ -470,7 +470,17 @@ public class DedupeReviewService {
             if (DIFFERENT.equals(review.getDecision()) || VARIANT.equals(review.getDecision())
                     || PENDING.equals(review.getDecision())) return false;
         }
-        return GalleryDeduplication.isAutomaticMatch(left, right, settings);
+        return GalleryDeduplication.isAutomaticMatch(left, right, settings) && !visualConflict(left, right, settings);
+    }
+
+    /** 只拦截有足够归档样本且视觉证据明显相反的自动合并。相似图本身不能触发合并。 */
+    private boolean visualConflict(EhGalleriesEntity left, EhGalleriesEntity right, DedupeSettings settings) {
+        if (visualFingerprintService == null || left.getFilename() == null || right.getFilename() == null) return false;
+        var evidence = visualFingerprintService.compare(left.getGid(), right.getGid(), settings);
+        return evidence != null && Integer.valueOf(GalleryVisualMatching.ALGORITHM_VERSION).equals(evidence.getAlgorithmVersion())
+                && Math.min(evidence.getLeftSamples(), evidence.getRightSamples()) >= Math.max(6, settings.visualMinMatchedPages())
+                && evidence.getMatchedPages() < settings.visualMinMatchedPages()
+                && evidence.getSampleCoverage() < 30;
     }
 
     private List<EhGalleriesEntity> selectBucket(String candidateKey) {

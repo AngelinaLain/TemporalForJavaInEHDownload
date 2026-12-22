@@ -1,6 +1,7 @@
 package com.checker.service.activity.archive;
 
 import com.checker.manager.archive.SynologyApiClient;
+import com.checker.service.dedupe.VisualHistoryRefreshService;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpResponse;
@@ -43,6 +44,21 @@ public class SynologyActivityImpl implements SynologyActivity {
 
     @Autowired
     private SynologyApiClient synologyApiClient;
+
+    @Autowired
+    private VisualHistoryRefreshService visualHistory;
+
+    @Override
+    public void indexSynologyArchive(Long gid) {
+        var context = Activity.getExecutionContext();
+        try {
+            visualHistory.indexDownloaded(gid, () -> context.heartbeat("群晖归档视觉索引 " + gid));
+        } catch (io.temporal.client.ActivityCompletionException cancelled) {
+            throw cancelled;
+        } catch (Exception failure) {
+            log.warn("群晖归档视觉索引需后续补全, GID: {}, 原因: {}", gid, failure.getMessage());
+        }
+    }
 
 
     @Override

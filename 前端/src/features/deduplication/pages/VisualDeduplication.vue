@@ -5,11 +5,17 @@
     </PageHeading>
     <el-card shadow="never">
       <el-row :gutter="16">
-        <el-col :xs="24" :sm="12">
-          <el-statistic title="当前算法版本" :value="status.algorithmVersion || 0" />
+        <el-col :xs="12" :sm="6">
+          <el-statistic title="当前视觉算法" prefix="V" :value="status.algorithmVersion || 0" />
         </el-col>
-        <el-col :xs="24" :sm="12">
-          <el-statistic title="已有当前版本指纹的画廊" :value="status.fingerprintedGalleries || 0" />
+        <el-col :xs="12" :sm="6">
+          <el-statistic title="已有感知哈希" :value="status.hashedGalleries || 0" />
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <el-statistic title="V3 索引完整" :value="status.fingerprintedGalleries || 0" />
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <el-statistic title="已降级，待补全" :value="status.partialGalleries || 0" />
         </el-col>
       </el-row>
 
@@ -19,7 +25,7 @@
         <el-button type="warning" plain :disabled="jobRunning" @click="confirmForceRefresh">强制全部重算</el-button>
       </div>
       <el-alert
-        title="强制重算会重新读取群晖中的所有已登记 CBZ。它不会删除画廊文件，但可能产生较长时间的 NAS 顺序读取。"
+        title="V3 结合感知哈希和 DINOv2 判重，CLIP 标签仅供参考。补全会读取归档并向已启用的内网 GPU 发送缩略图。强制刷新会重读全部归档，复用仍有效的向量。"
         type="info"
         :closable="false"
         show-icon
@@ -31,8 +37,8 @@
       <template #header>
         <div class="header-row">
           <div>
-            <strong>AI 视觉复核</strong>
-            <p class="review-hint">DINOv2 复核重复内容。启用 Image AI 后优先发送抽样页缩略图到内网 GPU，不可用时改用本地 CPU。CLIP 标签仅供参考。</p>
+            <strong>算法对照与 AI 视觉复核</strong>
+            <p class="review-hint">对照只读取已保存的证据。输入两个已归档的 GID，可先为这两本建立索引，再查看 V2 与 V3 的差异。</p>
           </div>
           <el-button @click="$router.push('/ai-settings')">AI 设置</el-button>
         </div>
@@ -40,12 +46,34 @@
       <div class="review-form">
         <el-input-number v-model="reviewForm.leftGid" :min="1" :controls="false" placeholder="左侧 GID" />
         <el-input-number v-model="reviewForm.rightGid" :min="1" :controls="false" placeholder="右侧 GID" />
-        <el-button type="primary" :loading="reviewLoading" :disabled="reviewRunning" @click="startAiReview">启动 Temporal 复核</el-button>
+        <el-button type="primary" :loading="comparing" @click="compareStored">对照 V2 / V3</el-button>
+        <el-button :disabled="jobRunning" :loading="indexing" @click="indexPair">补全这两本</el-button>
+        <el-button :loading="reviewLoading" :disabled="reviewRunning" @click="startAiReview">启动 AI 复核</el-button>
       </div>
+      <section v-if="comparison" class="model-evidence">
+        <el-divider />
+        <div v-for="row in comparisonRows" :key="row.algorithmVersion" class="model-row">
+          <el-tag :type="row.algorithmVersion === 3 ? 'success' : 'info'">V{{ row.algorithmVersion }}</el-tag>
+          <strong>{{ row.similarity }}% 相似</strong>
+          <span>匹配 {{ row.matchedPages }} 页 · 覆盖 {{ row.sampleCoverage }}%</span>
+          <span>{{ row.reason }}</span>
+        </div>
+        <el-alert v-if="comparison.current.algorithmVersion !== 3" type="info" :closable="false"
+                  title="两侧缺少兼容的 DINOv2 向量，暂时只显示 V2。请补全这两本后重新对照。" />
+        <div v-for="item in comparison.galleries" :key="item.gid" class="model-row">
+          <strong>GID {{ item.gid }}</strong>
+          <span :title="item.dinoVersion">{{ item.backend === 'REMOTE_GPU' ? '远端 GPU' : item.backend ? '本地 CPU' : '尚无 V3 索引' }}</span>
+          <span v-if="item.warning">{{ item.warning }}</span>
+          <span v-if="item.labels" :title="item.clipVersion">CLIP 推测</span>
+          <el-tag v-for="(pages, label) in item.labels" :key="label" type="info" effect="plain">
+            {{ label }} · {{ pages.join('、') }} 页
+          </el-tag>
+        </div>
+      </section>
       <template v-if="reviewState.job">
         <el-divider />
         <div class="review-status">
-          <span>任务：{{ reviewState.job.id }}</span>
+          <span>最近的 AI 复核 · {{ reviewState.job.leftGid }} / {{ reviewState.job.rightGid }} · {{ reviewState.job.id }}</span>
           <el-tag :type="reviewTag.type">{{ reviewTag.label }}</el-tag>
         </div>
         <el-alert v-if="reviewState.job.lastError" :title="reviewState.job.lastError" type="warning" :closable="false" show-icon class="notice" />
@@ -127,7 +155,7 @@
 <script setup>
 // 管理视觉指纹补全与失败重试，并查看两部画廊的 AI 视觉复核结果。
 import PageHeading from '../../../shared/components/PageHeading.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../../api'
 
@@ -135,6 +163,33 @@ const loading = ref(false)
 const reviewLoading = ref(false)
 const status = reactive({ algorithmVersion: 0, fingerprintedGalleries: 0, latestJob: null, failedGalleries: [] })
 const reviewForm = reactive({ leftGid: null, rightGid: null })
+const comparing = ref(false)
+const indexing = ref(false)
+const comparison = ref(null)
+const comparisonRows = computed(() => comparison.value?.current.algorithmVersion === 3
+  ? [comparison.value.baseline, comparison.value.current] : [comparison.value.baseline])
+watch(reviewForm, () => { comparison.value = null })
+const pairValid = () => [reviewForm.leftGid, reviewForm.rightGid].every(gid => Number.isSafeInteger(gid) && gid > 0)
+  && reviewForm.leftGid !== reviewForm.rightGid
+const compareStored = async () => {
+  if (!pairValid()) return ElMessage.warning('请输入两个不同的有效 GID')
+  const params = { ...reviewForm }
+  comparing.value = true
+  try {
+    const res = await api.get('/visual-dedup/compare', { params })
+    if (params.leftGid === reviewForm.leftGid && params.rightGid === reviewForm.rightGid) comparison.value = res.data
+  } finally { comparing.value = false }
+}
+const indexPair = async () => {
+  if (!pairValid()) return ElMessage.warning('请输入两个不同的有效 GID')
+  indexing.value = true
+  try {
+    await api.post('/visual-dedup/refresh/retry', { gids: [reviewForm.leftGid, reviewForm.rightGid] })
+    comparison.value = null
+    ElMessage.success('已提交两本归档的索引任务，完成后可重新对照')
+    await loadStatus()
+  } finally { indexing.value = false }
+}
 const reviewState = reactive({ job: null, result: null })
 const evidence = computed(() => reviewState.result?.visualEvidence)
 const semanticSides = computed(() => [
@@ -222,7 +277,7 @@ const retrySelected = async () => {
 
 // 校验两侧 GID 后启动复核，并保存任务 ID 以便刷新页面后继续查看。
 const startAiReview = async () => {
-  if (!reviewForm.leftGid || !reviewForm.rightGid) return ElMessage.warning('请输入两个画廊 GID')
+  if (!pairValid()) return ElMessage.warning('请输入两个不同的有效 GID')
   reviewLoading.value = true
   try {
     const response = await api.post('/visual-dedup/ai-review', reviewForm)

@@ -46,7 +46,7 @@ class VisualFingerprintRecommendationPersistenceTest {
         existing.setRecommendedGid(2L);
         when(hashes.selectList(any())).thenReturn(List.of());
         when(matches.selectOne(any())).thenReturn(existing);
-        VisualFingerprintService service = new VisualFingerprintService(hashes, matches, settings);
+        VisualFingerprintService service = new VisualFingerprintService(hashes, matches, settings, mock(VisualIndexService.class));
 
         var result = service.matchAndPersist(2L, 1L, DedupeSettings.defaults());
         assertNull(result.getRecommendedGid());

@@ -185,12 +185,20 @@ public class LocalImportActivityImpl implements LocalImportActivity {
 
             // 在临时归档被清理前生成高质量采样指纹；失败只降低去重证据，不阻断主下载链路。
             try (java.io.InputStream archiveInput = Files.newInputStream(cbzFile)) {
-                int visualPages = visualFingerprintService.replace(gid,
-                        visualExtractor.extract(archiveInput, gid, gallery.getPageCount()));
+                var sample = visualExtractor.capture(archiveInput, gid, gallery.getPageCount());
+                int visualPages = visualFingerprintService.replace(gid, sample.pages());
                 if (visualPages > 0) {
-                    dedupeReviewService.refreshVisualEvidenceForGid(gid);
+                    try {
+                        var index = visualFingerprintService.generateIndex(gallery, sample,
+                                () -> ctx.heartbeat("生成 V3 视觉索引: " + gid));
+                        if (!index.isComplete()) log.warn("GID {} 的 V3 索引需补全: {}", gid, index.getWarning());
+                    } finally {
+                        dedupeReviewService.refreshVisualEvidenceForGid(gid);
+                    }
                     log.info("🖼️ 归档视觉指纹已刷新, GID: {}, 采样页: {}", gid, visualPages);
                 }
+            } catch (ActivityCompletionException cancelled) {
+                throw cancelled;
             } catch (Exception visualFailure) {
                 log.warn("归档视觉指纹生成失败，不阻断上传, GID: {}, 原因: {}", gid, visualFailure.getMessage());
             }
