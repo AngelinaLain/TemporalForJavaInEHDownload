@@ -28,6 +28,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class ComicContentControllerTest {
     @Test
+    void forwardsSemanticBatchAndRejectsEmptyInput() throws Exception {
+        var client=mock(ImageAiClient.class);
+        var mvc=MockMvcBuilders.standaloneSetup(new ComicContentController(client)).build();
+        var json=new ObjectMapper();
+        var body=json.valueToTree(Map.of("items",List.of(Map.of("id","theme","text","旅行"))));
+        when(client.comic("embedding/semantic",body)).thenReturn(json.valueToTree(Map.of("dimension",1024)));
+        mvc.perform(post("/api/ai/embedding/content/semantic").contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(client);
+        mvc.perform(post("/api/ai/embedding/content/semantic").contentType(MediaType.APPLICATION_JSON)
+                .content(body.toString())).andExpect(status().isOk()).andExpect(jsonPath("$.dimension").value(1024));
+        verify(client).comic("embedding/semantic",body);
+    }
+
+    @Test
     void forwardsCustomPagePrompt() throws Exception {
         var imageAi = mock(ImageAiClient.class);
         var json = new ObjectMapper();

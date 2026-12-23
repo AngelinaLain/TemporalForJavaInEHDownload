@@ -101,7 +101,7 @@ public class ComicPages {
         if(request.changes()==null || request.changes().isEmpty() || request.changes().size()>140)
             throw new IllegalArgumentException("请选择需要更正的文字");
         var rows=db.queryForList("""
-                SELECT * FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version=2
+                SELECT * FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version IN (2,3)
                 AND status IN ('DRAFT','REVIEW','FAILED') FOR UPDATE
                 """,gid,request.runId());
         if(rows.isEmpty()) throw new IllegalArgumentException("任务已变化，请刷新");
@@ -119,7 +119,7 @@ public class ComicPages {
                 """,gid,request.page(),key,id,text.strip());
         });
         int changed=queue.submit(gid,(String)row.get("mode"),(String)row.get("lang"),(String)row.get("direction"),
-                true,Integer.valueOf(row.get("prompt_version").toString()),2,(String)row.get("orientation"));
+                true,Integer.valueOf(row.get("prompt_version").toString()),((Number)row.get("algorithm_version")).intValue(),(String)row.get("orientation"));
         if(changed!=1) throw new IllegalArgumentException("当前任务无法重新分析");
         return changed;
     }

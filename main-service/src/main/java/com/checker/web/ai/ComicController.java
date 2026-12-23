@@ -17,6 +17,33 @@ import java.util.*;
 public class ComicController {
     private final ComicQueue queue;
     private final ComicPages pages;
+    private final ComicProfiles profiles;
+
+    @GetMapping("/{gid}/runs/{run}/metadata")
+    public Result<?> profile(@PathVariable("gid") long gid,@PathVariable("run") String run) {
+        return Result.success(profiles.read(gid,run,false));
+    }
+
+    @GetMapping("/{gid}/metadata")
+    public Result<?> published(@PathVariable("gid") long gid,
+                               @RequestParam(name="vectors",defaultValue="false") boolean vectors) {
+        return Result.success(profiles.read(gid,null,vectors));
+    }
+
+    @GetMapping("/metadata/changes")
+    public Result<?> metadataChanges(@RequestParam(name="after",defaultValue="0") long after,
+                                     @RequestParam(name="size",defaultValue="100") int size) {
+        return Result.success(profiles.changes(after,size));
+    }
+
+    @PostMapping("/{gid}/runs/{run}/vectors")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> rebuild(@PathVariable("gid") long gid,@PathVariable("run") String run) {
+        var result=profiles.rebuild(gid,run);
+        metadata.updateVectors(gid,run,result.toString());
+        result.remove("embeddings");
+        return Result.success(result);
+    }
 
     @GetMapping("/{gid}/runs/{run}")
     public Result<?> overview(@PathVariable("gid") long gid,@PathVariable("run") String run) {

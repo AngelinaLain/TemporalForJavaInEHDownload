@@ -23,7 +23,7 @@ public class ComicPromptService {
     private static final String DEFAULT_VISION = "描述画面中可见的场景、人物、动作、事件和不确定项，使用指定输出语言。";
     private static final String DEFAULT_LAYOUT = "按给定阅读方向依次列出分镜 panel、气泡 bubble 和旁白 narration，关联 panelId。";
     private static final String DEFAULT_SEGMENT = "概括本段事件，保留人物与因果。";
-    private static final String DEFAULT_FINAL = "生成约150字中文无剧透简介 summary，完整剧情单独放入 plot。";
+    static final String DEFAULT_FINAL = "生成约150字中文无剧透简介 summary，完整剧情单独放入 plot。";
     private static final String COLUMNS = "version, vision_prompt, layout_prompt, segment_prompt, final_prompt, note, active, created_at";
 
     private final JdbcTemplate db;

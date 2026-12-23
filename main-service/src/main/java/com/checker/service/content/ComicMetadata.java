@@ -57,12 +57,29 @@ public class ComicMetadata {
         String draft=db.queryForObject("SELECT draft->>'$.summary' FROM eh_comic_content WHERE gid=?",String.class,gid);
         String source=undo?(String)row.get("original_source"):(after.equals(draft)?"COMIC_CONTENT_UNDERSTANDING":"MANUAL");
         db.update("UPDATE eh_galleries SET summary=?,summary_source=? WHERE gid=?",after,source,gid);
+        if("3".equals(row.get("algorithm_version").toString())) {
+            if(!undo && db.queryForObject("SELECT COUNT(*) FROM eh_comic_profile WHERE gid=? AND run_id=?",
+                    Integer.class,gid,request.runId())!=1)
+                throw new IllegalArgumentException("V3 元数据缺失，请重新生成");
+            ComicProfiles.changed(db,gid,request.runId(),undo);
+        }
         boolean archive=undo?"DONE".equals(row.get("archive_status")):request.archive;
         boolean book=undo?"DONE".equals(row.get("komga_status")):request.komga;
         db.update("""
             UPDATE eh_comic_content SET status=?,current_summary=?,sync_from=?,archive_status=?,komga_status=?
             WHERE gid=?
             """,undo?"REVOKED":"ACCEPTED",after,before,archive?"PENDING":"OFF",book?"PENDING":"OFF",gid);
+    }
+
+    @Transactional
+    public void updateVectors(long gid,String run,String vectors) {
+        var state=db.queryForList("""
+                SELECT status FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version=3
+                AND status IN ('ACCEPTED','DRAFT') FOR UPDATE
+                """,String.class,gid,run);
+        if(state.isEmpty()) throw new IllegalArgumentException("该版本已变化，请刷新");
+        db.update("UPDATE eh_comic_profile SET vector_data=? WHERE gid=? AND run_id=?",vectors,gid,run);
+        if("ACCEPTED".equals(state.get(0))) ComicProfiles.changed(db,gid,run,false);
     }
 
     public int retry(long gid,String destination) {

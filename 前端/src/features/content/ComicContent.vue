@@ -1,6 +1,6 @@
 <template>
   <div class="comic">
-    <PageHeading eyebrow="COMIC CONTENT" title="漫画内容理解" description="从漫画对白和画面生成中文简介草稿。核对证据页后再采纳。">
+    <PageHeading eyebrow="COMIC CONTENT" title="漫画内容理解" description="从对白与画面提取剧情和检索特征，核对证据页后再采纳。">
       <template #actions><el-button @click="refresh">刷新</el-button></template>
     </PageHeading>
     <el-card shadow="never">
@@ -14,6 +14,7 @@
         <el-radio-group v-model="algorithm" @change="switchAlgorithm" aria-label="理解算法">
           <el-radio-button :value="1">V1</el-radio-button>
           <el-radio-button :value="2">V2 版面与剧情</el-radio-button>
+          <el-radio-button :value="3">V3 结构化元数据</el-radio-button>
         </el-radio-group>
         <el-radio-group v-model="mode">
           <el-radio-button value="FAST">快速抽样</el-radio-button>
@@ -23,11 +24,11 @@
         <el-select v-model="lang" style="width:150px" aria-label="文字语言">
           <el-option v-for="(label,k) in languages" :key="k" :value="k" :label="label"/>
         </el-select>
-        <el-select v-if="algorithm===2" v-model="orientation" style="width:150px" aria-label="文字排版">
+        <el-select v-if="algorithm>=2" v-model="orientation" style="width:150px" aria-label="文字排版">
           <el-option v-for="(name,key) in orientations" :key="key" :label="name" :value="key"/>
         </el-select>
         <el-select v-model="direction" style="width:140px" aria-label="阅读方向">
-          <el-option v-if="algorithm===2" label="自动阅读顺序" value="auto"/>
+          <el-option v-if="algorithm>=2" label="自动阅读顺序" value="auto"/>
           <el-option label="从右向左" value="rtl"/><el-option label="从左向右" value="ltr"/>
         </el-select>
         <el-select v-model="promptVersion" style="width:190px" aria-label="提示词版本" placeholder="提示词版本"
@@ -36,8 +37,12 @@
                      :label="'提示词 v' + item.version + (item.active ? '（当前）' : '')"/>
         </el-select>
       </div>
-      <small v-if="algorithm===2 && workerReady">{{ caps.cpu.acceleratorConfigured ? '优先使用内网 GPU 进行分镜与识别，故障时自动切回 CPU' : '本机 CPU · CTD + MangaLens + PP-OCRv6 Medium' }}</small>
-      <el-alert v-if="algorithm===2 && (!workerReady || !caps.auditVersion)" type="warning" :closable="false"
+      <el-alert v-if="algorithm===3" :closable="false" :type="profileReady?'info':'warning'"
+        :title="!profileReady ? '需升级内网 Image AI 以支持 V3 结构化提取' :
+          caps.semantic?.available ? '提取分段事件、人物关系和语义向量。采纳后可供检索。' :
+          '语义模型未就绪。保留结构化特征与分段文本，可稍后补算向量。'"/>
+      <small v-if="algorithm>=2 && workerReady">{{ caps.cpu.acceleratorConfigured ? '优先使用内网 GPU 进行分镜与识别，故障时自动切回 CPU' : '本机 CPU · CTD + MangaLens + PP-OCRv6 Medium' }}</small>
+      <el-alert v-if="algorithm>=2 && (!workerReady || !caps.auditVersion)" type="warning" :closable="false"
                 :title="[!workerReady && '请启动新版漫画版面识别服务', !caps.auditVersion && '当前服务无法复核剧情'].filter(Boolean).join(' · ')"/>
       <p>{{ hints[mode] }}</p>
       <p class="prompt-note">每次提交会固定所选提示词版本；<router-link to="/ai-settings">在 AI 设置中管理版本</router-link>。</p>
@@ -97,11 +102,12 @@
         <ComicEvidencePanel v-if="open" ref="panel" :book="book" :quality="quality" :key="book.run_id"
                             @queued="open=false;load()" />
         <template v-if="draft">
+          <ComicProfilePanel v-if="book.algorithm_version===3" :key="book.run_id" :book="book" @locate="n=>panel?.select(n)" />
           <h4>无剧透简介草稿 · {{ draft.contentType }} {{ draft.language }}</h4>
           <el-input type="textarea" v-model="summary" :rows="5" maxlength="1000" show-word-limit :readonly="book.status!=='DRAFT'"/>
           <div class="line"><el-tag v-for="tag in draft.themes" :key="tag">{{ tag }}</el-tag></div>
           <strong>证据页</strong>
-          <div class="line"><el-button v-for="n in draft.evidencePages" :key="n" :loading="loadingPage===n" @click="book.algorithm_version===2 ? panel?.select(n) : preview(n)">第 {{ n }} 页</el-button></div>
+          <div class="line"><el-button v-for="n in draft.evidencePages" :key="n" :loading="loadingPage===n" @click="book.algorithm_version>=2 ? panel?.select(n) : preview(n)">第 {{ n }} 页</el-button></div>
           <img v-if="image" :src="image" alt="正文证据页" style="max-width:100%"/>
           <el-collapse>
             <el-collapse-item title="完整剧情与人物关系（包含剧透）">
@@ -116,7 +122,7 @@
           <el-checkbox v-model="komga">Komga（跳过已锁定简介）</el-checkbox>
           <p>目标已有其他简介时停止覆盖。同步不修改标签。</p>
           <div v-if="quality?.requiresReview"><el-checkbox v-model="reviewed">已核对原页、人物关系及提示的风险</el-checkbox></div>
-          <el-button type="primary" :loading="busy" :disabled="!summary.trim() || (quality?.requiresReview && !reviewed)" @click="decide(false)">采纳简介</el-button>
+          <el-button type="primary" :loading="busy" :disabled="!summary.trim() || (quality?.requiresReview && !reviewed)" @click="decide(false)">{{ book.algorithm_version===3?'采纳简介与元数据':'采纳简介' }}</el-button>
         </template>
         <el-button v-if="book.status==='ACCEPTED'" type="warning" plain :loading="busy" @click="decide(true)">撤回并恢复原简介</el-button>
       </template>
@@ -130,6 +136,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../api'
 import PageHeading from '../../shared/components/PageHeading.vue'
 import ComicEvidencePanel from './ComicEvidencePanel.vue'
+import ComicProfilePanel from './ComicProfilePanel.vue'
 import { listPromptVersions } from './api'
 const root='/comic-content'
 const rows=ref([]), page=ref(0), input=ref(''), filter=ref(''), gid=ref(0), count=ref(10)
@@ -141,16 +148,17 @@ const panel=ref(null), algorithm=ref(2), orientation=ref('auto'), reviewed=ref(f
 const quality=computed(()=>parse(book.value?.quality))
 const orientations={auto:'自动排版',mixed:'横竖混排',vertical:'仅竖排',horizontal:'仅横排'}
 function switchAlgorithm(){
-  direction.value=algorithm.value===2?'auto':'rtl'
+  direction.value=algorithm.value>=2?'auto':'rtl'
   orientation.value='auto'
   lang.value=lang.value.replace('-vert','')
 }
-const capabilities={cpu:'V2 版面识别',ocr:'V1 OCR',vlm:'画面',llm:'摘要',semantic:'语义向量'}
+const capabilities={cpu:'版面识别',ocr:'V1 OCR',vlm:'画面',llm:'摘要',semantic:'语义向量'}
 const targets={archive:'归档',komga:'Komga'}
-const languages=computed(()=>algorithm.value===2 ? {auto:'自动语言',ja:'日文',zh:'中文',en:'英文'} : {auto:'中日英混合',ja:'日文', 'ja-vert':'日文竖排',zh:'中文','zh-vert':'中文竖排',en:'英文'})
+const languages=computed(()=>algorithm.value>=2 ? {auto:'自动语言',ja:'日文',zh:'中文',en:'英文'} : {auto:'中日英混合',ja:'日文', 'ja-vert':'日文竖排',zh:'中文','zh-vert':'中文竖排',en:'英文'})
 const hints={FAST:'均匀抽取最多 24 页，适合先试跑。',STANDARD:'逐页提取对白，选取少量关键画面。',DEEP:'逐页提取对白，结合分镜顺序和更多关键画面。'}
 const workerReady=computed(()=>caps.value.cpu?.available && caps.value.cpu.stack>=2)
-const ready=computed(()=>caps.value.llm?.available && (algorithm.value===2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
+const profileReady=computed(()=>caps.value.profileVersion==='comic-v3.1' && !!caps.value.auditVersion)
+const ready=computed(()=>caps.value.llm?.available && (algorithm.value!==3 || profileReady.value) && (algorithm.value>=2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
 const state=k=>({QUEUED:'排队',STARTING:'启动中',RUNNING:'处理中',DRAFT:'待审核',ACCEPTED:'已采纳',REVOKED:'已撤回',FAILED:'失败',REVIEW:'待确认',OFF:'未同步',PENDING:'待同步',DONE:'已同步',LOCKED:'已锁定',CONFLICT:'内容冲突'})[k] || k
 const tone=k=>k==='FAILED'?'danger':k==='DRAFT'?'warning':k==='ACCEPTED'?'success':'info'
 const parse=v=>typeof v==='string'?JSON.parse(v):v
@@ -186,7 +194,7 @@ function search(){
 async function submit(row=null,history=false){
   const gids=history?[]:row?[row.gid]:[...new Set(input.value.trim().split(/[,，\s]+/).map(Number))]
   if(gids.length>100 || gids.some(id=>!Number.isSafeInteger(id)||id<=0)) return ElMessage.warning('请输入 1–100 个有效 GID')
-  if(history || row) await ElMessageBox.confirm(history?'将按 GID 顺序补全最多 '+count.value+' 本尚无任务的归档。':'使用当前模式重新分析，将清空旧草稿；同一提示词版本会复用已缓存的页面。','确认分析')
+  if(history || row) await ElMessageBox.confirm(history?'将按 GID 顺序补全最多 '+count.value+' 本尚无任务的归档。':'按当前选择的 V'+algorithm.value+' 重新分析，旧草稿保留在历史记录中。','确认分析')
   busy.value=true
   try{
     const r=await api.post(root+'/jobs',{gids,algorithm:algorithm.value,orientation:orientation.value,history:history?count.value:null,mode:mode.value,lang:lang.value,direction:direction.value,retry:!!row,promptVersion:promptVersion.value ?? activePromptVersion.value})
@@ -213,7 +221,11 @@ async function preview(n){
   }finally{if(seq===previewSeq) loadingPage.value=0}
 }
 async function decide(undo){
-  await ElMessageBox.confirm(undo?'恢复采纳前的简介，并向已同步的目标提交恢复任务。':'确认用当前编辑内容更新数据库简介？','确认写入')
+  const v3=book.value.algorithm_version===3
+  const message=undo
+    ? '恢复采纳前的简介，并向已同步的目标提交恢复任务。'+(v3?'同时撤回检索元数据。':'')
+    : '确认用当前编辑内容更新数据库简介？'+(v3?'采纳后，含剧透的结构化数据将可供检索。归档和 Komga 只同步简介。':'')
+  await ElMessageBox.confirm(message,'确认写入')
   busy.value=true
   try{
     await api.post(root+'/'+book.value.gid+(undo?'/revoke':'/accept'),{runId:book.value.run_id,reviewed:reviewed.value,summary:summary.value,archive:archive.value,komga:komga.value})

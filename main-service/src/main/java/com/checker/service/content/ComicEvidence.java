@@ -89,16 +89,37 @@ public class ComicEvidence {
     }
 
     JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
+        return request(parts,last,version,prompt,heartbeat,timeline,false);
+    }
+
+    JsonNode profile(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
+        return request(parts,last,version,prompt,heartbeat,timeline,true);
+    }
+
+    JsonNode semantic(List<Map<String,String>> items) {
+        return http.postForObject(BASE+"/semantic",Map.of("items",items),JsonNode.class);
+    }
+
+    private JsonNode request(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,
+                             boolean timeline,boolean profile) {
         heartbeat.run();
-        var result=http.postForObject(BASE+"/summary",
-                Map.of("segments",parts,"final",last,"promptVersion",version,"prompt",prompt,"timeline",timeline),JsonNode.class);
+        Map<String,Object> body=new HashMap<>(Map.of("segments",parts,"final",last,"promptVersion",version,
+                "prompt",prompt,"timeline",timeline));
+        if(profile) body.put("profileVersion",ComicProfiles.VERSION);
+        var result=http.postForObject(BASE+"/summary",body,JsonNode.class);
         Set<Integer> pages=new HashSet<>();
         parts.forEach(p->pages.addAll(p.pages()));
         if(result==null || result.path("summary").asText("").isBlank() || result.path("evidencePages").isEmpty())
             throw new IllegalArgumentException("证据不足");
-        for(var p:result.path("evidencePages")) if(!pages.contains(p.asInt())) throw new IllegalArgumentException("页码不符");
+        for(var p:result.path("evidencePages")) if(!p.isIntegralNumber() || !pages.contains(p.asInt())) throw new IllegalArgumentException("页码不符");
         for(var event:result.path("events")) if(!pages.contains(event.path("page").asInt()))
             throw new IllegalArgumentException("事件引用无效");
+        if(profile) {
+            if(!ComicProfiles.VERSION.equals(result.path("profileVersion").asText())
+                    || (last && result.path("detailedSummary").asText("").isBlank()))
+                throw new IllegalStateException("Image AI 未返回 V3 结构化结果");
+            if(timeline) ComicProfiles.validateWindow(result,pages);
+        }
         return result;
     }
 }

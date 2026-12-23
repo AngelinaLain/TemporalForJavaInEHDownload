@@ -24,7 +24,7 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak;
+        boolean weak,profile;
         void observe(JsonNode page) {
             if(page.path("degraded").asBoolean()) degraded++;
             if(page.path("truncated").asBoolean()) truncated++;
@@ -43,22 +43,26 @@ public class ComicNarrative {
 
     record Result(JsonNode story,JsonNode quality) {}
 
-    private JsonNode stage(long gid,List<Part> parts,boolean last,boolean timeline,String model,
+    private JsonNode stage(long gid,List<Part> parts,boolean last,boolean timeline,String model,boolean profile,
                            ComicPromptService.PromptSet prompt,Runnable pulse) throws Exception {
         pulse.run();
         String instruction=last ? prompt.finalPrompt() : prompt.segment();
+        if(profile && last && instruction.equals(ComicPromptService.DEFAULT_FINAL))
+            instruction="生成约200至300字的中文无剧透简介，保留人物动机、处境和故事看点。";
         String extra=last ? "各分段是证据窗口，不一定是不同故事。依据有页码的事件归纳主线，不补写因果。"
                 : "仅概括当前分段的情节，区分独立故事。";
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of("narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION:"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
         var cached=db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
                 String.class,gid,key);
         if(!cached.isEmpty()) return json.readTree(cached.get(0));
-        var result=evidence.call(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline);
-        if(result.hasNonNull("modelVersion") && !model.equals(result.path("modelVersion").asText()))
+        var result=profile
+                ? evidence.profile(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
+                : evidence.call(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline);
+        if((profile || result.hasNonNull("modelVersion")) && !model.equals(result.path("modelVersion").asText()))
             throw new IllegalStateException("摘要模型版本已变化");
         db.update("""
                 INSERT INTO eh_comic_stage_cache(gid,cache_key,result) VALUES(?,?,?)
@@ -76,10 +80,17 @@ public class ComicNarrative {
             pages.add(n);
             text.append("第").append(n).append("页 ").append(event.path("action").asText()).append(" ");
         }
+        for(var link:chapter.path("links")) {
+            int n=link.path("page").asInt();
+            pages.add(n);
+            text.append("第").append(n).append("页 ").append(link.path("source").asText())
+                    .append("与").append(link.path("target").asText()).append(" ")
+                    .append(link.path("relation").asText()).append(" ");
+        }
         for(String field:List.of("characters","relationships","uncertain"))
             if(!chapter.path(field).isEmpty()) text.append(field).append(" ").append(chapter.path(field)).append(" ");
         text.append(chapter.path("plot").asText(""));
-        return new Part(List.copyOf(pages),limit(text.toString(),950));
+        return new Part(List.copyOf(pages),limit(text.toString(),chapter.has("profileVersion") ? 1250 : 950));
     }
 
     Result generate(long gid,String run,List<Part> pages,ComicPromptService.PromptSet prompt,JsonNode caps,
@@ -100,7 +111,7 @@ public class ComicNarrative {
             var batch=window.getValue();
             JsonNode chapter;
             stats.chapters++;
-            try { chapter=stage(gid,batch,false,timeline,model,prompt,pulse); }
+            try { chapter=stage(gid,batch,false,timeline,model,stats.profile,prompt,pulse); }
             catch(org.springframework.web.client.RestClientResponseException bad) {
                 if(!Set.of(422,502).contains(bad.getStatusCode().value())) throw bad;
                 stats.missingChapters++;
@@ -117,11 +128,11 @@ public class ComicNarrative {
             List<Part> next=new ArrayList<>();
             for(int i=0;i<layer.size();i+=6) {
                 var batch=layer.subList(i,Math.min(layer.size(),i+6));
-                next.add(reduce(stage(gid,batch,false,false,model,prompt,pulse)));
+                next.add(reduce(stage(gid,batch,false,false,model,stats.profile,prompt,pulse)));
             }
             layer=next;
         }
-        var story=stage(gid,layer,true,false,model,prompt,pulse);
+        var story=stage(gid,layer,true,false,model,stats.profile,prompt,pulse);
         var sample=auditPages(pages,story);
         JsonNode audit=null;
         if(timeline && !sample.isEmpty()) {
@@ -132,7 +143,9 @@ public class ComicNarrative {
                 // Keep the editable draft. Missing verification must never be a passing grade.
             }
         }
-        return new Result(story,grade(story,audit,sample,stats,pages.size(),failures.size()));
+        var quality=grade(story,audit,sample,stats,pages.size(),failures.size());
+        if(stats.profile) quality.put("version",ComicProfiles.VERSION);
+        return new Result(story,quality);
     }
 
     static List<Part> auditPages(List<Part> pages,JsonNode story) {

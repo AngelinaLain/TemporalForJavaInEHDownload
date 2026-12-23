@@ -88,6 +88,14 @@ public class ComicContentController {
         return "cpu".equals(kind) ? worker(form) : imageAi.comic(route,form);
     }
 
+    @PostMapping("/semantic")
+    public JsonNode semantic(@RequestBody JsonNode request) {
+        var items=request.path("items");
+        if(!items.isArray() || items.isEmpty() || items.size()>32)
+            throw new IllegalArgumentException("语义批次需要 1 至 32 项");
+        return imageAi.comic("embedding/semantic", request);
+    }
+
     @PostMapping("/evaluate")
     public JsonNode evaluate(@RequestBody JsonNode request) {
         return imageAi.comic("content/evaluate", request);

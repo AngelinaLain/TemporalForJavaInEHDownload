@@ -32,6 +32,7 @@ public class ComicAnalysis implements ComicContentActivity {
     private final ObjectMapper json;
     private final ComicPages details;
     private final ComicNarrative narrative;
+    private final ComicProfiles profiles;
 
     static List<Integer> sample(int size,int limit) {
         int count=Math.min(size,limit);
@@ -112,15 +113,21 @@ public class ComicAnalysis implements ComicContentActivity {
             var caps=evidence.capabilities();
             boolean vision=caps.path("vlm").path("available").asBoolean();
             boolean ocr=caps.path("ocr").path("available").asBoolean();
-            boolean v2="2".equals(row.get("algorithm_version").toString());
-            boolean worker=v2 && caps.path("cpu").path("available").asBoolean()
+            boolean v3="3".equals(row.get("algorithm_version").toString());
+            boolean useLayout=v3 || "2".equals(row.get("algorithm_version").toString());
+            if(v3 && (!ComicProfiles.VERSION.equals(caps.path("profileVersion").asText()) || !caps.hasNonNull("auditVersion"))) {
+                error="Image AI 未提供 V3 结构化提取，请升级服务或选择 V2";
+                throw new IllegalStateException();
+            }
+            boolean worker=useLayout && caps.path("cpu").path("available").asBoolean()
                     && caps.path("cpu").path("stack").asInt()>=2;
-            if(v2 && !worker) {
+            if(useLayout && !worker) {
                 error="请先启动新版漫画版面识别服务";
                 throw new IllegalStateException();
             }
             String orientation=(String)row.get("orientation");
             var stats=new ComicNarrative.Stats();
+            stats.profile=v3;
             if(!vision && !ocr && !worker) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
@@ -142,35 +149,35 @@ public class ComicAnalysis implements ComicContentActivity {
                         JsonNode text=json.createObjectNode(), layout=json.createObjectNode();
                         String reading="auto".equals(dir) ? ("en".equals(lang)?"ltr":"rtl") : dir;
                         if(worker) text=page(gid,n,"cpu",img,lang,dir,caps,orientation+"/"+mode,null,null,times,failures,pulse);
-                        boolean degraded=v2 && !text.has("blocks");
-                        if(ocr && !v2) {
+                        boolean degraded=useLayout && !text.has("blocks");
+                        if(ocr && !useLayout) {
                             String fallback="vertical".equals(orientation) && Set.of("ja","zh").contains(lang) ? lang+"-vert":lang;
                             text=page(gid,n,"ocr",img,fallback,reading,caps,"",null,null,times,failures,pulse);
                         }
-                        var detail=v2 ? details.prepare(gid,n,text,degraded,reading) : null;
-                        if(v2) {
+                        var detail=useLayout ? details.prepare(gid,n,text,degraded,reading) : null;
+                        if(useLayout) {
                             text=detail;
                             reading=detail.path("direction").asText(reading);
                             stats.observe(detail);
                         }
-                        if(!v2 && deep && vision && !text.path("blocks").isEmpty())
+                        if(!useLayout && deep && vision && !text.path("blocks").isEmpty())
                             layout=page(gid,n,"layout",img,lang,dir,caps,"",prompt.version(),prompt.layout(),times,failures,pulse);
-                        String words=v2 ? ComicPages.dialogue(detail) : dialogue(text,layout);
-                        if(!words.isBlank()) sources.add(v2 ? detail.path("backend").asText("cpu").toUpperCase(Locale.ROOT) : "OCR");
+                        String words=useLayout ? ComicPages.dialogue(detail) : dialogue(text,layout);
+                        if(!words.isBlank()) sources.add(useLayout ? detail.path("backend").asText("cpu").toUpperCase(Locale.ROOT) : "OCR");
                         String scene="";
                         var blocks=text.path("blocks");
                         double score=0;
                         for(var block:blocks) score+=block.path("confidence").asDouble();
                         boolean weak=words.length()<8 || score<0.6*blocks.size();
-                        boolean nonStory=v2 && excluded.contains(n);
-                        if(v2) {
+                        boolean nonStory=useLayout && excluded.contains(n);
+                        if(useLayout) {
                             detail.put("nonStory",nonStory);
                             weak=stats.weak;
                         }
                         if(vision && !nonStory && (keys.contains(n) || (weak && extras++<budget/2))) {
                             var desc=page(gid,n,"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),prompt.vision(),times,failures,pulse);
                             if(desc.has("events") && (!desc.path("events").isEmpty() || !desc.path("scene").asText("").isBlank())) {
-                                if(v2) {
+                                if(useLayout) {
                                     // Ignore request IDs, timings and MySQL JSON key order when caching the story.
                                     var stable=json.createObjectNode();
                                     for(String key:List.of("events","scene","characters","actions","uncertain"))
@@ -180,7 +187,7 @@ public class ComicAnalysis implements ComicContentActivity {
                                 sources.add("VLM");
                             }
                         }
-                        if(v2) {
+                        if(useLayout) {
                             details.save(gid,runId,n,detail,scene);
                             if(!nonStory && (!scene.isEmpty() || !words.isEmpty())) parts.add(new ComicEvidence.Part(List.of(n),
                                     (words.isEmpty()?"":"原文 "+limit(words,900))+(scene.isEmpty()?"":"\n画面 "+limit(scene,550))));
@@ -200,10 +207,14 @@ public class ComicAnalysis implements ComicContentActivity {
             long merge=System.currentTimeMillis();
             JsonNode story;
             String quality=null;
-            if(v2) {
+            if(useLayout) {
                 error="本地剧情生成未完成，请核对分段和页面证据后重试";
                 var result=narrative.generate(gid,runId,parts,prompt,caps,stats,failures,pulse);
                 story=result.story();
+                if(v3) {
+                    error="V3 结构化元数据生成失败，请检查分段证据";
+                    profiles.create(gid,runId,story,result.quality(),caps,prompt.version(),mode,pulse);
+                }
                 quality=result.quality().toString();
             } else story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
             times.put("summary",System.currentTimeMillis()-merge);

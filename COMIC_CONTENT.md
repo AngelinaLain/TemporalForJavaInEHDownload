@@ -1,4 +1,45 @@
-# 漫画内容理解 V1 / V2 · #16
+# 漫画内容理解 V1 / V2 / V3 · #16
+
+## V3 结构化元数据与语义特征
+
+V3 按任务保存可检索的内容快照，独立的搜索服务可以读取已采纳的版本。用户阅读记录、画像、个性化排序留给独立推荐项目。GalleryImport 不保存推荐用户的历史，也不需要安装搜索引擎。
+
+### 启用
+
+1. 先升级内网 Image AI 至 1.4。确认 `GET /v1/info` 的 `content.profileVersion` 等于 `comic-v3.1`、本地 LLM 可用并支持语义复核。保留当前 OCR 服务，需支持 `stack=2`。
+2. 更新 GalleryImport 的 ai-service、backend 与 frontend，Flyway V33 新增元数据快照与增量记录表。管理页仍默认选择 V2，V3 需要主动选择。不会自动重算现有库。
+3. 在漫画内容理解页选 V3，建议使用 STANDARD 或 DEEP。FAST 最多抽取 24 页，检索特征只覆盖抽样内容。新归档可通过部署环境显式配置 `COMIC_CONTENT_AUTO=true` 和 `COMIC_CONTENT_ALGORITHM=3`。历史补全只处理未建任务的归档，旧草稿可选择 V3 后重新分析，先前已采纳的版本受现有撤回机制保护。
+4. 在详情中检查分段事件、检索特征和证据页。采纳会同时更新简介并允许读取该版检索数据。归档和 Komga 仍只按勾选项同步无剧透简介。撤回会使检索接口停止提供该版数据。
+
+请求沿用 `POST /api/comic-content/jobs`。下面演示单本分析，传入实际的 GID。
+
+```json
+{"gids":[123],"algorithm":3,"mode":"STANDARD","lang":"auto","orientation":"mixed","direction":"auto"}
+```
+
+V3 仅对内置的约 150 字默认提示改用约 200 至 300 字的无剧透介绍。自定义提示词继续按版本固定。详细介绍和完整剧情独立生成，长度取决于上下文与证据。无证据时允许留空，不能凭简介断言检索词真实。质量复核只抽查原页，无法保证所有特征正确。
+
+### 检索文档
+
+- `schemaVersion`、`gid`、`runId`、`mode`、`models`、`promptVersion` 与 `quality` 用于溯源。封存每次分析时的原始标题、标签、评分、页数、重复版本指向和已有 CLIP 标签。后续修改基础目录需要独立同步。
+- `summary` 是当前采纳的简介，`generatedSummary` 保留机器草稿。手动改写简介不影响原页证据和基于证据的向量。详细内容包括 `detailedSummary`、`plot`、`background`、`mainConflict` 与 `endingType`，可能涉及剧透。
+- `chapters` 保存每五个选中页组成的证据窗口、实际页码和逐条事件。窗口不代表出版章节。长篇在生成整书梗概时分层归并，原始窗口和事件全部单独保留。页码从 1 开始。
+- `facets` 汇总经校验及去重的主题、题材、场景、情绪、叙事手法、人物、人物关系、转折、视角、节奏、视觉风格和关键词。每项包含 `kind`、`value`、`evidencePages`。关系另有 `source` 和 `target`。同一词条合并页码，关系保留方向，缺失类型不填占位词。既有 CLIP 标签独立放在 `visual`。
+- `featureTexts` 按维度提供可单独建立索引的文本，例如 `plot`、`theme`、`relationship`、`emotion`、`tags` 和 `chapter-1`。超过 4096 字的维度按序拆分。章节检索可通过编号映射回 `chapters[].number`。
+- 向量来自 Image AI 已配置的本地 `SEMANTIC` 模型。每次最多提交 32 条。仅当所有批次 ID、模型版本、维度和归一化检查通过时标记 `READY`。未部署时为 `PENDING`，批次错误为 `RETRY`，均保留文本。补算从已保存文本生成整套向量，无需再次 OCR 或调用剧情模型。按模型版本、维度和特征类型区分索引，勿与 CLIP 或 DINOv2 直接混算。
+
+### 接口和增量同步
+
+下表路径均相对于 `/api/comic-content`，沿用站点认证和 Result 响应封装。请只给受信任的索引任务授权，包含剧透的内容与向量都按敏感元数据管理。
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/{gid}/runs/{run}/metadata` | 管理端查看当前或历史快照，不附向量数值 |
+| GET | `/{gid}/metadata?vectors=true` | 仅读取已采纳版本，省略 vectors 参数则不附向量数值 |
+| GET | `/metadata/changes?after=0&size=100` | 按 revision 递增读取变更，单批最多 500 条 |
+| POST | `/{gid}/runs/{run}/vectors` | 管理员补算草稿或已采纳版本的向量，失败保留原结果 |
+
+首次建索引从游标 0 开始。每条记录提供 `revision`、`gid`、`runId` 和 `operation`。处理 `UPSERT` 时按 GID 读取当前已采纳文档并核对 runId，过时的变更可能已被撤回或替换。`DELETE` 只删除对应 runId 的旧版本。按 GID 幂等写入，整批处理成功后保存最后一个 revision。采纳、撤回和已采纳版本的向量重建都会产生变更。这里的变更流只覆盖 V3 的发布生命周期，未覆盖目录删除、人工改标签等其他操作。
 
 ## V2 漫画版面识别部署
 

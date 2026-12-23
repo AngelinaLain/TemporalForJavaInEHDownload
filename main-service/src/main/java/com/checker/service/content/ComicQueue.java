@@ -25,7 +25,7 @@ public class ComicQueue {
 
     public void onArchived(long gid) {
         if (!auto) return;
-        try { submit(gid,"STANDARD","auto",defaultAlgorithm==2?"auto":"rtl",false,null,defaultAlgorithm,"auto"); }
+        try { submit(gid,"STANDARD","auto",defaultAlgorithm>=2?"auto":"rtl",false,null,defaultAlgorithm,"auto"); }
         catch (RuntimeException failure) { log.warn("正文任务未排入队列，GID {}",gid); }
     }
 
@@ -41,12 +41,12 @@ public class ComicQueue {
     public int submit(long gid,String mode,String lang,String direction,boolean retry,Integer promptVersion,
                       int algorithm,String orientation) {
         if (lang==null || mode==null || direction==null || orientation==null ||
-                algorithm!=1 && algorithm!=2 || !Set.of("auto","mixed","horizontal","vertical").contains(orientation)
+                algorithm<1 || algorithm>3 || !Set.of("auto","mixed","horizontal","vertical").contains(orientation)
                 || algorithm==1 && !"auto".equals(orientation)
-                || algorithm==2 && lang.endsWith("-vert")) throw new IllegalArgumentException("版本或排版参数错误");
+                || algorithm>=2 && lang.endsWith("-vert")) throw new IllegalArgumentException("版本或排版参数错误");
         if (gid<=0 || !Set.of("FAST","STANDARD","DEEP").contains(mode)
                 || !Set.of("ja","ja-vert","zh","zh-vert","auto","en").contains(lang)
-                || !(Set.of("rtl","ltr").contains(direction) || algorithm==2 && "auto".equals(direction))) throw new IllegalArgumentException("任务参数错误");
+                || !(Set.of("rtl","ltr").contains(direction) || algorithm>=2 && "auto".equals(direction))) throw new IllegalArgumentException("任务参数错误");
         String version=resolvePromptVersion(promptVersion);
         var run=UUID.randomUUID().toString();
         if (retry) {
