@@ -32,7 +32,11 @@ public class ComicMetadata {
     private final KomgaApiClient komga;
     private final AtomicBoolean syncing=new AtomicBoolean();
 
-    public record Decision(String runId,String summary,boolean archive,boolean komga) {}
+    public record Decision(String runId,String summary,boolean archive,boolean komga, boolean reviewed) {
+        public Decision(String runId,String summary,boolean archive,boolean komga) {
+            this(runId,summary,archive,komga,false);
+        }
+    }
 
     @Transactional
     public void decide(long gid, Decision request, boolean undo) {
@@ -40,6 +44,9 @@ public class ComicMetadata {
         if(!Objects.equals(request.runId,row.get("run_id")) ||
                 !(undo?"ACCEPTED":"DRAFT").equals(row.get("status")))
             throw new IllegalArgumentException("草稿状态已变化，请刷新");
+        if(!undo && !request.reviewed && row.get("quality")!=null &&
+                "true".equals(db.queryForObject("SELECT quality->>'$.requiresReview' FROM eh_comic_content WHERE gid=?",String.class,gid)))
+            throw new IllegalArgumentException("请先核对剧情证据并确认风险");
         for(String key:List.of("archive_status","komga_status"))
             if(Set.of("RUNNING","PENDING").contains(row.get(key))) throw new IllegalArgumentException("同步中，请稍后重试");
         String before=(String)row.get(undo?"current_summary":"original_summary");

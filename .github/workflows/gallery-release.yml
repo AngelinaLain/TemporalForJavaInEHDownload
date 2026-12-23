@@ -46,10 +46,21 @@ jobs:
       - name: Build frontend
         working-directory: 前端
         run: npm ci --no-audit --no-fund && npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test CPU page analysis
+        working-directory: comic-vision-worker
+        run: |
+          pip install -r requirements.txt pytest httpx
+          python fetch_model.py
+          python -m pytest -q
       - name: Stage only tested artifacts
         run: |
           mkdir -p output/{backend,ai-service,frontend}
           cp main-service/target/main-service-1.0-SNAPSHOT.jar output/backend/app.jar
+          mkdir -p output/comic-vision-worker
+          cp comic-vision-worker/{Dockerfile,requirements.txt,fetch_model.py,app.py,vision.py} output/comic-vision-worker/
           cp ai-service/target/ai-service-1.0-SNAPSHOT.jar output/ai-service/app.jar
           for app in backend ai-service; do
             sed -n '/^FROM eclipse-temurin:17-jre/,$p' Dockerfile | sed 's|^COPY --from=builder .*|COPY app.jar /app/app.jar|' > output/$app/Dockerfile
@@ -73,6 +84,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: comic-vision-worker, port: 8090}
           - {name: backend, port: 8001}
           - {name: ai-service, port: 8082}
           - {name: frontend, port: 8002}

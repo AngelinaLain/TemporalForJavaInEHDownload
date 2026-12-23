@@ -1,0 +1,18 @@
+services:
+  ai-service:
+    environment:
+      COMIC_VISION_ENABLED: "true"
+  comic-vision-worker:
+    image: ghcr.io/angelinalain/galleryimport-comic-vision-worker:${COMIC_VISION_TAG:-${GALLERY_TAG:-latest}}
+    build: ./comic-vision-worker
+    restart: unless-stopped
+    networks: [eh-net]
+    cpus: 2
+    mem_limit: 1536m
+    environment:
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?AI_INTERNAL_TOKEN is required}
+      COMIC_THREADS: 2
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true

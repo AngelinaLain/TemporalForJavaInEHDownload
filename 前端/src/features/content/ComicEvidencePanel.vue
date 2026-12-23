@@ -1,0 +1,174 @@
+<template>
+  <section v-if="quality" class="audit">
+    <div class="bar">
+      <strong>语义质量评估</strong>
+      <el-tag :type="quality.requiresReview?'warning':'success'">{{ quality.requiresReview?'需人工复核':'未发现明显冲突' }}</el-tag>
+      <strong>{{ quality.score==null ? '未评分' : quality.score+' / 100' }}</strong>
+    </div>
+    <div>原页证据 {{ quality.covered }} / {{ quality.selected }} 页，整本 {{ quality.totalPages }} 页 ·
+      {{ quality.events }} 件事件 · {{ quality.blocks }} 个文字区域，存疑 {{ quality.uncertain }}，过滤 {{ quality.ignored }}，人工修订 {{ quality.manual }}</div>
+    <p v-if="quality.audit">{{ quality.audit.reason }}</p>
+    <div v-if="quality.audit" class="bar">
+      <span>事实 {{ verdict[quality.audit.facts] }} · 人物关系 {{ verdict[quality.audit.cast] }}</span>
+      <el-button v-for="n in quality.audit.evidencePages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+    </div>
+    <ul v-if="quality.warnings.length"><li v-for="item in quality.warnings" :key="item">{{ item }}</li></ul>
+    <small>本地模型二次核对了 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
+  </section>
+  <el-collapse v-if="chapters.length || history.length" class="records">
+    <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
+      <article v-for="{chapter_no,pages:nums,story} in chapters" :key="chapter_no">
+        <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong>　{{ story.summary }}
+        <div v-for="(event,i) in story.events" :key="i">
+          <el-button link type="primary" @click="select(event.page)">第 {{ event.page }} 页</el-button> {{ event.action }}
+        </div>
+        <div>{{ [...(story.characters||[]),...(story.relationships||[])].join(' · ') }}</div>
+        <el-button v-for="n in story.evidencePages" :key="n" link type="primary" @click="select(n)">核对第 {{ n }} 页</el-button>
+      </article>
+    </el-collapse-item>
+    <el-collapse-item v-if="history.length" title="之前的分析记录">
+      <article v-for="item in history" :key="item.run_id">
+        <strong>V{{ item.algorithm_version }} · 提示词 v{{ item.prompt_version }} · {{ item.mode }} · {{ item.created_at }}</strong>
+        <div>{{ parse(item.draft)?.summary || '无草稿' }}</div>
+        <small v-if="item.quality">语义评分 {{ parse(item.quality).score ?? '未评分' }} · {{ parse(item.quality).warnings.join('，') }}</small>
+      </article>
+    </el-collapse-item>
+  </el-collapse>
+  <section ref="viewer" v-if="pages.length">
+    <div class="bar">
+      <strong>逐页核对</strong>
+      <el-select :model-value="current" @change="select" filterable placeholder="选择证据页" style="width:145px">
+        <el-option v-for="n in pages" :key="n" :value="n" :label="'第 '+n+' 页'" />
+      </el-select>
+      <el-button link :disabled="index<=0" @click="select(pages[index-1])">上一页</el-button>
+      <el-button link :disabled="index>=pages.length-1" @click="select(pages[index+1])">下一页</el-button>
+      <span v-if="loading">读取原页中…</span>
+    </div>
+    <template v-if="detail">
+      <div class="bar">
+        <el-checkbox v-for="(label,k) in labels" :key="k" v-model="layers[k]">{{ label }}</el-checkbox>
+        <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
+      </div>
+      <el-alert v-if="detail.nonStory" title="该页被归类为空白、广告或制作人员页，未纳入剧情。" :closable="false" />
+      <div class="split">
+        <div v-if="url" class="canvas">
+          <img :src="url" alt="原页与版面识别框" />
+          <template v-for="r in detail.regions" :key="r.id">
+            <span v-if="layers[r.kind]" :class="['box',r.kind]" :style="rect(r.box)"></span>
+          </template>
+          <template v-for="b in detail.blocks" :key="b.id">
+            <button v-if="layers.text || layers.order" type="button" :title="b.text"
+              :class="['box',{text:layers.text,selected:b.id===focus}]" :style="rect(b.box)" @click="locate(b)">
+              <b v-if="layers.order">{{ b.order }}</b>
+            </button>
+          </template>
+        </div>
+        <div class="list">
+          <p v-if="!detail.blocks.length">此页没有检测到文字。</p>
+          <article v-for="b in detail.blocks" :key="b.id" :ref="el=>lines[b.id]=el" :class="{active:b.id===focus}" @focusin="focus=b.id" @click="focus=b.id">
+            <div>#{{ b.order }} · {{ b.orientation==='vertical'?'竖排':b.orientation==='horizontal'?'横排':'方向未知' }}
+              · {{ b.bubbleId || '框外' }} · {{ Math.round(100*b.score) }} 分
+              <el-tag size="small" v-if="b.manual">人工</el-tag>
+              <el-tag size="small" v-else-if="!b.accepted || b.review" type="warning">{{ b.accepted?'存疑':'已过滤' }}</el-tag>
+            </div>
+            <el-input type="textarea" autosize v-model="edits[b.id]" :readonly="!editable" maxlength="1000"/>
+            <small v-if="b.original!=null || edits[b.id]!==b.text">原文 {{ b.original ?? b.text }}</small>
+            <small v-if="b.raw && b.raw!==b.text">初识 {{ b.raw }}</small>
+            <small v-if="b.alternatives?.length">备选 {{ b.alternatives.join(' / ') }}</small>
+          </article>
+        </div>
+      </div>
+      <details v-if="scene"><summary>关键画面说明</summary>{{ scene.scene }} {{ scene.events?.join(' · ') }}</details>
+      <div v-if="editable" class="bar">
+        <el-button type="primary" plain :loading="saving" :disabled="!dirty" @click="correct">保存本页修订并重新分析</el-button>
+        <small>清空可排除误识别的文字。重新分析保留上一版草稿。</small>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessageBox, ElMessage } from 'element-plus'
+import api from '../../api'
+const props=defineProps({book:Object,quality:Object})
+const emit=defineEmits(['queued'])
+const root='/comic-content/'+props.book.gid
+const run=root+'/runs/'+props.book.run_id
+const pages=ref([]), history=ref([]), chapters=ref([]), detail=ref(null), current=ref(null)
+const edits=ref({}), saving=ref(false), loading=ref(false), focus=ref(''), viewer=ref(null), url=ref('')
+const lines={}, labels={panel:'分镜',bubble:'气泡',text:'文字',order:'顺序'}
+const verdict={supported:'有依据',contradicted:'有冲突',uncertain:'不确定',absent:'未涉及'}
+const layers=ref({panel:true,bubble:true,text:true,order:true})
+const index=computed(()=>pages.value.indexOf(current.value))
+const editable=computed(()=>detail.value?.evidenceKey && ['DRAFT','REVIEW','FAILED'].includes(props.book.status))
+const changes=computed(()=>Object.fromEntries((detail.value?.blocks||[]).filter(b=>edits.value[b.id]!==b.text).map(b=>[b.id,edits.value[b.id]])))
+const dirty=computed(()=>Object.keys(changes.value).length>0)
+const parse=v=>typeof v==='string'?JSON.parse(v):v
+const scene=computed(()=>parse(detail.value?.scene))
+const rect=([x,y,r,b])=>({left:x*100+'%',top:y*100+'%',width:(r-x)*100+'%',height:(b-y)*100+'%'})
+function locate(b){
+  focus.value=b.id
+  lines[b.id]?.scrollIntoView({block:'nearest'})
+}
+let seq=0
+function release(){
+  if(url.value) URL.revokeObjectURL(url.value)
+  url.value=''
+}
+async function select(n){
+  if(!n || saving.value) return
+  viewer.value?.scrollIntoView({block:'start'})
+  if(current.value===n && detail.value) return
+  if(dirty.value) await ElMessageBox.confirm('切换页面会丢失本页未保存的修订。','切换证据页')
+  const id=++seq
+  current.value=n;detail.value=null;loading.value=true;focus.value=''
+  release()
+  try{
+    const [data,image]=await Promise.all([api.get(run+'/pages/'+n),api.get(root+'/preview/'+n,{responseType:'blob',timeout:180000})])
+    if(seq!==id) return
+    detail.value=data.data
+    edits.value=Object.fromEntries(detail.value.blocks.map(b=>[b.id,b.text]))
+    url.value=URL.createObjectURL(image.data)
+  }finally{if(seq===id) loading.value=false}
+}
+async function correct(){
+  await ElMessageBox.confirm('将用修订后的证据重新生成草稿，当前未采纳的手工简介不会写入。','确认修订')
+  saving.value=true
+  try{
+    await api.post(root+'/corrections',{runId:props.book.run_id,page:current.value,changes:changes.value})
+    ElMessage.success('修订已保存，重新分析已排队')
+    emit('queued')
+  }finally{saving.value=false}
+}
+onMounted(async()=>{
+  const {data}=await api.get(run)
+  pages.value=data.pages
+  history.value=data.history
+  chapters.value=data.chapters.map(c=>({...c,pages:parse(c.pages),story:parse(c.story)}))
+})
+onBeforeUnmount(()=>{seq++;release()})
+defineExpose({select})
+</script>
+
+<style scoped>
+section,.records{margin:16px 0;line-height:1.65;overflow-wrap:anywhere}
+.audit{background:var(--el-fill-color-light);padding:12px 16px;border-radius:8px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.bar :deep(.el-checkbox),.bar :deep(.el-button){margin:0}
+small{display:block;color:var(--el-text-color-secondary)}
+.split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:start;gap:12px}
+.canvas{position:relative}
+.canvas img{width:100%;display:block}
+.box{position:absolute;box-sizing:border-box;border:0;background:transparent;pointer-events:none;padding:0}
+button.box{cursor:pointer;pointer-events:auto}
+.panel{border:2px solid #2387e6}
+.bubble{border:2px dashed #029c71}
+.text{border:1px solid #f38324}
+.selected{outline:3px solid #e23159;background:#ee315625}
+.box b{position:absolute;top:0;left:0;color:white;background:#993a04;font:11px/14px sans-serif;padding:0 2px}
+.list{max-height:65vh;overflow:auto}
+article{padding:8px;border-bottom:1px solid var(--el-border-color)}
+article.active{background:var(--el-color-primary-light-9)}
+@media(max-width:680px){.split{grid-template-columns:1fr}.list{max-height:40vh}}
+</style>

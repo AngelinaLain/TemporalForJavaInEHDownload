@@ -1,4 +1,35 @@
-# 漫画内容理解 V1 · #16
+# 漫画内容理解 V1 / V2 · #16
+
+## V2 可选部署
+
+V1 仍是默认值。V2 沿用已有归档、Temporal 队列和人工采纳流程。单独升级页面或后端不会自动重跑库存。先按下文准备部署环境和备份，再选用本节的四服务命令。使用 V2 前，先升级内网 Image AI，在 `/v1/info` 确认 `content.auditVersion` 已返回、`content.llm.available` 为真。画面证据还需要 `content.vlm.available`。
+
+CPU 服务在 GalleryImport 主机的 eh-net 上运行，默认不发布端口，使用同一 `AI_INTERNAL_TOKEN`。Compose 为它分配 2 核、1536 MiB，同时只处理一页。构建时下载并核对固定版本的 [分镜和气泡模型](https://huggingface.co/Gunnm92/comic-panel-bubble-detection-yolo13n/tree/891e15bc042279aab8718861e514805ec2dd23bd)，文本检测和识别使用 RapidOCR 内置的 PP-OCR 模型。运行时图像、台词和推理只在内网流转。保留原来的站点挂载参数，在 release 文件前加入 V2 覆盖文件。CPU 服务默认跟随 GALLERY_TAG，可用 COMIC_VISION_TAG 单独固定。
+
+```bash
+dc() { docker compose -p galleryimport -f docker-compose.yml -f docker-compose.pixiv.mount.yml -f docker-compose.comic-v2.yml -f docker-compose.release.yml "$@"; }
+dc config --quiet
+dc pull comic-vision-worker ai-service backend frontend
+dc up -d --no-deps --no-build comic-vision-worker ai-service backend frontend
+dc ps
+```
+
+后端自动执行 Flyway V32。先在页面确认 CPU、画面、摘要可用，再选 V2 试跑。若要让新归档默认使用 V2，在后端环境设置 `COMIC_CONTENT_AUTO=true` 和 `COMIC_CONTENT_ALGORITHM=2`。回到 V1 时设为 1，保留数据库和历史证据。切换前先让现有任务完成。
+
+### 识别和修订
+
+- 在 `POST /api/comic-content/jobs` 提交 `{"gids":[123],"algorithm":2,"mode":"STANDARD","lang":"auto","orientation":"mixed","direction":"auto"}`。省略 algorithm 仍用 V1。历史补全用 history 代替 gids，只补没有任务的书。
+- lang 可选 auto、zh、ja、en。orientation 可选 auto、mixed、vertical、horizontal。混排更倾向将窄长区域识别为竖排。direction 为 auto、rtl、ltr，单独控制阅读顺序。自动模式依据字形、文字方向和语言估计，跨栏、拟声词、无框文字可能排错。
+- FAST 最多采样 24 页，STANDARD 逐页识别，DEEP 增加重识别和视觉关键帧。每页按分镜和气泡归组。低于 0.45 的文字过滤，低于 0.65 的保留文字标为存疑。CPU 不可用时尝试旧 OCR 或关键帧，草稿强制复核。广告、空白和制作人员分类不会用于剧情。
+- 每五个选中页组成一个分析窗口，保留事件、人物、关系和引用页。分段边界不等同于出版章节。更正文字后按图像与识别参数复用页面，再按模型、提示词、证据内容复用未变的分段。评估每次重新执行。更换模型、排版或原图后，旧文字修订不会套用在不同识别结果上。
+- 管理端 `GET /api/comic-content/{gid}/runs/{run}` 返回页号、分段和此前 20 次分析，追加 `/pages/{page}` 返回版面和文字。向 `POST /api/comic-content/{gid}/corrections` 提交 `{"runId":"当前任务 UUID","page":3,"changes":{"t1":"修订台词","t2":""}}`，空串排除该行。仅允许当前可重算的 V2 任务。人工修订触发重算，旧记录保留，未采纳的手工简介不会保存。
+- 数据库保存页面文字和模型输出，快照与缓存目前不会自动过期。按敏感数据管理数据库和备份，批量补全前检查容量。
+
+### 如何看语义质量
+
+模型从原始页摘录复核简介与完整剧情。优先提供草稿引用页，余量均匀抽取，全书最多 12 页，摘录有长度限制。事件页必须属于对应窗口。评估检查事实、角色关系、重要事件遗漏、不同短篇混合、仅描述画面及文字噪声。模型缺失、输出不完整或引用越界时不评分，保留草稿供人工判断。
+
+评分从 100 分扣减。事实冲突扣 45，无法核实扣 25，人物关系存疑扣 20，串篇扣 25，遗漏扣 15，只有场景描述扣 20。其他扣分来自文字噪声、缺少事件、降级、覆盖不足或仅单页佐证等，最低为 0。任一警告或抽样未读完整本时，采纳还须显式提交 `reviewed: true`。评分用于筛选复核优先级，同一个小模型可能重复原先的判断。手工编辑简介不会重新评分。验收时应让人工对照原页，分别记录事件支持率、错误人物关系数、重要情节遗漏数与剧透率。
 
 ## Docker 更新
 
@@ -17,7 +48,7 @@ dc ps
 dc logs --tail=60 backend
 ```
 
-后端启动时自动执行 Flyway V31。升级到 V31 时，旧任务记录中的 `prompt_version` 会统一指向默认 v1。回退应用时固定上一个已发布的镜像版本，再执行 pull 和 up。首次切换前保留原 Compose 文件和镜像以便回退，不要直接删除表或卷。此流程只更新这三个服务。
+后端启动时自动执行 Flyway 至 V32。升级到 V31 时，旧任务记录中的 `prompt_version` 会统一指向默认 v1。回退应用时固定上一个已发布的镜像版本，再执行 pull 和 up。首次切换前保留原 Compose 文件和镜像以便回退，不要直接删除表或卷。此流程只更新这三个服务。
 
 ## 生成和审核
 

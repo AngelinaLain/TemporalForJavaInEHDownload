@@ -18,9 +18,42 @@ import java.util.*;
 public class ComicContentController {
     private final ImageAiClient imageAi;
 
+    @org.springframework.beans.factory.annotation.Value("${comic.vision.enabled:false}")
+    private boolean workerEnabled;
+    @org.springframework.beans.factory.annotation.Value("${ai.internal-token:}")
+    private String token;
+
+    private JsonNode worker(Object body) {
+        if (!workerEnabled || token.isBlank()) throw new IllegalStateException("CPU 未配置");
+        return exchangeWorker("http://comic-vision-worker:8090/v1/",token,body);
+    }
+
+    static JsonNode exchangeWorker(String base,String token,Object body) {
+        var factory=new org.springframework.http.client.SimpleClientHttpRequestFactory() {
+            @Override protected void prepareConnection(java.net.HttpURLConnection c,String method) throws java.io.IOException {
+                super.prepareConnection(c,method);
+                c.setInstanceFollowRedirects(false);
+            }
+        };
+        factory.setConnectTimeout(2000);
+        factory.setReadTimeout(body==null ? 3000 : 90000);
+        var http=new org.springframework.web.client.RestTemplate(
+                new org.springframework.http.client.BufferingClientHttpRequestFactory(factory));
+        var headers=new HttpHeaders();
+        headers.set("X-AI-Internal-Token",token);
+        if(body!=null) headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        return http.exchange(base+(body==null?"info":"page/analyze"),
+                body==null?HttpMethod.GET:HttpMethod.POST,new HttpEntity<>(body,headers),JsonNode.class).getBody();
+    }
+
     @GetMapping
     public JsonNode capabilities() {
-        return imageAi.comic("info", null).path("content");
+        var content=imageAi.comic("info", null).path("content");
+        if(workerEnabled && content instanceof com.fasterxml.jackson.databind.node.ObjectNode caps) {
+            try { caps.set("cpu",worker(null)); }
+            catch(RuntimeException down) { caps.putObject("cpu").put("available",false); }
+        }
+        return content;
     }
 
     @PostMapping("/page")
@@ -31,6 +64,7 @@ public class ComicContentController {
             throws Exception {
         if (prompt.length()>8000) throw new IllegalArgumentException("prompt 不能超过 8000 字符");
         String route = switch (kind) {
+            case "cpu" -> "cpu";
             case "ocr" -> "ocr";
             case "layout" -> "comic/layout";
             case "vision" -> "vision/describe";
@@ -41,12 +75,22 @@ public class ComicContentController {
         form.add("pageNumber", String.valueOf(page));
         form.add("direction", direction);
         form.add("language", language);
-        form.add("context", context);
+        if ("cpu".equals(kind)) {
+            var options=context.split("/",-1);
+            if(options.length!=2) throw new IllegalArgumentException("需要文字方向和模式");
+            form.add("orientation",options[0]);
+            form.add("mode",options[1]);
+        } else form.add("context", context);
         if (!prompt.isBlank()) form.add("prompt", prompt);
         form.add("image", new ByteArrayResource(file.getBytes()) {
             @Override public String getFilename() { return "page.jpg"; }
         });
-        return imageAi.comic(route,form);
+        return "cpu".equals(kind) ? worker(form) : imageAi.comic(route,form);
+    }
+
+    @PostMapping("/evaluate")
+    public JsonNode evaluate(@RequestBody JsonNode request) {
+        return imageAi.comic("content/evaluate", request);
     }
 
     @PostMapping("/summary")

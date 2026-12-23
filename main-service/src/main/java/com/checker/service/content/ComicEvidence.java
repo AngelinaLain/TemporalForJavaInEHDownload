@@ -47,6 +47,8 @@ public class ComicEvidence {
         var response=http.postForObject(BASE+"/page",parts,JsonNode.class);
         if (response==null || response.path("pageNumber").asInt()!=number
                 || !version.equals(response.path("modelVersion").asText())) throw new IllegalStateException("证据版本或页码错误");
+        if ("cpu".equals(kind) && response instanceof com.fasterxml.jackson.databind.node.ObjectNode cpu)
+            cpu.put("evidenceKey",key);
         db.update("""
             INSERT INTO eh_comic_page_cache(gid,page_no,cache_key,kind,evidence) VALUES(?,?,?,?,?)
             ON DUPLICATE KEY UPDATE cache_key=?,evidence=?
@@ -71,15 +73,26 @@ public class ComicEvidence {
         return call(parts,true,version,finalPrompt,heartbeat);
     }
 
-    private JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat) {
+    JsonNode evaluate(JsonNode story,List<Part> segments,Runnable heartbeat) {
+        heartbeat.run();
+        return http.postForObject(BASE+"/evaluate",Map.of("story",story,"segments",segments),JsonNode.class);
+    }
+
+    JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat) {
+        return call(parts,last,version,prompt,heartbeat,false);
+    }
+
+    JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
         heartbeat.run();
         var result=http.postForObject(BASE+"/summary",
-                Map.of("segments",parts,"final",last,"promptVersion",version,"prompt",prompt),JsonNode.class);
+                Map.of("segments",parts,"final",last,"promptVersion",version,"prompt",prompt,"timeline",timeline),JsonNode.class);
         Set<Integer> pages=new HashSet<>();
         parts.forEach(p->pages.addAll(p.pages()));
         if(result==null || result.path("summary").asText("").isBlank() || result.path("evidencePages").isEmpty())
             throw new IllegalArgumentException("证据不足");
         for(var p:result.path("evidencePages")) if(!pages.contains(p.asInt())) throw new IllegalArgumentException("页码不符");
+        for(var event:result.path("events")) if(!pages.contains(event.path("page").asInt()))
+            throw new IllegalArgumentException("事件引用无效");
         return result;
     }
 }

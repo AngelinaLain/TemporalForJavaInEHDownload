@@ -1,6 +1,6 @@
 # GalleryImport
 
-[漫画内容理解 V1 与 Docker 镜像更新](COMIC_CONTENT.md)
+[漫画内容理解 V1 / V2 与 Docker 镜像更新](COMIC_CONTENT.md)
 
 GalleryImport 是一套基于 Temporal 的画廊与小说自动化导入归档系统：EHentai 画廊抓取、Pixiv 小说抓取、多信号与视觉去重、断点下载、`ComicInfo.xml` 注入、EPUB 打包、群晖归档、Komga 入库与元数据处理，并提供人工审核、合集管理、RSS 订阅、运行监控和汇总邮件。
 

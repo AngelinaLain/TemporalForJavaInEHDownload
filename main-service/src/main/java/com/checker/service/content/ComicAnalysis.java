@@ -30,6 +30,8 @@ public class ComicAnalysis implements ComicContentActivity {
     private final VisualIndexService indexes;
     private final ComicPromptService prompts;
     private final ObjectMapper json;
+    private final ComicPages details;
+    private final ComicNarrative narrative;
 
     static List<Integer> sample(int size,int limit) {
         int count=Math.min(size,limit);
@@ -61,7 +63,7 @@ public class ComicAnalysis implements ComicContentActivity {
         return String.join("\n",lines).strip();
     }
 
-    private Set<Integer> keyframes(long gid,List<ZipEntry> pages,List<Integer> selected,int limit) {
+    private Set<Integer> keyframes(long gid,List<ZipEntry> pages,List<Integer> selected,int limit,Set<Integer> excluded) {
         var v2=hashes.find(gid);
         var vectors=indexes.vectors(gid,v2);
         var labels=json.valueToTree(indexes.summary(gid).get("labels"));
@@ -74,7 +76,7 @@ public class ComicAnalysis implements ComicContentActivity {
         var used=new ArrayList<float[]>();
         for (int n:selected) {
             Integer i=indices.get(pages.get(n-1).getName());
-            if (i!=null && extra.contains(i)) continue;
+            if (i!=null && extra.contains(i)) { excluded.add(n); continue; }
             float[] vector=vectors==null || i==null ? null : vectors.pages().get(i);
             if (vector!=null && used.stream().anyMatch(x->VectorSimilarity.cosine(x,vector)>.985)) continue;
             if (vector!=null) used.add(vector);
@@ -85,7 +87,7 @@ public class ComicAnalysis implements ComicContentActivity {
         return keys;
     }
 
-    private static String limit(String text,int max) {
+    static String limit(String text,int max) {
         return text.codePointCount(0,text.length())<=max ? text : text.substring(0,text.offsetByCodePoints(0,max));
     }
 
@@ -101,7 +103,7 @@ public class ComicAnalysis implements ComicContentActivity {
         Set<Integer> failures=new TreeSet<>();
         String error="归档读取失败";
         try {
-            var row=db.queryForMap("SELECT * FROM eh_comic_content WHERE gid=?",gid);
+            var row=db.queryForMap("SELECT * FROM eh_comic_content WHERE gid=? AND run_id=?",gid,runId);
             String mode=(String)row.get("mode"), lang=(String)row.get("lang"), dir=(String)row.get("direction");
             boolean fast="FAST".equals(mode), deep="DEEP".equals(mode);
             error="提示词版本不存在，请重新分析";
@@ -110,40 +112,74 @@ public class ComicAnalysis implements ComicContentActivity {
             var caps=evidence.capabilities();
             boolean vision=caps.path("vlm").path("available").asBoolean();
             boolean ocr=caps.path("ocr").path("available").asBoolean();
-            if(!vision && !ocr) throw new IllegalStateException();
+            boolean v2="2".equals(row.get("algorithm_version").toString());
+            boolean cpu=v2 && caps.path("cpu").path("available").asBoolean();
+            String orientation=(String)row.get("orientation");
+            var stats=new ComicNarrative.Stats();
+            if(!vision && !ocr && !cpu) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
             error="归档读取或页面分析失败";
             archive.withBook(galleries.selectById(gid),pulse,(file,zip,pages)->{
                 times.put("archive",System.currentTimeMillis()-start);
                 var selected=sample(pages.size(),fast ? 24 : pages.size());
+                stats.size=pages.size();
+                stats.selected=selected.size();
                 int budget=fast ? 6 : deep ? Math.max(16,pages.size()/3) : 12;
-                var keys=keyframes(gid,pages,selected,budget);
+                var excluded=new HashSet<Integer>();
+                var keys=keyframes(gid,pages,selected,budget,excluded);
                 int processed=0, extras=0;
-                db.update("UPDATE eh_comic_content SET total=?,models=? WHERE gid=?",selected.size(),caps.toString(),gid);
+                db.update("UPDATE eh_comic_content SET total=?,models=? WHERE gid=? AND run_id=?",selected.size(),caps.toString(),gid,runId);
                 for(int n:selected) {
                     pulse.run();
                     try {
                         byte[] img=ComicArchive.jpeg(zip,pages.get(n-1));
                         JsonNode text=json.createObjectNode(), layout=json.createObjectNode();
-                        if(ocr) text=page(gid,n,"ocr",img,lang,dir,caps,"",null,null,times,failures,pulse);
-                        if(deep && vision && !text.path("blocks").isEmpty())
+                        String reading="auto".equals(dir) ? ("en".equals(lang)?"ltr":"rtl") : dir;
+                        if(cpu) text=page(gid,n,"cpu",img,lang,dir,caps,orientation+"/"+mode,null,null,times,failures,pulse);
+                        boolean degraded=v2 && !text.has("blocks");
+                        if(ocr && (!v2 || degraded)) {
+                            String fallback="vertical".equals(orientation) && Set.of("ja","zh").contains(lang) ? lang+"-vert":lang;
+                            text=page(gid,n,"ocr",img,fallback,reading,caps,"",null,null,times,failures,pulse);
+                        }
+                        var detail=v2 ? details.prepare(gid,n,text,degraded,reading) : null;
+                        if(v2) {
+                            text=detail;
+                            reading=detail.path("direction").asText(reading);
+                            stats.observe(detail);
+                        }
+                        if(!v2 && deep && vision && !text.path("blocks").isEmpty())
                             layout=page(gid,n,"layout",img,lang,dir,caps,"",prompt.version(),prompt.layout(),times,failures,pulse);
-                        String words=dialogue(text,layout);
-                        if(!words.isBlank()) sources.add("OCR");
+                        String words=v2 ? ComicPages.dialogue(detail) : dialogue(text,layout);
+                        if(!words.isBlank()) sources.add(v2 && !degraded?"CPU":"OCR");
                         String scene="";
                         var blocks=text.path("blocks");
                         double score=0;
                         for(var block:blocks) score+=block.path("confidence").asDouble();
                         boolean weak=words.length()<8 || score<0.6*blocks.size();
-                        if(vision && (keys.contains(n) || (weak && extras++<budget/2))) {
-                            var desc=page(gid,n,"vision",img,lang,dir,caps,limit(words,3000),prompt.version(),prompt.vision(),times,failures,pulse);
+                        boolean nonStory=v2 && excluded.contains(n);
+                        if(v2) {
+                            detail.put("nonStory",nonStory);
+                            weak=stats.weak;
+                        }
+                        if(vision && !nonStory && (keys.contains(n) || (weak && extras++<budget/2))) {
+                            var desc=page(gid,n,"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),prompt.vision(),times,failures,pulse);
                             if(desc.has("events") && (!desc.path("events").isEmpty() || !desc.path("scene").asText("").isBlank())) {
-                                scene=desc.toString();
+                                if(v2) {
+                                    // Ignore request IDs, timings and MySQL JSON key order when caching the story.
+                                    var stable=json.createObjectNode();
+                                    for(String key:List.of("events","scene","characters","actions","uncertain"))
+                                        if(desc.has(key)) stable.set(key,desc.get(key));
+                                    scene=stable.toString();
+                                } else scene=desc.toString();
                                 sources.add("VLM");
                             }
                         }
-                        if(!scene.isEmpty() || !words.isEmpty()) parts.add(new ComicEvidence.Part(
+                        if(v2) {
+                            details.save(gid,runId,n,detail,scene);
+                            if(!nonStory && (!scene.isEmpty() || !words.isEmpty())) parts.add(new ComicEvidence.Part(List.of(n),
+                                    (words.isEmpty()?"":"原文 "+limit(words,900))+(scene.isEmpty()?"":"\n画面 "+limit(scene,550))));
+                        } else if(!scene.isEmpty() || !words.isEmpty()) parts.add(new ComicEvidence.Part(
                                 List.of(n),limit(words,1350)+"\n"+limit(scene,950)));
                     } catch (ActivityCompletionException cancel) { throw cancel; }
                     catch (java.io.IOException | IllegalArgumentException badPage) { failures.add(n); }
@@ -157,12 +193,19 @@ public class ComicAnalysis implements ComicContentActivity {
             error="本地摘要模型不可用，页面缓存已保留";
             if(!caps.path("llm").path("available").asBoolean()) throw new IllegalStateException();
             long merge=System.currentTimeMillis();
-            var story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
+            JsonNode story;
+            String quality=null;
+            if(v2) {
+                error="本地剧情生成未完成，请核对分段和页面证据后重试";
+                var result=narrative.generate(gid,runId,parts,prompt,caps,stats,failures,pulse);
+                story=result.story();
+                quality=result.quality().toString();
+            } else story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
             times.put("summary",System.currentTimeMillis()-merge);
             db.update("""
-                UPDATE eh_comic_content SET draft=?,source=?,status='DRAFT',duration_ms=?,timing=?,last_error=?
+                UPDATE eh_comic_content SET draft=?,quality=?,source=?,status='DRAFT',duration_ms=?,timing=?,last_error=?
                 WHERE gid=? AND run_id=?
-                """,story.toString(),String.join("+",sources),System.currentTimeMillis()-start,
+                """,story.toString(),quality,String.join("+",sources),System.currentTimeMillis()-start,
                 json.writeValueAsString(times),failures.isEmpty()?null:"部分页面失败，建议重试或核对证据",gid,runId);
         } catch (ActivityCompletionException cancel) { throw cancel; }
         catch(Exception failure) {
@@ -186,7 +229,7 @@ public class ComicAnalysis implements ComicContentActivity {
                           Set<Integer> failed,Runnable pulse) throws Exception {
         pulse.run();
         long start=System.currentTimeMillis();
-        String version=caps.path("ocr".equals(kind)?"ocr":"vlm").path("version").asText();
+        String version=caps.path(Set.of("ocr","cpu").contains(kind)?kind:"vlm").path("version").asText();
         try { return evidence.page(gid,page,kind,image,lang,dir,version,context,promptVersion,taskPrompt); }
         catch (org.springframework.web.client.RestClientException | IllegalStateException failure) {
             failed.add(page);

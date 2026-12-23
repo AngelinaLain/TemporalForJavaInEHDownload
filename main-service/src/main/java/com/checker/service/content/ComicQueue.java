@@ -21,9 +21,11 @@ public class ComicQueue {
     private final ComicPromptService prompts;
     @Value("${comic.content.auto:false}") private boolean auto;
 
+    @Value("${comic.content.algorithm:1}") private int defaultAlgorithm=1;
+
     public void onArchived(long gid) {
         if (!auto) return;
-        try { submit(gid,"STANDARD","auto","rtl",false); }
+        try { submit(gid,"STANDARD","auto",defaultAlgorithm==2?"auto":"rtl",false,null,defaultAlgorithm,"auto"); }
         catch (RuntimeException failure) { log.warn("正文任务未排入队列，GID {}",gid); }
     }
 
@@ -32,28 +34,46 @@ public class ComicQueue {
     }
 
     public int submit(long gid, String mode, String lang, String direction, boolean retry, Integer promptVersion) {
+        return submit(gid,mode,lang,direction,retry,promptVersion,1,"auto");
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public int submit(long gid,String mode,String lang,String direction,boolean retry,Integer promptVersion,
+                      int algorithm,String orientation) {
+        if (lang==null || mode==null || direction==null || orientation==null ||
+                algorithm!=1 && algorithm!=2 || !Set.of("auto","mixed","horizontal","vertical").contains(orientation)
+                || algorithm==1 && !"auto".equals(orientation)
+                || algorithm==2 && lang.endsWith("-vert")) throw new IllegalArgumentException("版本或排版参数错误");
         if (gid<=0 || !Set.of("FAST","STANDARD","DEEP").contains(mode)
                 || !Set.of("ja","ja-vert","zh","zh-vert","auto","en").contains(lang)
-                || !Set.of("rtl","ltr").contains(direction)) throw new IllegalArgumentException("任务参数错误");
+                || !(Set.of("rtl","ltr").contains(direction) || algorithm==2 && "auto".equals(direction))) throw new IllegalArgumentException("任务参数错误");
         String version=resolvePromptVersion(promptVersion);
         var run=UUID.randomUUID().toString();
         if (retry) {
+            db.update("""
+                INSERT INTO eh_comic_analysis_run(run_id,gid,algorithm_version,prompt_version,mode,status,draft,quality,models,options)
+                SELECT run_id,gid,algorithm_version,prompt_version,mode,status,draft,quality,models,
+                       JSON_OBJECT('direction',direction,'orientation',orientation,'lang',lang)
+                FROM eh_comic_content WHERE gid=? AND status IN ('FAILED','REVIEW','DRAFT','REVOKED')
+                AND archive_status NOT IN ('PENDING','RUNNING','FAILED') AND komga_status NOT IN ('PENDING','RUNNING','FAILED')
+                ON DUPLICATE KEY UPDATE gid=eh_comic_analysis_run.gid
+                """,gid);
             return db.update("""
                 UPDATE eh_comic_content SET run_id=?, mode=?, lang=?, direction=?, prompt_version=?,
-                status='QUEUED',last_error=NULL,processed=0,total=0,failures=NULL,
+                algorithm_version=?,orientation=?,quality=NULL,status='QUEUED',last_error=NULL,processed=0,total=0,failures=NULL,
                 original_summary=(SELECT g.summary FROM eh_galleries g WHERE g.gid=eh_comic_content.gid),
                 original_source=(SELECT g.summary_source FROM eh_galleries g WHERE g.gid=eh_comic_content.gid),
                 current_summary=NULL,archive_prior=NULL,komga_prior=NULL,archive_status='OFF',komga_status='OFF',
                 draft=NULL,models=NULL,source=NULL,duration_ms=0,timing=NULL,sync_from=NULL
                 WHERE gid=? AND status IN ('FAILED','REVIEW','DRAFT','REVOKED')
                 AND archive_status NOT IN ('PENDING','RUNNING','FAILED') AND komga_status NOT IN ('PENDING','RUNNING','FAILED')
-                """,run,mode,lang,direction,version,gid);
+                """,run,mode,lang,direction,version,algorithm,orientation,gid);
         }
         return db.update("""
-            INSERT INTO eh_comic_content(gid,run_id,mode,lang,direction,prompt_version,status,original_summary,original_source)
-            SELECT gid,?,?,?,?,?,'QUEUED',summary,summary_source FROM eh_galleries WHERE gid=? AND filename IS NOT NULL
+            INSERT INTO eh_comic_content(gid,run_id,mode,lang,direction,prompt_version,algorithm_version,orientation,status,original_summary,original_source)
+            SELECT gid,?,?,?,?,?,?,?,'QUEUED',summary,summary_source FROM eh_galleries WHERE gid=? AND filename IS NOT NULL
             AND filename<>'' AND NOT EXISTS (SELECT 1 FROM eh_comic_content WHERE gid=?)
-            """,run,mode,lang,direction,version,gid,gid);
+            """,run,mode,lang,direction,version,algorithm,orientation,gid,gid);
     }
 
     /** 版本不可变；未指定版本时在进入队列前固定当前活动版本。 */
@@ -68,6 +88,10 @@ public class ComicQueue {
     }
 
     public int history(int size,String mode,String lang,String direction,Integer promptVersion) {
+        return history(size,mode,lang,direction,promptVersion,1,"auto");
+    }
+
+    public int history(int size,String mode,String lang,String direction,Integer promptVersion,int algorithm,String orientation) {
         String version=resolvePromptVersion(promptVersion);
         Integer fixedVersion=Integer.valueOf(version);
         List<Long> ids=db.queryForList("""
@@ -75,7 +99,7 @@ public class ComicQueue {
             WHERE g.filename<>'' AND g.duplicate_of_gid IS NULL AND c.gid IS NULL ORDER BY g.gid LIMIT ?
             """,Long.class,Math.max(1,Math.min(500,size)));
         int count=0;
-        for(long gid:ids) count+=submit(gid,mode,lang,direction,false,fixedVersion);
+        for(long gid:ids) count+=submit(gid,mode,lang,direction,false,fixedVersion,algorithm,orientation);
         return count;
     }
 

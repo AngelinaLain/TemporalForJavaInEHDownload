@@ -594,6 +594,26 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 
 `POST /api/comic-content/jobs` 的请求体增加可选字段 `promptVersion`；省略时使用任务提交时的当前版本，指定版本不存在或不是正整数时返回业务码 `400`。任务提交后固定版本号，切换当前版本不会改变排队中或执行中的任务。画面/分镜页面缓存键和摘要请求都会携带任务版本与对应提示词文本，不会把旧提示词的证据用于新版本；OCR 缓存与提示词无关。画面和摘要调用仍会追加固定的输出结构、证据约束和防编造规则，管理页只编辑任务提示词部分。自定义提示词需要内网 Image AI 已包含可选 `prompt` 参数；旧镜像会忽略该字段并继续使用内置默认提示词。
 
+### 漫画内容理解 V2
+
+旧调用省略 `algorithm` 时仍用 V1。V2 的语言、排版、阅读方向分别设置。CPU 版面检测使用固定模型，V1 的 layout 提示词只用于旧版分镜流程。
+
+```json
+{"gids":[123],"algorithm":2,"mode":"STANDARD","lang":"zh","orientation":"mixed","direction":"auto","retry":false}
+```
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/comic-content/capabilities` | `cpu.available` 表示 CPU 工作进程可用，`auditVersion` 表示本地 API 支持语义评估 |
+| POST | `/api/comic-content/jobs` | 支持 lang 为 auto、zh、ja、en，orientation 为 auto、mixed、horizontal、vertical，direction 为 auto、rtl、ltr |
+| GET | `/api/comic-content/jobs` | 任务包含 `algorithm_version`、`orientation`、`quality`。其中 `quality.score` 可为空，`quality.warnings` 列出风险 |
+| GET | `/api/comic-content/{gid}/runs/{run}` | 页号、分段剧情与事件、近期历史草稿 |
+| GET | `/api/comic-content/{gid}/runs/{run}/pages/{page}` | 原页的分镜、气泡、识别候选及修订。坐标按左上、右下归一化到 0–1 |
+| POST | `/api/comic-content/{gid}/corrections` | 提交 `{"runId":"当前任务 UUID","page":1,"changes":{"t1":"修订文字","t2":""}}`，空串过滤，保存后重新排队 |
+| POST | `/api/comic-content/{gid}/accept` | 当 `quality.requiresReview` 为真时，必须先人工核对并附加 `reviewed: true`。任务过期或未确认风险返回业务码 409 |
+
+参见 [V2 部署与评估说明](COMIC_CONTENT.md)。
+
 ## 9. 群晖归档同步
 
 ### 状态与扫描

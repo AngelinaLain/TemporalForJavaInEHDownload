@@ -16,6 +16,23 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ComicController {
     private final ComicQueue queue;
+    private final ComicPages pages;
+
+    @GetMapping("/{gid}/runs/{run}")
+    public Result<?> overview(@PathVariable("gid") long gid,@PathVariable("run") String run) {
+        return Result.success(pages.overview(gid,run));
+    }
+
+    @GetMapping("/{gid}/runs/{run}/pages/{page}")
+    public Result<?> detail(@PathVariable("gid") long gid,@PathVariable("run") String run,@PathVariable("page") int page) {
+        return Result.success(pages.detail(gid,run,page));
+    }
+
+    @PostMapping("/{gid}/corrections")
+    public Result<Integer> correct(@PathVariable("gid") long gid,@RequestBody ComicPages.Correction request) {
+        return Result.success(pages.correct(gid,request));
+    }
+
     private final ComicEvidence evidence;
     private final ComicMetadata metadata;
     private final ComicArchive archive;
@@ -24,7 +41,10 @@ public class ComicController {
     private final ComicPromptService prompts;
 
     public record Start(List<Long> gids,Integer history,String mode,String lang,String direction,boolean retry,
-                        Integer promptVersion) {}
+                        Integer promptVersion,Integer algorithm,String orientation) {
+        int version(){ return algorithm==null ? 1 : algorithm; }
+        String layout(){ return orientation==null ? "auto" : orientation; }
+    }
 
     @PostMapping("/jobs")
     public Result<Integer> start(@RequestBody Start request) {
@@ -32,7 +52,7 @@ public class ComicController {
         if(request.promptVersion!=null && request.promptVersion<=0) return Result.error(400,"提示词版本不存在");
         if(request.history!=null) {
             if(request.history<1 || request.history>500) return Result.error(400,"每次补全 1–500 本");
-            try { return Result.success(queue.history(request.history,request.mode,request.lang,request.direction,request.promptVersion)); }
+            try { return Result.success(queue.history(request.history,request.mode,request.lang,request.direction,request.promptVersion,request.version(),request.layout())); }
             catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
         }
         if(request.gids==null || request.gids.isEmpty() || request.gids.size()>100 || request.gids.stream().anyMatch(v->v==null || v<=0))
@@ -40,7 +60,7 @@ public class ComicController {
         int count=0;
         try {
             for(long gid:new LinkedHashSet<>(request.gids))
-                count+=queue.submit(gid,request.mode,request.lang,request.direction,request.retry,request.promptVersion);
+                count+=queue.submit(gid,request.mode,request.lang,request.direction,request.retry,request.promptVersion,request.version(),request.layout());
         } catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
         return Result.success(count);
     }

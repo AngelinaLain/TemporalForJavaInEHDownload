@@ -1,0 +1,212 @@
+package com.checker.service.content;
+
+import com.checker.service.content.ComicEvidence.Part;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+
+import static com.checker.service.content.ComicAnalysis.limit;
+
+/** Each run uses independent, bounded chapters. Only original pages may enter the second-pass audit. */
+@Service
+@RequiredArgsConstructor
+public class ComicNarrative {
+    private final ComicEvidence evidence;
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
+
+    static final class Stats {
+        int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
+        boolean weak;
+        void observe(JsonNode page) {
+            if(page.path("degraded").asBoolean()) degraded++;
+            if(page.path("truncated").asBoolean()) truncated++;
+            int accepted=0, good=0;
+            for(var line:page.path("blocks")) {
+                blocks++;
+                if(line.path("manual").asBoolean()) manual++;
+                if(!line.path("accepted").asBoolean()) { ignored++; continue; }
+                accepted++;
+                if(line.path("review").asBoolean()) uncertain++;
+                else good++;
+            }
+            weak=good==0 || good*2<accepted || accepted*2<page.path("blocks").size();
+        }
+    }
+
+    record Result(JsonNode story,JsonNode quality) {}
+
+    private JsonNode stage(long gid,List<Part> parts,boolean last,boolean timeline,String model,
+                           ComicPromptService.PromptSet prompt,Runnable pulse) throws Exception {
+        pulse.run();
+        String instruction=last ? prompt.finalPrompt() : prompt.segment();
+        String extra=last ? "各分段是证据窗口，不一定是不同故事。依据有页码的事件归纳主线，不补写因果。"
+                : "仅概括当前分段的情节，区分独立故事。";
+        if(instruction.length()+extra.length()<=8000) instruction+=extra;
+        String material=json.writeValueAsString(List.of("narrative-v2.2",last,timeline,model,
+                prompt.version(),instruction,parts));
+        String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(material.getBytes(StandardCharsets.UTF_8)));
+        var cached=db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
+                String.class,gid,key);
+        if(!cached.isEmpty()) return json.readTree(cached.get(0));
+        var result=evidence.call(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline);
+        if(result.hasNonNull("modelVersion") && !model.equals(result.path("modelVersion").asText()))
+            throw new IllegalStateException("摘要模型版本已变化");
+        db.update("""
+                INSERT INTO eh_comic_stage_cache(gid,cache_key,result) VALUES(?,?,?)
+                ON DUPLICATE KEY UPDATE result=VALUES(result)
+                """,gid,key,result.toString());
+        return result;
+    }
+
+    static Part reduce(JsonNode chapter) {
+        Set<Integer> pages=new TreeSet<>();
+        chapter.path("evidencePages").forEach(p->pages.add(p.asInt()));
+        var text=new StringBuilder(chapter.path("summary").asText()).append(" ");
+        for(var event:chapter.path("events")) {
+            int n=event.path("page").asInt();
+            pages.add(n);
+            text.append("第").append(n).append("页 ").append(event.path("action").asText()).append(" ");
+        }
+        for(String field:List.of("characters","relationships","uncertain"))
+            if(!chapter.path(field).isEmpty()) text.append(field).append(" ").append(chapter.path(field)).append(" ");
+        text.append(chapter.path("plot").asText(""));
+        return new Part(List.copyOf(pages),limit(text.toString(),950));
+    }
+
+    Result generate(long gid,String run,List<Part> pages,ComicPromptService.PromptSet prompt,JsonNode caps,
+                    Stats stats,Set<Integer> failures,Runnable pulse) throws Exception {
+        String model=caps.path("llm").path("version").asText();
+        boolean timeline=caps.hasNonNull("auditVersion");
+        List<Part> layer=new ArrayList<>();
+        db.update("DELETE FROM eh_comic_chapter WHERE run_id=?",run);
+        // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
+        Map<Integer,List<Part>> windows=new TreeMap<>();
+        var selected=ComicAnalysis.sample(stats.size,stats.selected);
+        for(var page:pages) {
+            int number=page.pages().get(0);
+            int position=stats.selected<stats.size ? Collections.binarySearch(selected,number) : number-1;
+            windows.computeIfAbsent(Math.max(0,position)/5,i->new ArrayList<>()).add(page);
+        }
+        for(var window:windows.entrySet()) {
+            var batch=window.getValue();
+            JsonNode chapter;
+            stats.chapters++;
+            try { chapter=stage(gid,batch,false,timeline,model,prompt,pulse); }
+            catch(org.springframework.web.client.RestClientResponseException bad) {
+                if(!Set.of(422,502).contains(bad.getStatusCode().value())) throw bad;
+                stats.missingChapters++;
+                continue;
+            }
+            stats.events+=chapter.path("events").size();
+            db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?)",
+                    run,window.getKey()+1,json.writeValueAsString(batch.stream().flatMap(p->p.pages().stream()).toList()),
+                    chapter.toString());
+            layer.add(reduce(chapter));
+        }
+        if(layer.isEmpty()) throw new IllegalArgumentException("缺少可信事件");
+        while(layer.size()>6) {
+            List<Part> next=new ArrayList<>();
+            for(int i=0;i<layer.size();i+=6) {
+                var batch=layer.subList(i,Math.min(layer.size(),i+6));
+                next.add(reduce(stage(gid,batch,false,false,model,prompt,pulse)));
+            }
+            layer=next;
+        }
+        var story=stage(gid,layer,true,false,model,prompt,pulse);
+        var sample=auditPages(pages,story);
+        JsonNode audit=null;
+        if(timeline && !sample.isEmpty()) {
+            try {
+                var result=evidence.evaluate(story,sample,pulse);
+                if(validAudit(result,sample,model)) audit=result;
+            } catch(RestClientException unavailable) {
+                // Keep the editable draft. Missing verification must never be a passing grade.
+            }
+        }
+        return new Result(story,grade(story,audit,sample,stats,pages.size(),failures.size()));
+    }
+
+    static List<Part> auditPages(List<Part> pages,JsonNode story) {
+        Set<Integer> chosen=new LinkedHashSet<>();
+        story.path("evidencePages").forEach(p->chosen.add(p.asInt()));
+        if(chosen.isEmpty() || chosen.size()>12) return List.of();
+        Set<Integer> available=new HashSet<>();
+        pages.forEach(p->available.add(p.pages().get(0)));
+        if(!available.containsAll(chosen)) return List.of();
+        for(int i:ComicAnalysis.sample(pages.size(),12)) {
+            if(chosen.size()>=12) break;
+            chosen.add(pages.get(i-1).pages().get(0));
+        }
+        int budget=Math.min(1300,6000/chosen.size());
+        return pages.stream().filter(p->chosen.contains(p.pages().get(0))).map(p->{
+            String text=p.text();
+            int split=text.indexOf("\n画面 ");
+            if(split>0 && text.length()>budget) text=limit(text.substring(0,split),budget/2)
+                    +limit(text.substring(split),budget/2);
+            return new Part(p.pages(),limit(text,budget));
+        }).toList();
+    }
+
+    static boolean validAudit(JsonNode audit,List<Part> sample,String model) {
+        if(audit==null || !model.equals(audit.path("modelVersion").asText()) || audit.path("reason").asText("").isBlank()
+                || !audit.path("evidencePages").isArray() || audit.path("evidencePages").isEmpty()
+                || !Set.of("supported","contradicted","uncertain").contains(audit.path("facts").asText())
+                || !Set.of("supported","contradicted","uncertain","absent").contains(audit.path("cast").asText())) return false;
+        for(String field:List.of("omissions","mixedStories","sceneOnly","noisy"))
+            if(!audit.path(field).isBoolean()) return false;
+        for(var n:audit.path("evidencePages"))
+            if(!n.isIntegralNumber() || sample.stream().noneMatch(p->p.pages().contains(n.asInt()))) return false;
+        return true;
+    }
+
+    ObjectNode grade(JsonNode story,JsonNode audit,List<Part> sample,Stats s,int covered,int failures) {
+        var q=json.createObjectNode();
+        var warnings=q.putArray("warnings");
+        int score=100;
+        if(audit==null) { warnings.add("语义复核不可用或引用无效，未验证草稿"); }
+        else {
+            q.set("audit",audit);
+            String facts=audit.path("facts").asText(),cast=audit.path("cast").asText();
+            if(!facts.equals("supported")) {
+                boolean conflict=facts.equals("contradicted");
+                warnings.add(conflict?"剧情与原页冲突":"关键情节缺少直接证据");
+                score-=conflict?45:25;
+            }
+            if(!cast.equals("supported") && !(cast.equals("absent") && story.path("relationships").isEmpty()
+                    && story.path("characters").isEmpty())) {
+                warnings.add("人物身份或关系待核实"); score-=20;
+            }
+            if(audit.path("mixedStories").asBoolean()) { warnings.add("可能合并了独立故事"); score-=25; }
+            if(audit.path("omissions").asBoolean()) { warnings.add("可能遗漏关键事件"); score-=15; }
+            if(audit.path("sceneOnly").asBoolean()) { warnings.add("偏重画面描述，缺少情节"); score-=20; }
+            if(audit.path("noisy").asBoolean()) { warnings.add("文本噪声可能影响剧情"); score-=10; }
+        }
+        if(s.events==0) { warnings.add("未提取到可定位的事件"); score-=10; }
+        if(s.degraded>0) { warnings.add("部分页面降级处理，缺少版面证据"); score-=10; }
+        if(s.truncated>0 || failures>0 || s.missingChapters>0) { warnings.add("存在截断、失败或跳过的分段"); score-=10; }
+        if(covered*2<s.selected || covered<Math.min(s.size,2)) { warnings.add("正文证据覆盖不足"); score-=15; }
+        if((s.uncertain+s.ignored)*3>s.blocks) { warnings.add("超过三分之一文字区域存疑或被过滤"); score-=10; }
+        if(!story.path("uncertain").isEmpty()) { warnings.add("摘要模型标注了不确定信息"); score-=5; }
+        if(s.selected<s.size) warnings.add("仅分析了抽样页，需核对未采样情节");
+        if(audit!=null && audit.path("evidencePages").size()==1 && covered>=5) {
+            warnings.add("复核结论只引用了一页，需检查跨页情节");
+            score-=10;
+        }
+        if(audit==null) q.putNull("score"); else q.put("score",Math.max(0,score));
+        q.set("checkedPages",json.valueToTree(audit==null?List.of():sample.stream().map(p->p.pages().get(0)).toList()));
+        return q.put("requiresReview",!warnings.isEmpty()).put("version","v2.1").put("totalPages",s.size)
+                .put("selected",s.selected).put("covered",covered).put("degraded",s.degraded)
+                .put("blocks",s.blocks).put("uncertain",s.uncertain).put("ignored",s.ignored)
+                .put("manual",s.manual).put("events",s.events).put("chapters",s.chapters)
+                .put("missingChapters",s.missingChapters);
+    }
+}

@@ -49,6 +49,45 @@ class ComicContentControllerTest {
     }
 
     @Test
+    void workerSendsBoundedMultipartWithoutForwardingTokenOnRedirect() throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var redirects=new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/info",exchange->{
+            exchange.getResponseHeaders().add("Location","/unexpected");
+            exchange.sendResponseHeaders(302,-1);
+            exchange.close();
+        });
+        server.createContext("/unexpected",exchange->{
+            redirects.incrementAndGet();
+            exchange.sendResponseHeaders(400,-1);
+            exchange.close();
+        });
+        server.createContext("/page/analyze",exchange->{
+            var headers=exchange.getRequestHeaders();
+            byte[] body=exchange.getRequestBody().readAllBytes();
+            boolean valid="test".equals(headers.getFirst("X-AI-Internal-Token"))
+                    && String.valueOf(body.length).equals(headers.getFirst("Content-Length"))
+                    && headers.getFirst("Content-Type").startsWith("multipart/form-data;")
+                    && new String(body,java.nio.charset.StandardCharsets.UTF_8).contains("mixed");
+            exchange.getResponseHeaders().set("Content-Type","application/json");
+            byte[] result="{\"pageNumber\":1}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(valid ? 200 : 400,result.length);
+            exchange.getResponseBody().write(result);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String base="http://127.0.0.1:"+server.getAddress().getPort()+"/";
+            var form=new org.springframework.util.LinkedMultiValueMap<String,Object>();
+            form.add("image",new org.springframework.core.io.ByteArrayResource(new byte[]{1,2,3}));
+            form.add("orientation","mixed");
+            assertEquals(1,ComicContentController.exchangeWorker(base,"test",form).path("pageNumber").asInt());
+            ComicContentController.exchangeWorker(base,"test",null);
+            assertEquals(0,redirects.get());
+        } finally { server.stop(0); }
+    }
+
+    @Test
     void forwardsSummaryPrompt() throws Exception {
         var imageAi = mock(ImageAiClient.class);
         var json = new ObjectMapper();
