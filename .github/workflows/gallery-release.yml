@@ -52,15 +52,18 @@ jobs:
       - name: Test CPU page analysis
         working-directory: comic-vision-worker
         run: |
-          pip install -r requirements.txt pytest httpx
-          python fetch_model.py
+          python models.py cpu
+          pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install ultralytics==8.4.14 onnx==1.24.0 onnxruntime==1.32.0
+          python export_lens.py
+          pip install -r requirements.txt pytest
           python -m pytest -q
       - name: Stage only tested artifacts
         run: |
           mkdir -p output/{backend,ai-service,frontend}
           cp main-service/target/main-service-1.0-SNAPSHOT.jar output/backend/app.jar
           mkdir -p output/comic-vision-worker
-          cp comic-vision-worker/{Dockerfile,requirements.txt,fetch_model.py,app.py,vision.py} output/comic-vision-worker/
+          cp comic-vision-worker/{Dockerfile,requirements.txt,app.py,cpu.py,geometry.py,vision.py,gateway.py,models.py,models.json,export_lens.py} output/comic-vision-worker/
           cp ai-service/target/ai-service-1.0-SNAPSHOT.jar output/ai-service/app.jar
           for app in backend ai-service; do
             sed -n '/^FROM eclipse-temurin:17-jre/,$p' Dockerfile | sed 's|^COPY --from=builder .*|COPY app.jar /app/app.jar|' > output/$app/Dockerfile

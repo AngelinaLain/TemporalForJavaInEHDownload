@@ -1,4 +1,7 @@
 services:
+  backend:
+    environment:
+      COMIC_CONTENT_ALGORITHM: ${COMIC_CONTENT_ALGORITHM:-2}
   ai-service:
     environment:
       COMIC_VISION_ENABLED: "true"
@@ -12,6 +15,8 @@ services:
     environment:
       AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?AI_INTERNAL_TOKEN is required}
       COMIC_THREADS: 2
+      COMIC_ACCELERATOR_URL: ${COMIC_ACCELERATOR_URL:-}
+      COMIC_ACCELERATOR_TOKEN: ${COMIC_ACCELERATOR_TOKEN:-}
     tmpfs:
       - /tmp:size=64m
     security_opt:

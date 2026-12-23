@@ -47,8 +47,14 @@ public class ComicEvidence {
         var response=http.postForObject(BASE+"/page",parts,JsonNode.class);
         if (response==null || response.path("pageNumber").asInt()!=number
                 || !version.equals(response.path("modelVersion").asText())) throw new IllegalStateException("证据版本或页码错误");
-        if ("cpu".equals(kind) && response instanceof com.fasterxml.jackson.databind.node.ObjectNode cpu)
+        if ("cpu".equals(kind) && response instanceof com.fasterxml.jackson.databind.node.ObjectNode cpu) {
+            // 降级页仍可修订。恢复 GPU 后应重新取证，不能命中这份 CPU 缓存。
+            if (cpu.hasNonNull("fallbackReason")) {
+                String fallback=key+"|fallback|"+cpu.path("workerVersion").asText();
+                key=HexFormat.of().formatHex(digest.digest(fallback.getBytes(StandardCharsets.UTF_8)));
+            }
             cpu.put("evidenceKey",key);
+        }
         db.update("""
             INSERT INTO eh_comic_page_cache(gid,page_no,cache_key,kind,evidence) VALUES(?,?,?,?,?)
             ON DUPLICATE KEY UPDATE cache_key=?,evidence=?

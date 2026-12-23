@@ -17,11 +17,13 @@ public class ComicPages {
     private final ObjectMapper json;
 
     ObjectNode prepare(long gid,int number,JsonNode text,boolean degraded,String direction) {
-        var page=json.createObjectNode().put("pageNumber",number).put("degraded",degraded)
+        var page=json.createObjectNode().put("pageNumber",number).put("degraded",degraded || text.hasNonNull("fallbackReason"))
                 .put("direction",text.path("direction").asText(direction))
                 .put("truncated",text.path("truncated").asBoolean())
                 .put("modelVersion",text.path("modelVersion").asText())
                 .put("elapsedMs",text.path("elapsedMs").asLong());
+        for (String field:List.of("backend","pipeline","workerVersion","fallbackReason","detectionMs"))
+            if(text.hasNonNull(field)) page.set(field,text.get(field));
         page.set("regions",text.path("regions").isArray()?text.path("regions"):json.createArrayNode());
         String key=text.path("evidenceKey").asText("");
         page.put("evidenceKey",key);
@@ -50,7 +52,7 @@ public class ComicPages {
         var lines=new ArrayList<String>();
         String previous="";
         for(var line:page.path("blocks")) {
-            if(!line.path("accepted").asBoolean()) continue;
+            if(!line.path("accepted").asBoolean() || "sfx".equals(line.path("kind").asText())) continue;
             String group=line.path("panelId").asText("-")+"/"+line.path("bubbleId").asText("-");
             String text=line.path("text").asText("").strip();
             if(text.isBlank()) continue;

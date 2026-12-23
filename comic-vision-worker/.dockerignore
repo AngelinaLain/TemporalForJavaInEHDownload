@@ -1,0 +1,5 @@
+*
+!*.py
+!models.json
+!requirements*.txt
+!Dockerfile*

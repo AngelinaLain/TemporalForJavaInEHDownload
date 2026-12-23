@@ -191,7 +191,7 @@ public class ComicNarrative {
             if(audit.path("noisy").asBoolean()) { warnings.add("文本噪声可能影响剧情"); score-=10; }
         }
         if(s.events==0) { warnings.add("未提取到可定位的事件"); score-=10; }
-        if(s.degraded>0) { warnings.add("部分页面降级处理，缺少版面证据"); score-=10; }
+        if(s.degraded>0) { warnings.add("部分页面改用备用识别或缺少版面证据，请复核"); score-=10; }
         if(s.truncated>0 || failures>0 || s.missingChapters>0) { warnings.add("存在截断、失败或跳过的分段"); score-=10; }
         if(covered*2<s.selected || covered<Math.min(s.size,2)) { warnings.add("正文证据覆盖不足"); score-=15; }
         if((s.uncertain+s.ignored)*3>s.blocks) { warnings.add("超过三分之一文字区域存疑或被过滤"); score-=10; }

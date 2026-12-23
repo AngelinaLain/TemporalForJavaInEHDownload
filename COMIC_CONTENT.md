@@ -1,10 +1,20 @@
 # 漫画内容理解 V1 / V2 · #16
 
-## V2 可选部署
+## V2 漫画版面识别部署
 
-V1 仍是默认值。V2 沿用已有归档、Temporal 队列和人工采纳流程。单独升级页面或后端不会自动重跑库存。先按下文准备部署环境和备份，再选用本节的四服务命令。使用 V2 前，先升级内网 Image AI，在 `/v1/info` 确认 `content.auditVersion` 已返回、`content.llm.available` 为真。画面证据还需要 `content.vlm.available`。
+管理页面默认选择 V2。V1 继续兼容旧任务和未指定版本的 API 调用。V2 沿用已有归档、Temporal 队列和人工采纳流程。单独升级页面或后端不会自动重跑库存。先按下文准备部署环境和备份，再选用本节的四服务命令。使用 V2 前，先升级内网 Image AI，在 `/v1/info` 确认 `content.auditVersion` 已返回、`content.llm.available` 为真。画面证据还需要 `content.vlm.available`。
 
-CPU 服务在 GalleryImport 主机的 eh-net 上运行，默认不发布端口，使用同一 `AI_INTERNAL_TOKEN`。Compose 为它分配 2 核、1536 MiB，同时只处理一页。构建时下载并核对固定版本的 [分镜和气泡模型](https://huggingface.co/Gunnm92/comic-panel-bubble-detection-yolo13n/tree/891e15bc042279aab8718861e514805ec2dd23bd)，文本检测和识别使用 RapidOCR 内置的 PP-OCR 模型。运行时图像、台词和推理只在内网流转。保留原来的站点挂载参数，在 release 文件前加入 V2 覆盖文件。CPU 服务默认跟随 GALLERY_TAG，可用 COMIC_VISION_TAG 单独固定。
+本版采用 [manga-translator-ui 的模型组合](https://github.com/hgmzhn/manga-translator-ui/tree/e1bf62d218db86afc2b0476fe07f6d5cefc00243)，在现有证据接口上独立实现推理与分组。没有引入翻译、图像修复或嵌字。权重来源、候选镜像和 SHA-256 记录在 [models.json](comic-vision-worker/models.json)。构建时获取并校验，运行时仅使用本地文件。分发镜像前需确认所选模型、权重及依赖的授权范围。
+
+| 部署位置 | 模块 | 用途 |
+| --- | --- | --- |
+| GalleryImport 所在 CPU 主机 | comic-vision-worker | 接收整页，调度、自动降级、保存识别来源。CTD 检测文本行，MangaLens 分割气泡，轮廓估计分镜，PP-OCRv6 Medium 识别。 |
+| 可选独立 GPU 主机 | comic-cuda 或 comic-rocm | [Koharu Layout HighRes](https://huggingface.co/mayocream/koharu-layout-highres) 在 1920 画布上分割分镜、气泡、文字和拟声词。[Hayai OCR v2.7 Supernova](https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova) 直接识别原方向区域。 |
+| 现有 Image AI 主机 | DINOv2、CLIP、Qwen3-VL 和本地摘要服务 | 保持原配置，分别负责视觉去重、语义向量、关键画面和剧情生成。新版 OCR 不与 Image AI 共用 Python 依赖。 |
+
+CPU 服务只接入 eh-net，使用现有 `AI_INTERNAL_TOKEN`，默认 2 核、1536 MiB，串行处理。MangaLens 在构建阶段转换成 ONNX，运行镜像使用 OpenCV DNN 和 ONNX Runtime。没有 GPU 也可独立运行。白色页边和分镜间隙不明显时，轮廓可能漏检。没有分镜归属的文字保留为独立证据，不推断发言人。
+
+保留原来的站点挂载参数，在 release 文件前加入 V2 覆盖文件。CPU 服务跟随 GALLERY_TAG，可用 COMIC_VISION_TAG 单独固定。以下命令用于已发布镜像。
 
 ```bash
 dc() { docker compose -p galleryimport -f docker-compose.yml -f docker-compose.pixiv.mount.yml -f docker-compose.comic-v2.yml -f docker-compose.release.yml "$@"; }
@@ -14,13 +24,33 @@ dc up -d --no-deps --no-build comic-vision-worker ai-service backend frontend
 dc ps
 ```
 
-后端自动执行 Flyway V32。先在页面确认 CPU、画面、摘要可用，再选 V2 试跑。若要让新归档默认使用 V2，在后端环境设置 `COMIC_CONTENT_AUTO=true` 和 `COMIC_CONTENT_ALGORITHM=2`。回到 V1 时设为 1，保留数据库和历史证据。切换前先让现有任务完成。
+后端自动执行 Flyway V32。覆盖文件对启用自动任务的归档默认选择 V2，自动任务开关保持原状。后台需显式设置 `COMIC_CONTENT_AUTO=true` 才自动提交。若要恢复自动任务使用 V1，设置 `COMIC_CONTENT_ALGORITHM=1`。切换前先让现有任务完成。V2 要求识别服务的 `/v1/info` 返回 `stack=2`。旧版页面证据仍可查看。
+
+### 可选的内网 GPU 加速
+
+在 GPU 机器上用相同版本源码单独构建。设置独立的 `COMIC_ACCELERATOR_TOKEN`，两端相同。设置 `COMIC_BIND_IP` 为 GPU 主机的内网 IP。只允许 CPU 主机访问 TCP 8091。默认 HTTP 明文传输，限可信隔离网络。跨网段应使用安全隧道或配置 TLS 反向代理。按实际设备执行以下两组中的一组。
+
+```bash
+# NVIDIA，需要 NVIDIA Container Toolkit
+docker compose -p comic-gpu -f docker-compose.comic-gpu.yml --profile cuda up -d --build
+
+# AMD，需要宿主机支持 ROCm 并提供 kfd 和 render 设备
+export RENDER_GID="$(stat -c %g /dev/dri/renderD128)"
+export VIDEO_GID="$(stat -c %g /dev/dri/card0)"
+docker compose -p comic-gpu -f docker-compose.comic-gpu.yml --profile rocm up -d --build
+```
+
+GPU 服务默认在版面推理后卸载模型，再加载 OCR。仅在实测显存有余量时设置 `COMIC_UNLOAD=0` 常驻。CPU 端设置 `COMIC_ACCELERATOR_URL=http://内网IP:8091` 及专用令牌，执行 `dc up -d --no-deps --force-recreate comic-vision-worker`。清空 URL 并重建该容器即可回到纯 CPU。服务只接受带端口的内网 IP，不使用系统代理、不跟随重定向。接口令牌和地址不进入页面证据。
+
+整页请求优先发给 GPU，连接超时 2 秒，读取超时 55 秒。失败、忙碌或版本不符时切回本地，30 秒后再试。不能识别出可用文字时也会尝试 CPU。GPU 存疑区域最多取 12 个交叉识别。降级证据与正常证据使用不同缓存键。GPU 恢复后重算会重新获取版面，旧修订不会跨模型套用。页面的 `backend` 表示实际版面来源，每个文字块另记 `engine`。前端的 GPU 优先提示只代表已配置，应检查实际页的来源。
+
+文字行按墨迹投影和宽高推断方向。CPU 对竖排比较旋转和直立字符重排两种结果。气泡按多边形覆盖率归属。横排、竖排与阅读方向可独立指定。Koharu 标记的拟声词保留在复核视图中，排除在台词之外。Hayai 不提供可直接使用的识别置信度，页面只显示文本估分。CPU 评分综合 CTC 结果与文字特征。两者均未校准，不能当作准确率。
 
 ### 识别和修订
 
 - 在 `POST /api/comic-content/jobs` 提交 `{"gids":[123],"algorithm":2,"mode":"STANDARD","lang":"auto","orientation":"mixed","direction":"auto"}`。省略 algorithm 仍用 V1。历史补全用 history 代替 gids，只补没有任务的书。
 - lang 可选 auto、zh、ja、en。orientation 可选 auto、mixed、vertical、horizontal。混排更倾向将窄长区域识别为竖排。direction 为 auto、rtl、ltr，单独控制阅读顺序。自动模式依据字形、文字方向和语言估计，跨栏、拟声词、无框文字可能排错。
-- FAST 最多采样 24 页，STANDARD 逐页识别，DEEP 增加重识别和视觉关键帧。每页按分镜和气泡归组。低于 0.45 的文字过滤，低于 0.65 的保留文字标为存疑。CPU 不可用时尝试旧 OCR 或关键帧，草稿强制复核。广告、空白和制作人员分类不会用于剧情。
+- FAST 最多采样 24 页，STANDARD 逐页识别，DEEP 增加重识别和视觉关键帧。每页按分镜和气泡归组。低于 0.45 的文字过滤，低于 0.65 的保留文字标为存疑。识别服务未启动时 V2 不会回退到 V1。单页请求失败时记录失败页，保留可用的画面证据。广告、空白和制作人员分类不会用于剧情。
 - 每五个选中页组成一个分析窗口，保留事件、人物、关系和引用页。分段边界不等同于出版章节。更正文字后按图像与识别参数复用页面，再按模型、提示词、证据内容复用未变的分段。评估每次重新执行。更换模型、排版或原图后，旧文字修订不会套用在不同识别结果上。
 - 管理端 `GET /api/comic-content/{gid}/runs/{run}` 返回页号、分段和此前 20 次分析，追加 `/pages/{page}` 返回版面和文字。向 `POST /api/comic-content/{gid}/corrections` 提交 `{"runId":"当前任务 UUID","page":3,"changes":{"t1":"修订台词","t2":""}}`，空串排除该行。仅允许当前可重算的 V2 任务。人工修订触发重算，旧记录保留，未采纳的手工简介不会保存。
 - 数据库保存页面文字和模型输出，快照与缓存目前不会自动过期。按敏感数据管理数据库和备份，批量补全前检查容量。

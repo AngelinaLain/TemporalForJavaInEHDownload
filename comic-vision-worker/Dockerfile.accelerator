@@ -1,0 +1,20 @@
+ARG BASE=pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime
+FROM python:3.12-slim AS weights
+WORKDIR /srv
+COPY models.py models.json ./
+RUN python models.py gpu
+
+FROM ${BASE}
+WORKDIR /srv
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 COMIC_ENGINE=accelerator \
+    HOME=/tmp HF_HOME=/tmp/hf HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
+    RFDETR_DISABLE_TELEMETRY=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 && rm -rf /var/lib/apt/lists/*
+COPY requirements-accelerator.txt ./
+RUN python -m pip freeze | grep -Ei '^(torch|torchvision)==' > /tmp/torch-constraints \
+ && python -m pip install --no-cache-dir -c /tmp/torch-constraints -r requirements-accelerator.txt \
+ && python -c "import torch,cv2,torchvision,transformers; from rfdetr import RFDETRSeg2XLarge; assert torch.version.hip or torch.version.cuda"
+COPY --from=weights /srv/models /srv/models
+COPY app.py accelerated.py geometry.py vision.py gateway.py models.py models.json ./
+USER 65534
+CMD ["python","-m","uvicorn","app:app","--host","0.0.0.0","--port","8090","--no-access-log","--workers","1"]

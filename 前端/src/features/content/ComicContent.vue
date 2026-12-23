@@ -6,10 +6,10 @@
     <el-card shadow="never">
       <div class="line">
         <strong>本地模型</strong>
-        <el-tag v-for="(label,k) in capabilities" :key="k" :type="caps[k]?.available ? 'success' : 'info'"
-                :title="caps[k]?.version">{{ label }} · {{ caps[k]?.available ? '可用' : '未就绪' }}</el-tag>
+        <el-tag v-for="(label,k) in capabilities" :key="k" :type="(k==='cpu'?workerReady:caps[k]?.available) ? 'success' : 'info'"
+                :title="caps[k]?.version">{{ label }} · {{ (k==='cpu'?workerReady:caps[k]?.available) ? '可用' : '未就绪' }}</el-tag>
       </div>
-      <el-alert v-if="!ready" type="warning" :closable="false" title="生成简介需要本地摘要模型，以及 OCR 或视觉模型。请检查 Image AI 配置。" />
+      <el-alert v-if="!ready" type="warning" :closable="false" title="请确认本地摘要模型和所选版本的识别服务已就绪。" />
       <div class="line">
         <el-radio-group v-model="algorithm" @change="switchAlgorithm" aria-label="理解算法">
           <el-radio-button :value="1">V1</el-radio-button>
@@ -36,8 +36,9 @@
                      :label="'提示词 v' + item.version + (item.active ? '（当前）' : '')"/>
         </el-select>
       </div>
-      <el-alert v-if="algorithm===2 && (!caps.cpu?.available || !caps.auditVersion)" type="warning" :closable="false"
-                :title="[!caps.cpu?.available && 'CPU 未就绪，将降级为旧版识别', !caps.auditVersion && '当前服务无法复核剧情'].filter(Boolean).join(' · ')"/>
+      <small v-if="algorithm===2 && workerReady">{{ caps.cpu.acceleratorConfigured ? '优先使用内网 GPU 进行分镜与识别，故障时自动切回 CPU' : '本机 CPU · CTD + MangaLens + PP-OCRv6 Medium' }}</small>
+      <el-alert v-if="algorithm===2 && (!workerReady || !caps.auditVersion)" type="warning" :closable="false"
+                :title="[!workerReady && '请启动新版漫画版面识别服务', !caps.auditVersion && '当前服务无法复核剧情'].filter(Boolean).join(' · ')"/>
       <p>{{ hints[mode] }}</p>
       <p class="prompt-note">每次提交会固定所选提示词版本；<router-link to="/ai-settings">在 AI 设置中管理版本</router-link>。</p>
       <div class="line">
@@ -132,11 +133,11 @@ import ComicEvidencePanel from './ComicEvidencePanel.vue'
 import { listPromptVersions } from './api'
 const root='/comic-content'
 const rows=ref([]), page=ref(0), input=ref(''), filter=ref(''), gid=ref(0), count=ref(10)
-const mode=ref('FAST'), lang=ref('auto'), direction=ref('rtl'), busy=ref(false), caps=ref({})
+const mode=ref('FAST'), lang=ref('auto'), direction=ref('auto'), busy=ref(false), caps=ref({})
 const promptVersions=ref([]), promptVersion=ref(null), activePromptVersion=ref(null), promptTouched=ref(false)
 const open=ref(false), book=ref(null), draft=ref(null), failed=ref([]), summary=ref('')
 const archive=ref(false), komga=ref(false), image=ref(''), loadingPage=ref(0)
-const panel=ref(null), algorithm=ref(1), orientation=ref('auto'), reviewed=ref(false)
+const panel=ref(null), algorithm=ref(2), orientation=ref('auto'), reviewed=ref(false)
 const quality=computed(()=>parse(book.value?.quality))
 const orientations={auto:'自动排版',mixed:'横竖混排',vertical:'仅竖排',horizontal:'仅横排'}
 function switchAlgorithm(){
@@ -144,11 +145,12 @@ function switchAlgorithm(){
   orientation.value='auto'
   lang.value=lang.value.replace('-vert','')
 }
-const capabilities={cpu:'CPU 版面识别',ocr:'OCR',vlm:'画面',llm:'摘要',semantic:'语义向量'}
+const capabilities={cpu:'V2 版面识别',ocr:'V1 OCR',vlm:'画面',llm:'摘要',semantic:'语义向量'}
 const targets={archive:'归档',komga:'Komga'}
 const languages=computed(()=>algorithm.value===2 ? {auto:'自动语言',ja:'日文',zh:'中文',en:'英文'} : {auto:'中日英混合',ja:'日文', 'ja-vert':'日文竖排',zh:'中文','zh-vert':'中文竖排',en:'英文'})
 const hints={FAST:'均匀抽取最多 24 页，适合先试跑。',STANDARD:'逐页提取对白，选取少量关键画面。',DEEP:'逐页提取对白，结合分镜顺序和更多关键画面。'}
-const ready=computed(()=>caps.value.llm?.available && ((algorithm.value===2 && caps.value.cpu?.available) || caps.value.ocr?.available || caps.value.vlm?.available))
+const workerReady=computed(()=>caps.value.cpu?.available && caps.value.cpu.stack>=2)
+const ready=computed(()=>caps.value.llm?.available && (algorithm.value===2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
 const state=k=>({QUEUED:'排队',STARTING:'启动中',RUNNING:'处理中',DRAFT:'待审核',ACCEPTED:'已采纳',REVOKED:'已撤回',FAILED:'失败',REVIEW:'待确认',OFF:'未同步',PENDING:'待同步',DONE:'已同步',LOCKED:'已锁定',CONFLICT:'内容冲突'})[k] || k
 const tone=k=>k==='FAILED'?'danger':k==='DRAFT'?'warning':k==='ACCEPTED'?'success':'info'
 const parse=v=>typeof v==='string'?JSON.parse(v):v

@@ -1,0 +1,39 @@
+x-worker: &worker
+  restart: unless-stopped
+  environment:
+    AI_INTERNAL_TOKEN: ${COMIC_ACCELERATOR_TOKEN:?Set a separate accelerator token}
+    COMIC_UNLOAD: ${COMIC_UNLOAD:-1}
+  ports:
+    - "${COMIC_BIND_IP:?Set a private host address}:8091:8090"
+  security_opt: [no-new-privileges:true]
+
+services:
+  comic-cuda:
+    <<: *worker
+    profiles: [cuda]
+    build:
+      context: ./comic-vision-worker
+      dockerfile: Dockerfile.accelerator
+      args:
+        BASE: ${CUDA_PYTORCH_IMAGE:-pytorch/pytorch:2.10.0-cuda12.8-cudnn9-runtime}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  comic-rocm:
+    <<: *worker
+    profiles: [rocm]
+    build:
+      context: ./comic-vision-worker
+      dockerfile: Dockerfile.accelerator
+      args:
+        BASE: ${ROCM_PYTORCH_IMAGE:-rocm/pytorch:rocm10.2.0_ubuntu24.04_py3.12_pytorch_release_2.15.0}
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${RENDER_GID:-109}"
+      - "${VIDEO_GID:-44}"

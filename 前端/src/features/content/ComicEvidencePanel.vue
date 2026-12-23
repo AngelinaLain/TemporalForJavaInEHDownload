@@ -47,18 +47,24 @@
     <template v-if="detail">
       <div class="bar">
         <el-checkbox v-for="(label,k) in labels" :key="k" v-model="layers[k]">{{ label }}</el-checkbox>
+        <small v-if="detail.backend">{{ detail.backend.toUpperCase() }} · {{ detail.pipeline }}</small>
         <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
       </div>
       <el-alert v-if="detail.nonStory" title="该页被归类为空白、广告或制作人员页，未纳入剧情。" :closable="false" />
       <div class="split">
         <div v-if="url" class="canvas">
           <img :src="url" alt="原页与版面识别框" />
-          <template v-for="r in detail.regions" :key="r.id">
-            <span v-if="layers[r.kind]" :class="['box',r.kind]" :style="rect(r.box)"></span>
-          </template>
+          <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+            <template v-for="r in detail.regions" :key="r.id">
+              <polygon v-if="layers[r.kind]" :class="r.kind" :points="points(r)" vector-effect="non-scaling-stroke"/>
+            </template>
+            <template v-if="layers.text">
+              <polygon v-for="b in detail.blocks" :key="b.id" class="text" :points="points(b)" vector-effect="non-scaling-stroke"/>
+            </template>
+          </svg>
           <template v-for="b in detail.blocks" :key="b.id">
             <button v-if="layers.text || layers.order" type="button" :title="b.text"
-              :class="['box',{text:layers.text,selected:b.id===focus}]" :style="rect(b.box)" @click="locate(b)">
+              :class="['box',{selected:b.id===focus}]" :style="rect(b.box)" @click="locate(b)">
               <b v-if="layers.order">{{ b.order }}</b>
             </button>
           </template>
@@ -67,7 +73,7 @@
           <p v-if="!detail.blocks.length">此页没有检测到文字。</p>
           <article v-for="b in detail.blocks" :key="b.id" :ref="el=>lines[b.id]=el" :class="{active:b.id===focus}" @focusin="focus=b.id" @click="focus=b.id">
             <div>#{{ b.order }} · {{ b.orientation==='vertical'?'竖排':b.orientation==='horizontal'?'横排':'方向未知' }}
-              · {{ b.bubbleId || '框外' }} · {{ Math.round(100*b.score) }} 分
+              · {{ b.kind==='sfx'?'拟声词':(b.bubbleId || '框外') }} · {{ b.engine || 'OCR' }} · {{ b.scoreKind==='heuristic'?'文本估分':'综合分' }} {{ Math.round(100*b.score) }}
               <el-tag size="small" v-if="b.manual">人工</el-tag>
               <el-tag size="small" v-else-if="!b.accepted || b.review" type="warning">{{ b.accepted?'存疑':'已过滤' }}</el-tag>
             </div>
@@ -106,6 +112,10 @@ const changes=computed(()=>Object.fromEntries((detail.value?.blocks||[]).filter(
 const dirty=computed(()=>Object.keys(changes.value).length>0)
 const parse=v=>typeof v==='string'?JSON.parse(v):v
 const scene=computed(()=>parse(detail.value?.scene))
+function points(r){
+  const [x,y,a,b]=r.box
+  return (r.polygon?.length ? r.polygon : [[x,y],[a,y],[a,b],[x,b]]).map(p=>p.join(',')).join(' ')
+}
 const rect=([x,y,r,b])=>({left:x*100+'%',top:y*100+'%',width:(r-x)*100+'%',height:(b-y)*100+'%'})
 function locate(b){
   focus.value=b.id
@@ -162,9 +172,10 @@ small{display:block;color:var(--el-text-color-secondary)}
 .canvas img{width:100%;display:block}
 .box{position:absolute;box-sizing:border-box;border:0;background:transparent;pointer-events:none;padding:0}
 button.box{cursor:pointer;pointer-events:auto}
-.panel{border:2px solid #2387e6}
-.bubble{border:2px dashed #029c71}
-.text{border:1px solid #f38324}
+.canvas svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:none;stroke-width:2px}
+.panel{stroke:#2387e6}
+.bubble{stroke:#029c71;stroke-dasharray:5 3}
+.text{stroke:#f38324;stroke-width:1px}
 .selected{outline:3px solid #e23159;background:#ee315625}
 .box b{position:absolute;top:0;left:0;color:white;background:#993a04;font:11px/14px sans-serif;padding:0 2px}
 .list{max-height:65vh;overflow:auto}

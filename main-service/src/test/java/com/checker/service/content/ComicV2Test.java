@@ -22,6 +22,39 @@ class ComicV2Test {
                 "reason","还伞","evidencePages",List.of(page)));
     }
 
+    @Test void preserveFallbackAndExcludeSoundEffects() throws Exception {
+        var data=json.readTree("""
+                {"workerVersion":"cpu-x","fallbackReason":"cooldown","backend":"cpu",
+                 "blocks":[{"id":"t1","kind":"sfx","text":"砰","accepted":true},
+                           {"id":"t2","kind":"bubble","text":"下雨了","accepted":true,"score":0.82}]}
+                """);
+        var page=new ComicPages(null,null,json).prepare(1,1,data,false,"auto");
+        assertTrue(page.path("degraded").asBoolean());
+        assertEquals("cpu",page.path("backend").asText());
+        assertEquals(.82,page.path("blocks").get(1).path("score").asDouble());
+        assertFalse(ComicPages.dialogue(page).contains("砰"));
+        assertTrue(ComicPages.dialogue(page).contains("下雨了"));
+    }
+
+    @Test void fallbackNeverSeedsPrimaryCache() throws Exception {
+        var db=mock(JdbcTemplate.class);
+        var http=mock(org.springframework.web.client.RestTemplate.class);
+        var api=new ComicEvidence(http,db,json);
+        var first=json.readTree("""
+                {"pageNumber":1,"modelVersion":"dual","fallbackReason":"cooldown","workerVersion":"cpu-x"}
+                """);
+        var second=json.readTree("""
+                {"pageNumber":1,"modelVersion":"dual","workerVersion":"gpu-x"}
+                """);
+        when(http.postForObject(eq(ComicEvidence.BASE+"/page"),any(),eq(JsonNode.class))).thenReturn(first,second);
+        for(int i=0;i<2;i++)
+            api.page(1,1,"cpu",new byte[]{1},"auto","auto","dual","auto/FAST",null,null);
+        var normal=second.path("evidenceKey").asText();
+        assertEquals(64,normal.length());
+        assertNotEquals(normal,first.path("evidenceKey").asText());
+        verify(db,times(2)).queryForList(anyString(),eq(String.class),eq(1L),eq(1),eq("cpu"),eq(normal));
+    }
+
     @Test void rejectInventedPagesAndPenalizeConflicts() {
         assertFalse(ComicNarrative.validAudit(audit(3),pages,"test"));
         assertFalse(ComicNarrative.validAudit(audit(1),pages,"other"));

@@ -1,0 +1,74 @@
+{
+  "ctd.onnx": [
+    "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+    "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/comictextdetector.pt.onnx"
+  ],
+  "mangalens.pt": [
+    "4028152940f7c910f40192f46ede3b3f6c7129e5c76849c324d3564f8ac50198",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/mangalens.pt"
+  ],
+  "medium.yml": [
+    "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+    "https://www.modelscope.cn/models/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/master/inference.yml"
+  ],
+  "medium.onnx": [
+    "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+    "https://www.modelscope.cn/models/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/master/inference.onnx"
+  ],
+  "koharu/model.safetensors": [
+    "03de2f77281974f5084cdd8652ace2b55dc15ac0378aed66654e62537cdda255",
+    "https://huggingface.co/mayocream/koharu-layout-highres/resolve/main/model.safetensors",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/koharu-layout-highres/model.safetensors"
+  ],
+  "koharu/config.json": [
+    "ef4697d18fcdab4e9237e1e6890ea6e7efe4efa063f0088e3600e43fb72a7c29",
+    "https://huggingface.co/mayocream/koharu-layout-highres/resolve/main/config.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/koharu-layout-highres/config.json"
+  ],
+  "hayai/config.json": [
+    "e5cf0e59b888ef29155edb40b28f42184b1e22523fca3b38ba62261e743cb91b",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/config.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/config.json"
+  ],
+  "hayai/configuration_hayai.py": [
+    "bbff66c6a1bb7ee2f8097359992546e1c440b65285c608c22c41b204d13927fe",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/configuration_hayai.py",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/configuration_hayai.py"
+  ],
+  "hayai/model.safetensors": [
+    "3d8c1971cfb7d2e6d8070041389673ceefed5dc597c9cefbc13be54f837f53cf",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/model.safetensors",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/model.safetensors"
+  ],
+  "hayai/modeling_hayai.py": [
+    "106da8660e78aec0b6174d71e9045a2ad0022691e8a5bd0b2e9cb157b50d987a",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/modeling_hayai.py",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/modeling_hayai.py"
+  ],
+  "hayai/preprocessor_config.json": [
+    "bd64b7f81adb30a4d6ab4a24cda78ddad3eced0c1dfa6c58d87ed10dd069de95",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/preprocessor_config.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/preprocessor_config.json"
+  ],
+  "hayai/processing_hayai.py": [
+    "b7ab25241456e6d3e20d74dedb33c22ef7aeb9c841d378c3f8da096029fc0142",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/processing_hayai.py",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/processing_hayai.py"
+  ],
+  "hayai/processor_config.json": [
+    "0da16f576f41bc6ab34f456d2cc2a9ef89b9076d68b9e86b612bfb94da5478cb",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/processor_config.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/processor_config.json"
+  ],
+  "hayai/tokenizer.json": [
+    "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/tokenizer.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/tokenizer.json"
+  ],
+  "hayai/tokenizer_config.json": [
+    "6fb6c69afaedf1275872d3e62e276fd4467bd00da7a84cbbb5566a2cd28f58f6",
+    "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova/resolve/90fc61482c33858ee9ea227cd797f6fdff33345c/tokenizer_config.json",
+    "https://www.modelscope.cn/models/hgmzhn/manga-translator-ui/resolve/master/hayai-ocr-v2.7-supernova/tokenizer_config.json"
+  ]
+}

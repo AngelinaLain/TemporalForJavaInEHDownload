@@ -113,10 +113,15 @@ public class ComicAnalysis implements ComicContentActivity {
             boolean vision=caps.path("vlm").path("available").asBoolean();
             boolean ocr=caps.path("ocr").path("available").asBoolean();
             boolean v2="2".equals(row.get("algorithm_version").toString());
-            boolean cpu=v2 && caps.path("cpu").path("available").asBoolean();
+            boolean worker=v2 && caps.path("cpu").path("available").asBoolean()
+                    && caps.path("cpu").path("stack").asInt()>=2;
+            if(v2 && !worker) {
+                error="请先启动新版漫画版面识别服务";
+                throw new IllegalStateException();
+            }
             String orientation=(String)row.get("orientation");
             var stats=new ComicNarrative.Stats();
-            if(!vision && !ocr && !cpu) throw new IllegalStateException();
+            if(!vision && !ocr && !worker) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
             error="归档读取或页面分析失败";
@@ -136,9 +141,9 @@ public class ComicAnalysis implements ComicContentActivity {
                         byte[] img=ComicArchive.jpeg(zip,pages.get(n-1));
                         JsonNode text=json.createObjectNode(), layout=json.createObjectNode();
                         String reading="auto".equals(dir) ? ("en".equals(lang)?"ltr":"rtl") : dir;
-                        if(cpu) text=page(gid,n,"cpu",img,lang,dir,caps,orientation+"/"+mode,null,null,times,failures,pulse);
+                        if(worker) text=page(gid,n,"cpu",img,lang,dir,caps,orientation+"/"+mode,null,null,times,failures,pulse);
                         boolean degraded=v2 && !text.has("blocks");
-                        if(ocr && (!v2 || degraded)) {
+                        if(ocr && !v2) {
                             String fallback="vertical".equals(orientation) && Set.of("ja","zh").contains(lang) ? lang+"-vert":lang;
                             text=page(gid,n,"ocr",img,fallback,reading,caps,"",null,null,times,failures,pulse);
                         }
@@ -151,7 +156,7 @@ public class ComicAnalysis implements ComicContentActivity {
                         if(!v2 && deep && vision && !text.path("blocks").isEmpty())
                             layout=page(gid,n,"layout",img,lang,dir,caps,"",prompt.version(),prompt.layout(),times,failures,pulse);
                         String words=v2 ? ComicPages.dialogue(detail) : dialogue(text,layout);
-                        if(!words.isBlank()) sources.add(v2 && !degraded?"CPU":"OCR");
+                        if(!words.isBlank()) sources.add(v2 ? detail.path("backend").asText("cpu").toUpperCase(Locale.ROOT) : "OCR");
                         String scene="";
                         var blocks=text.path("blocks");
                         double score=0;
