@@ -1,0 +1,108 @@
+package com.checker.web.embedding;
+
+import com.checker.service.embedding.ImageAiClient;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.util.MultiValueMap;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+class ComicContentControllerTest {
+    @Test
+    void forwardsCustomPagePrompt() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var json = new ObjectMapper();
+        when(imageAi.comic(eq("vision/describe"), any())).thenReturn(json.readTree("{\"events\":[\"相遇\"]}"));
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        var image = new MockMultipartFile("image", "page.jpg", "image/jpeg", new byte[]{1});
+        mvc.perform(multipart("/api/ai/embedding/content/page").file(image)
+                        .param("kind", "vision").param("pageNumber", "3")
+                        .param("language", "auto").param("direction", "rtl")
+                        .param("context", "前文").param("prompt", "只描述主要人物"))
+                .andExpect(status().isOk());
+
+        var body = ArgumentCaptor.forClass(Object.class);
+        verify(imageAi).comic(eq("vision/describe"), body.capture());
+        @SuppressWarnings("unchecked")
+        MultiValueMap<String, Object> form = (MultiValueMap<String, Object>) body.getValue();
+        assertEquals("只描述主要人物", form.getFirst("prompt"));
+        assertEquals("3", form.getFirst("pageNumber"));
+    }
+
+    @Test
+    void forwardsSummaryPrompt() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var json = new ObjectMapper();
+        when(imageAi.comic(eq("content/summarize"), any())).thenReturn(json.readTree("{\"summary\":\"重逢\"}"));
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        mvc.perform(post("/api/ai/embedding/content/summary")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"segments\":[{\"pages\":[1],\"text\":\"相遇\"}],\"prompt\":\"自定义简介\",\"promptVersion\":\"4\"}"))
+                .andExpect(status().isOk());
+
+        var body = ArgumentCaptor.forClass(Object.class);
+        verify(imageAi).comic(eq("content/summarize"), body.capture());
+        var sent = (JsonNode) body.getValue();
+        assertEquals("自定义简介", sent.path("prompt").asText());
+        assertEquals("4", sent.path("promptVersion").asText());
+    }
+
+    @Test
+    void rejectsOversizedPagePrompt() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        var image = new MockMultipartFile("image", "page.jpg", "image/jpeg", new byte[]{1});
+        mvc.perform(multipart("/api/ai/embedding/content/page").file(image)
+                        .param("kind", "vision").param("pageNumber", "3")
+                        .param("language", "auto").param("direction", "rtl")
+                        .param("prompt", "x".repeat(8001)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("prompt 不能超过 8000 字符"));
+        verifyNoInteractions(imageAi);
+    }
+
+    @Test
+    void rejectsNonArraySummarySegments() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        mvc.perform(post("/api/ai/embedding/content/summary")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("segments 必须是数组"));
+        verifyNoInteractions(imageAi);
+    }
+
+    @Test
+    void rejectsOversizedSummaryPrompt() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var json = new ObjectMapper();
+        var body = json.writeValueAsString(Map.of(
+                "segments", List.of(Map.of("pages", List.of(1), "text", "相遇")),
+                "prompt", "x".repeat(8001)));
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        mvc.perform(post("/api/ai/embedding/content/summary")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("prompt 不能超过 8000 字符"));
+        verifyNoInteractions(imageAi);
+    }
+}

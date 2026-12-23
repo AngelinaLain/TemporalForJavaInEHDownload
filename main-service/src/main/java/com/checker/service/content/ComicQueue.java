@@ -18,8 +18,8 @@ import java.util.*;
 public class ComicQueue {
     private final JdbcTemplate db;
     private final WorkflowClient workflows;
+    private final ComicPromptService prompts;
     @Value("${comic.content.auto:false}") private boolean auto;
-    @Value("${comic.content.prompt-version:1}") private String promptVersion;
 
     public void onArchived(long gid) {
         if (!auto) return;
@@ -28,9 +28,14 @@ public class ComicQueue {
     }
 
     public int submit(long gid, String mode, String lang, String direction, boolean retry) {
+        return submit(gid,mode,lang,direction,retry,null);
+    }
+
+    public int submit(long gid, String mode, String lang, String direction, boolean retry, Integer promptVersion) {
         if (gid<=0 || !Set.of("FAST","STANDARD","DEEP").contains(mode)
                 || !Set.of("ja","ja-vert","zh","zh-vert","auto","en").contains(lang)
                 || !Set.of("rtl","ltr").contains(direction)) throw new IllegalArgumentException("任务参数错误");
+        String version=resolvePromptVersion(promptVersion);
         var run=UUID.randomUUID().toString();
         if (retry) {
             return db.update("""
@@ -42,22 +47,35 @@ public class ComicQueue {
                 draft=NULL,models=NULL,source=NULL,duration_ms=0,timing=NULL,sync_from=NULL
                 WHERE gid=? AND status IN ('FAILED','REVIEW','DRAFT','REVOKED')
                 AND archive_status NOT IN ('PENDING','RUNNING','FAILED') AND komga_status NOT IN ('PENDING','RUNNING','FAILED')
-                """,run,mode,lang,direction,promptVersion,gid);
+                """,run,mode,lang,direction,version,gid);
         }
         return db.update("""
             INSERT INTO eh_comic_content(gid,run_id,mode,lang,direction,prompt_version,status,original_summary,original_source)
             SELECT gid,?,?,?,?,?,'QUEUED',summary,summary_source FROM eh_galleries WHERE gid=? AND filename IS NOT NULL
             AND filename<>'' AND NOT EXISTS (SELECT 1 FROM eh_comic_content WHERE gid=?)
-            """,run,mode,lang,direction,promptVersion,gid,gid);
+            """,run,mode,lang,direction,version,gid,gid);
+    }
+
+    /** 版本不可变；未指定版本时在进入队列前固定当前活动版本。 */
+    private String resolvePromptVersion(Integer requested) {
+        if (requested == null) return String.valueOf(prompts.active().version());
+        if (requested <= 0) throw new IllegalArgumentException("提示词版本不存在");
+        return String.valueOf(prompts.require(requested).version());
     }
 
     public int history(int size,String mode,String lang,String direction) {
+        return history(size,mode,lang,direction,null);
+    }
+
+    public int history(int size,String mode,String lang,String direction,Integer promptVersion) {
+        String version=resolvePromptVersion(promptVersion);
+        Integer fixedVersion=Integer.valueOf(version);
         List<Long> ids=db.queryForList("""
             SELECT g.gid FROM eh_galleries g LEFT JOIN eh_comic_content c ON c.gid=g.gid
             WHERE g.filename<>'' AND g.duplicate_of_gid IS NULL AND c.gid IS NULL ORDER BY g.gid LIMIT ?
             """,Long.class,Math.max(1,Math.min(500,size)));
         int count=0;
-        for(long gid:ids) count+=submit(gid,mode,lang,direction,false);
+        for(long gid:ids) count+=submit(gid,mode,lang,direction,false,fixedVersion);
         return count;
     }
 

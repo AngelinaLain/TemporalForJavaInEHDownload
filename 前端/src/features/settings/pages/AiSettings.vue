@@ -89,6 +89,8 @@
       </el-tabs>
     </el-card>
 
+    <ComicPromptSettings />
+
     <el-dialog v-model="providerDialog" :title="providerForm.id ? '编辑供应商' : '新增供应商'" width="620px">
       <el-form label-width="130px">
         <el-form-item label="名称"><el-input v-model="providerForm.name" /></el-form-item>
@@ -117,6 +119,7 @@ import PageHeading from '../../../shared/components/PageHeading.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as aiSettingsApi from '../api'
+import ComicPromptSettings from '../components/ComicPromptSettings.vue'
 
 const loading = ref(false)
 const testingId = ref(null)

@@ -21,7 +21,7 @@ GalleryImport 是一套基于 Temporal 的画廊与小说自动化导入归档�
 - 支持自定义画廊合集，并把合集同步为 Komga Series；Pixiv 合集同步为独立的 Komga 合集。
 - 支持扫描既有群晖归档，通过文件名和封面匹配数据库记录，人工确认后同步或重新下载。
 - 提供画廊管理、重复项审核、Komga 复核、归档同步、RSS 订阅、Pixiv 检索/入库/合集/订阅/账号/流量、操作入口、监控大盘和 Temporal 工作流管理页面。
-- 支持在「AI 设置」页配置多个 OpenAI 兼容供应商、分析模式与提示词版本；AI 视觉复核结果只作为人工审核证据，不会自动提交结论。
+- 支持在「AI 设置」页配置多个 OpenAI 兼容供应商、分析模式与提示词版本，并按版本编辑和切换漫画正文提示词；AI 视觉复核结果只作为人工审核证据，不会自动提交结论。
 
 ## 当前处理链路
 
@@ -478,6 +478,8 @@ docker compose build pixiv-worker
 | V27 | 记录 RSS 归位前匹配到的既有画廊、匹配来源与人工复核关联 |
 | V28 | 保存 AI 复核的模型来源、缓存信息与语义证据 |
 | V29 | 保存视觉 V3 归档索引、模型版本、CLIP 页码标签及补全状态 |
+| V30 | 增加漫画正文理解任务、草稿与页面证据缓存 |
+| V31 | 增加可切换的漫画正文提示词版本 |
 
 迁移文件位于 `main-service/src/main/resources/db/migration/`。
 
@@ -490,7 +492,7 @@ Pixiv 模块使用独立的 Flyway 历史表 `pixiv_flyway_schema_history`，迁
 | V3 | 增加系列导入模式（合并/拆分） |
 | V4 | 增加 `pixiv_import_events` 导入事件 |
 
-两套迁移都连接同一个 MySQL 数据库，但版本各自独立推进。升级时先确认 `main-service` 的 Flyway 已到 V29、`main-pixiv` 已到 V4。
+两套迁移都连接同一个 MySQL 数据库，但版本各自独立推进。升级时先确认 `main-service` 的 Flyway 已到 V31、`main-pixiv` 已到 V4。
 
 ## 管理页面
 
@@ -508,7 +510,8 @@ Pixiv 模块使用独立的 Flyway 历史表 `pixiv_flyway_schema_history`，迁
 - `/collections`：创建合集、维护成员、查看匹配建议并同步 Komga Series。
 - `/dedupe-reviews`：重复候选人工审核与判重阈值设置。
 - `/visual-dedup`：视觉指纹覆盖率、历史刷新状态与失败重试。
-- `/ai-settings`：AI 供应商、模型、分析模式与提示词配置。
+- `/ai-settings`：AI 供应商、模型、分析模式与提示词配置，含漫画正文提示词版本管理。
+- `/comic-content`：漫画正文内容理解任务与草稿审核。
 - `/archive-sync`：群晖存量归档扫描、封面匹配、同步与重新下载。
 - `/komga-import-reviews`：Komga 入库失败查看与仅 Komga 补偿。
 - `/operations`：抓取、重试等操作入口。

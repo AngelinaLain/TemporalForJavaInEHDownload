@@ -558,6 +558,42 @@ Query：`page=1`、`size=20`、`status=KOMGA_IMPORT_FAILED`。`status` 支持 `K
 
 用例首次访问时自动初始化，不需要手工建表或插入数据。`SUMMARY` 与 `TAG_TRANSLATION` 影响画廊简介生成与标签翻译，`VISUAL_DUPLICATE_REVIEW` 供第 7 节的 AI 视觉复核使用。
 
+### 漫画正文提示词版本
+
+漫画正文提示词独立于本节的通用 AI 用例，位于 `/api/comic-content/prompts`，保存在迁移 `V31` 的 `eh_comic_prompt_versions` 表。读取需要登录；新建和切换版本要求管理员 JWT。版本不可修改或删除，保存修改会创建新的版本号。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/comic-content/prompts` | 返回 `{ active, versions, defaults }` |
+| POST | `/api/comic-content/prompts` | 新建提示词版本 |
+| POST | `/api/comic-content/prompts/{version}/activate` | 将指定版本设为当前版本 |
+
+新建请求体：
+
+```json
+{
+  "vision": "描述画面中可见的场景、人物、动作、事件和不确定项，使用指定输出语言。",
+  "layout": "按给定阅读方向依次列出分镜 panel、气泡 bubble 和旁白 narration，关联 panelId。",
+  "segment": "概括本段事件，保留人物与因果。",
+  "finalPrompt": "生成约150字中文无剧透简介 summary，完整剧情单独放入 plot。",
+  "note": "2026 冬季实验版",
+  "activate": true
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `vision` | 是 | 画面描述任务提示词，1–8000 字符 |
+| `layout` | 是 | 分镜分析任务提示词，1–8000 字符 |
+| `segment` | 是 | 分段摘要任务提示词，1–8000 字符 |
+| `finalPrompt` | 是 | 最终摘要任务提示词，1–8000 字符 |
+| `note` | 否 | 版本说明，最多 200 字符 |
+| `activate` | 否 | 保存后是否立即设为当前版本，默认 `true` |
+
+提示词字段不能为空白；超长或空白返回业务码 `400`。`versions` 按版本号倒序，每一项包含 `version`、`vision`、`layout`、`segment`、`finalPrompt`、`note`、`active`、`createdAt`；`defaults` 是内置默认文本，用于恢复默认。并发创建发生版本号冲突时返回业务码 `409`。
+
+`POST /api/comic-content/jobs` 的请求体增加可选字段 `promptVersion`；省略时使用任务提交时的当前版本，指定版本不存在或不是正整数时返回业务码 `400`。任务提交后固定版本号，切换当前版本不会改变排队中或执行中的任务。画面/分镜页面缓存键和摘要请求都会携带任务版本与对应提示词文本，不会把旧提示词的证据用于新版本；OCR 缓存与提示词无关。画面和摘要调用仍会追加固定的输出结构、证据约束和防编造规则，管理页只编辑任务提示词部分。自定义提示词需要内网 Image AI 已包含可选 `prompt` 参数；旧镜像会忽略该字段并继续使用内置默认提示词。
+
 ## 9. 群晖归档同步
 
 ### 状态与扫描
@@ -704,6 +740,16 @@ X-AI-Internal-Token: <AI_INTERNAL_TOKEN>
 ```
 
 `values` 为已做 L2 归一化的浮点向量。图片为空、无法解码或超过像素上限返回 `400`；功能未启用或模型缺失返回 `503`。
+
+### 漫画正文内容理解透传
+
+以下端点位于 `/api/ai/embedding/content`，同样属于需要 `X-AI-Internal-Token` 的前缀，由主服务调用。
+
+- `GET /api/ai/embedding/content`：返回 Image AI `/v1/info` 中的 `content` 能力（OCR、版面、视觉描述、LLM 等是否可用）。
+- `POST /api/ai/embedding/content/page`：`multipart/form-data`，字段为 `image`、`kind`（`ocr`、`layout` 或 `vision`）、`pageNumber`、`language`、`direction`、`context`，以及可选的 `prompt`（最多 8000 字符）。`prompt` 非空时会原样透传给 Image AI，用于覆盖默认的任务提示词；OCR 不使用该字段。`kind` 非法或 `prompt` 超过 8000 字符时返回 `400`。
+- `POST /api/ai/embedding/content/summary`：JSON 请求包含 `segments`（每段含 `pages` 与 `text`）、`final`、`promptVersion` 和可选的 `prompt`。`segments` 不是数组、`prompt` 不是文本或超过 8000 字符时返回 `400`；下游模型不可用或证据不足时返回对应上游状态码（无法取得时 `503`）。
+
+以上接口不直接暴露给浏览器；管理前端只调用主服务 `/api/comic-content/**`。
 
 ## 13. RSS 订阅
 
@@ -1384,6 +1430,9 @@ Redis 探测也计入健康检查：Redis 不可达时 `/actuator/health` 会变
 | AI 配置 | GET | `/api/ai/config/use-cases` |
 | AI 配置 | PUT | `/api/ai/config/use-cases/{useCase}` |
 | AI 配置 | GET | `/api/ai/config/use-cases/{useCase}/default-prompt` |
+| 漫画正文提示词 | GET | `/api/comic-content/prompts` |
+| 漫画正文提示词 | POST | `/api/comic-content/prompts` |
+| 漫画正文提示词 | POST | `/api/comic-content/prompts/{version}/activate` |
 | RSS 订阅 | GET | `/api/rss/subscriptions` |
 | RSS 订阅 | POST | `/api/rss/subscriptions` |
 | RSS 订阅 | PUT | `/api/rss/subscriptions/{id}` |

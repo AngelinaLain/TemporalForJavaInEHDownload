@@ -23,11 +23,14 @@ public class ComicEvidence {
     public JsonNode capabilities() { return http.getForObject(BASE,JsonNode.class); }
 
     JsonNode page(long gid, int number, String kind, byte[] image, String lang, String direction,
-                  String version, String context) throws Exception {
+                  String version, String context, Integer promptVersion, String prompt) throws Exception {
         var digest=MessageDigest.getInstance("SHA-256");
         digest.update(image);
-        String key=HexFormat.of().formatHex(digest.digest(("jpeg2200-v1|"+lang+"|"+direction+"|"+version+"|"+context)
-                .getBytes(StandardCharsets.UTF_8)));
+        String cacheKey="jpeg2200-v1|"+lang+"|"+direction+"|"+version+"|"+context;
+        // OCR 与提示词无关，继续沿用旧缓存；画面/分镜证据必须随提示词版本隔离。
+        if (!"ocr".equals(kind) && promptVersion!=null && prompt!=null)
+            cacheKey+="|prompt-v"+promptVersion+"|task:"+prompt;
+        String key=HexFormat.of().formatHex(digest.digest(cacheKey.getBytes(StandardCharsets.UTF_8)));
         var cached=db.queryForList("SELECT evidence FROM eh_comic_page_cache WHERE gid=? AND page_no=? AND kind=? AND cache_key=?",
                 String.class,gid,number,kind,key);
         if (!cached.isEmpty()) return json.readTree(cached.get(0));
@@ -40,6 +43,7 @@ public class ComicEvidence {
         parts.add("language",lang);
         parts.add("direction",direction);
         parts.add("context",context);
+        if (!"ocr".equals(kind) && prompt!=null && !prompt.isBlank()) parts.add("prompt",prompt);
         var response=http.postForObject(BASE+"/page",parts,JsonNode.class);
         if (response==null || response.path("pageNumber").asInt()!=number
                 || !version.equals(response.path("modelVersion").asText())) throw new IllegalStateException("证据版本或页码错误");
@@ -52,24 +56,25 @@ public class ComicEvidence {
 
     record Part(List<Integer> pages,String text) { }
     /** 分级合并，既限制模型上下文长度，也保证最终引用页均来自实际输入。 */
-    JsonNode summarize(List<Part> parts,String version,Runnable heartbeat) {
+    JsonNode summarize(List<Part> parts,String version,String segmentPrompt,String finalPrompt,Runnable heartbeat) {
         while (parts.size()>12) {
             var next=new ArrayList<Part>();
             for (int i=0;i<parts.size();i+=12) {
                 var batch=parts.subList(i,Math.min(parts.size(),i+12));
-                var node=call(batch,false,version,heartbeat);
+                var node=call(batch,false,version,segmentPrompt,heartbeat);
                 List<Integer> pages=new ArrayList<>();
                 node.path("evidencePages").forEach(p->pages.add(p.asInt()));
                 next.add(new Part(pages,node.path("summary").asText()+" "+node.path("plot").asText()));
             }
             parts=next;
         }
-        return call(parts,true,version,heartbeat);
+        return call(parts,true,version,finalPrompt,heartbeat);
     }
 
-    private JsonNode call(List<Part> parts,boolean last,String version,Runnable heartbeat) {
+    private JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat) {
         heartbeat.run();
-        var result=http.postForObject(BASE+"/summary",Map.of("segments",parts,"final",last,"promptVersion",version),JsonNode.class);
+        var result=http.postForObject(BASE+"/summary",
+                Map.of("segments",parts,"final",last,"promptVersion",version,"prompt",prompt),JsonNode.class);
         Set<Integer> pages=new HashSet<>();
         parts.forEach(p->pages.addAll(p.pages()));
         if(result==null || result.path("summary").asText("").isBlank() || result.path("evidencePages").isEmpty())

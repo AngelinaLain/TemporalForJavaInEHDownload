@@ -6,6 +6,7 @@ import com.checker.shared.Result;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -20,22 +21,49 @@ public class ComicController {
     private final ComicArchive archive;
     private final EhGalleriesMapper galleries;
     private final JdbcTemplate db;
+    private final ComicPromptService prompts;
 
-    public record Start(List<Long> gids,Integer history,String mode,String lang,String direction,boolean retry) {}
+    public record Start(List<Long> gids,Integer history,String mode,String lang,String direction,boolean retry,
+                        Integer promptVersion) {}
 
     @PostMapping("/jobs")
     public Result<Integer> start(@RequestBody Start request) {
         if(request.mode==null || request.lang==null || request.direction==null) return Result.error(400,"缺少参数");
+        if(request.promptVersion!=null && request.promptVersion<=0) return Result.error(400,"提示词版本不存在");
         if(request.history!=null) {
             if(request.history<1 || request.history>500) return Result.error(400,"每次补全 1–500 本");
-            return Result.success(queue.history(request.history,request.mode,request.lang,request.direction));
+            try { return Result.success(queue.history(request.history,request.mode,request.lang,request.direction,request.promptVersion)); }
+            catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
         }
         if(request.gids==null || request.gids.isEmpty() || request.gids.size()>100 || request.gids.stream().anyMatch(v->v==null || v<=0))
             return Result.error(400,"请选择 1–100 个 GID");
         int count=0;
-        for(long gid:new LinkedHashSet<>(request.gids))
-            count+=queue.submit(gid,request.mode,request.lang,request.direction,request.retry);
+        try {
+            for(long gid:new LinkedHashSet<>(request.gids))
+                count+=queue.submit(gid,request.mode,request.lang,request.direction,request.retry,request.promptVersion);
+        } catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
         return Result.success(count);
+    }
+
+    @GetMapping("/prompts")
+    public Result<?> prompts() {
+        return Result.success(prompts.overview());
+    }
+
+    @PostMapping("/prompts")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> createPrompt(@RequestBody ComicPromptService.PromptRequest request) {
+        try { return Result.success(prompts.create(request)); }
+        catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
+        catch(IllegalStateException ex) { return Result.error(409,ex.getMessage()); }
+    }
+
+    @PostMapping("/prompts/{version}/activate")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> activatePrompt(@PathVariable("version") int version) {
+        try { return Result.success(prompts.activate(version)); }
+        catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
+        catch(IllegalStateException ex) { return Result.error(409,ex.getMessage()); }
     }
 
     @GetMapping("/jobs")

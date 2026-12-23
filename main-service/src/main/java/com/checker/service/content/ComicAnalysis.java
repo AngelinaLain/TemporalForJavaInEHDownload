@@ -28,6 +28,7 @@ public class ComicAnalysis implements ComicContentActivity {
     private final ComicEvidence evidence;
     private final VisualFingerprintService hashes;
     private final VisualIndexService indexes;
+    private final ComicPromptService prompts;
     private final ObjectMapper json;
 
     static List<Integer> sample(int size,int limit) {
@@ -103,6 +104,8 @@ public class ComicAnalysis implements ComicContentActivity {
             var row=db.queryForMap("SELECT * FROM eh_comic_content WHERE gid=?",gid);
             String mode=(String)row.get("mode"), lang=(String)row.get("lang"), dir=(String)row.get("direction");
             boolean fast="FAST".equals(mode), deep="DEEP".equals(mode);
+            error="提示词版本不存在，请重新分析";
+            var prompt=promptOf(row);
             error="内网模型未就绪，请检查 /v1/info";
             var caps=evidence.capabilities();
             boolean vision=caps.path("vlm").path("available").asBoolean();
@@ -123,9 +126,9 @@ public class ComicAnalysis implements ComicContentActivity {
                     try {
                         byte[] img=ComicArchive.jpeg(zip,pages.get(n-1));
                         JsonNode text=json.createObjectNode(), layout=json.createObjectNode();
-                        if(ocr) text=page(gid,n,"ocr",img,lang,dir,caps,"",times,failures,pulse);
+                        if(ocr) text=page(gid,n,"ocr",img,lang,dir,caps,"",null,null,times,failures,pulse);
                         if(deep && vision && !text.path("blocks").isEmpty())
-                            layout=page(gid,n,"layout",img,lang,dir,caps,"",times,failures,pulse);
+                            layout=page(gid,n,"layout",img,lang,dir,caps,"",prompt.version(),prompt.layout(),times,failures,pulse);
                         String words=dialogue(text,layout);
                         if(!words.isBlank()) sources.add("OCR");
                         String scene="";
@@ -134,7 +137,7 @@ public class ComicAnalysis implements ComicContentActivity {
                         for(var block:blocks) score+=block.path("confidence").asDouble();
                         boolean weak=words.length()<8 || score<0.6*blocks.size();
                         if(vision && (keys.contains(n) || (weak && extras++<budget/2))) {
-                            var desc=page(gid,n,"vision",img,lang,dir,caps,limit(words,3000),times,failures,pulse);
+                            var desc=page(gid,n,"vision",img,lang,dir,caps,limit(words,3000),prompt.version(),prompt.vision(),times,failures,pulse);
                             if(desc.has("events") && (!desc.path("events").isEmpty() || !desc.path("scene").asText("").isBlank())) {
                                 scene=desc.toString();
                                 sources.add("VLM");
@@ -154,7 +157,7 @@ public class ComicAnalysis implements ComicContentActivity {
             error="本地摘要模型不可用，页面缓存已保留";
             if(!caps.path("llm").path("available").asBoolean()) throw new IllegalStateException();
             long merge=System.currentTimeMillis();
-            var story=evidence.summarize(parts,(String)row.get("prompt_version"),pulse);
+            var story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
             times.put("summary",System.currentTimeMillis()-merge);
             db.update("""
                 UPDATE eh_comic_content SET draft=?,source=?,status='DRAFT',duration_ms=?,timing=?,last_error=?
@@ -170,12 +173,21 @@ public class ComicAnalysis implements ComicContentActivity {
         }
     }
 
+    private ComicPromptService.PromptSet promptOf(Map<String,Object> row) {
+        try {
+            return prompts.require(Integer.parseInt(String.valueOf(row.get("prompt_version"))));
+        } catch (RuntimeException missing) {
+            throw new IllegalStateException("提示词版本不存在，请重新分析", missing);
+        }
+    }
+
     private JsonNode page(long gid,int page,String kind,byte[] image,String lang,String dir,JsonNode caps,
-                          String context,Map<String,Long> times,Set<Integer> failed,Runnable pulse) throws Exception {
+                          String context,Integer promptVersion,String taskPrompt,Map<String,Long> times,
+                          Set<Integer> failed,Runnable pulse) throws Exception {
         pulse.run();
         long start=System.currentTimeMillis();
         String version=caps.path("ocr".equals(kind)?"ocr":"vlm").path("version").asText();
-        try { return evidence.page(gid,page,kind,image,lang,dir,version,context); }
+        try { return evidence.page(gid,page,kind,image,lang,dir,version,context,promptVersion,taskPrompt); }
         catch (org.springframework.web.client.RestClientException | IllegalStateException failure) {
             failed.add(page);
             return json.createObjectNode();

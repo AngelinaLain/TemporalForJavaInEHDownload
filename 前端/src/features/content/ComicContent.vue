@@ -22,8 +22,14 @@
         <el-select v-model="direction" style="width:140px" aria-label="阅读方向">
           <el-option label="从右向左" value="rtl"/><el-option label="从左向右" value="ltr"/>
         </el-select>
+        <el-select v-model="promptVersion" style="width:190px" aria-label="提示词版本" placeholder="提示词版本"
+                   :disabled="!promptVersions.length" @change="promptTouched = true">
+          <el-option v-for="item in promptVersions" :key="item.version" :value="item.version"
+                     :label="'提示词 v' + item.version + (item.active ? '（当前）' : '')"/>
+        </el-select>
       </div>
       <p>{{ hints[mode] }}</p>
+      <p class="prompt-note">每次提交会固定所选提示词版本；<router-link to="/ai-settings">在 AI 设置中管理版本</router-link>。</p>
       <div class="line">
         <el-input v-model="input" clearable placeholder="输入 GID，多个用逗号或空格分隔" style="max-width:380px"/>
         <el-button type="primary" :disabled="!ready || busy" @click="submit()">生成草稿</el-button>
@@ -42,7 +48,7 @@
       </div>
       <el-table :data="rows.slice(0,20)" row-key="gid" empty-text="还没有任务，可以先选择一本试跑">
         <el-table-column label="漫画" min-width="205" show-overflow-tooltip>
-          <template #default="{row}">{{ row.title }}<p>GID {{ row.gid }} · {{ row.mode }} · {{ row.lang }}</p></template>
+          <template #default="{row}">{{ row.title }}<p>GID {{ row.gid }} · {{ row.mode }} · {{ row.lang }} · 提示词 v{{ row.prompt_version }}</p></template>
         </el-table-column>
         <el-table-column label="分析进度" min-width="156">
           <template #default="{row}"><el-tag :type="tone(row.status)">{{ state(row.status) }}</el-tag> {{ row.processed }} / {{ row.total }}
@@ -106,9 +112,11 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../../api'
 import PageHeading from '../../shared/components/PageHeading.vue'
+import { listPromptVersions } from './api'
 const root='/comic-content'
 const rows=ref([]), page=ref(0), input=ref(''), filter=ref(''), gid=ref(0), count=ref(10)
 const mode=ref('FAST'), lang=ref('auto'), direction=ref('rtl'), busy=ref(false), caps=ref({})
+const promptVersions=ref([]), promptVersion=ref(null), activePromptVersion=ref(null), promptTouched=ref(false)
 const open=ref(false), book=ref(null), draft=ref(null), failed=ref([]), summary=ref('')
 const archive=ref(false), komga=ref(false), image=ref(''), loadingPage=ref(0)
 const capabilities={ocr:'OCR',vlm:'画面',llm:'摘要',semantic:'语义向量'}
@@ -125,9 +133,23 @@ async function load(){
   const r=await api.get(root+'/jobs',{params:{page:page.value,gid:gid.value}})
   if(seq===sequence) rows.value=r.data
 }
+function applyPromptOverview(data){
+  promptVersions.value=Array.isArray(data.versions)?data.versions:[]
+  activePromptVersion.value=data.active ?? promptVersions.value.find(item=>item.active)?.version ?? null
+  const stillExists=promptVersions.value.some(item=>item.version===promptVersion.value)
+  if(!promptTouched.value || !stillExists){
+    promptVersion.value=activePromptVersion.value
+    promptTouched.value=false
+  }
+}
 async function refresh(){
   await load()
-  caps.value=(await api.get(root+'/capabilities')).data||{}
+  const [capResult,promptResult]=await Promise.allSettled([
+    api.get(root+'/capabilities'),
+    listPromptVersions(),
+  ])
+  if(capResult.status==='fulfilled') caps.value=capResult.value.data||{}
+  if(promptResult.status==='fulfilled') applyPromptOverview(promptResult.value.data||{})
 }
 function search(){
   const value=Number(filter.value)
@@ -137,10 +159,10 @@ function search(){
 async function submit(row=null,history=false){
   const gids=history?[]:row?[row.gid]:[...new Set(input.value.trim().split(/[,，\s]+/).map(Number))]
   if(gids.length>100 || gids.some(id=>!Number.isSafeInteger(id)||id<=0)) return ElMessage.warning('请输入 1–100 个有效 GID')
-  if(history || row) await ElMessageBox.confirm(history?'将按 GID 顺序补全最多 '+count.value+' 本尚无任务的归档。':'使用当前模式重新分析，将清空旧草稿并复用已缓存的页面。','确认分析')
+  if(history || row) await ElMessageBox.confirm(history?'将按 GID 顺序补全最多 '+count.value+' 本尚无任务的归档。':'使用当前模式重新分析，将清空旧草稿；同一提示词版本会复用已缓存的页面。','确认分析')
   busy.value=true
   try{
-    const r=await api.post(root+'/jobs',{gids,history:history?count.value:null,mode:mode.value,lang:lang.value,direction:direction.value,retry:!!row})
+    const r=await api.post(root+'/jobs',{gids,history:history?count.value:null,mode:mode.value,lang:lang.value,direction:direction.value,retry:!!row,promptVersion:promptVersion.value ?? activePromptVersion.value})
     ElMessage.success('已提交 '+r.data+' 本，已存在或不可用的任务会跳过')
     page.value=0;gid.value=0;filter.value='';await load()
   }finally{busy.value=false}
@@ -184,5 +206,6 @@ onBeforeUnmount(()=>{ clearInterval(timer);clearPreview() })
 .line {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0}
 .line :deep(.el-button+.el-button){margin-left:0}
 .comic p {color:var(--el-text-color-secondary);font-size:13px;overflow-wrap:anywhere;line-height:1.6}
+.prompt-note a {color:var(--el-color-primary);text-decoration:none;margin-left:4px}
 h3,h4{margin:18px 0 10px;overflow-wrap:anywhere}
 </style>
