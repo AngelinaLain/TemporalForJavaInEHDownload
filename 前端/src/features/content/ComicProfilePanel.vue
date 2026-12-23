@@ -3,7 +3,7 @@
     <el-alert v-if="failed" type="warning" title="元数据加载失败，请刷新后核对" :closable="false"/>
     <template v-if="doc">
       <div class="heading">
-        <strong>检索元数据</strong>
+        <strong>{{ doc.partial?'分段元数据（整本生成未完成）':'检索元数据' }}</strong>
         <el-tag size="small">{{ doc.schemaVersion }}</el-tag>
         <small>{{ doc.status==='ACCEPTED'?'已采纳，可供检索':'未发布' }}</small>
         <small>{{ doc.facets.length }} 个特征 · {{ doc.chapters.length }} 个分段</small>

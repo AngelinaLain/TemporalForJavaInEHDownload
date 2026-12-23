@@ -66,8 +66,8 @@
         <el-table-column label="漫画" min-width="205" show-overflow-tooltip>
           <template #default="{row}">{{ row.title }}<p>GID {{ row.gid }} · V{{ row.algorithm_version }} · {{ row.mode }} · {{ row.lang }} · 提示词 v{{ row.prompt_version }}</p></template>
         </el-table-column>
-        <el-table-column label="分析进度" min-width="156">
-          <template #default="{row}"><el-tag :type="tone(row.status)">{{ state(row.status) }}</el-tag> {{ row.processed }} / {{ row.total }}
+        <el-table-column label="分析进度" min-width="195">
+          <template #default="{row}"><el-tag :type="tone(row.status)">{{ state(row.status) }}</el-tag> {{ progress(row) }}
             <p v-if="row.last_error">{{ row.last_error }}</p></template>
         </el-table-column>
         <el-table-column label="简介来源" width="128">
@@ -86,6 +86,8 @@
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{row}">
             <el-button link type="primary" @click="show(row)">{{ row.status==='DRAFT' ? '审核' : '详情' }}</el-button>
+            <el-button v-if="row.status==='FAILED' && Number(row.algorithm_version)===3" link type="primary"
+                       :disabled="busy || !workerReady || !profileReady || !caps.llm?.available" @click="resume(row)">继续生成</el-button>
             <el-button v-if="['REVIEW','FAILED','DRAFT','REVOKED'].includes(row.status)" link :disabled="!ready||busy" @click="submit(row)">重新分析</el-button>
           </template>
         </el-table-column>
@@ -94,7 +96,7 @@
     <el-drawer v-model="open" title="核对正文简介" size="min(950px, 96vw)" destroy-on-close @closed="clearPreview">
       <template v-if="book">
         <h3>{{ book.title }}</h3>
-        <p>GID {{ book.gid }} · {{ state(book.status) }} · 提示词 v{{ book.prompt_version }}</p>
+        <p>GID {{ book.gid }} · {{ state(book.status) }} {{ progress(book) }} · 提示词 v{{ book.prompt_version }}</p>
         <el-alert v-if="book.last_error" :title="book.last_error" type="warning" :closable="false"/>
         <p v-if="failed.length">未完整分析的页码 {{ failed.join('、') }}</p>
         <p v-if="book.models">模型版本 {{ Object.entries(parse(book.models)).filter(([,m])=>m?.available).map(([k,m])=>k+' '+m.version).join(' · ') }}</p>
@@ -160,6 +162,15 @@ const workerReady=computed(()=>caps.value.cpu?.available && caps.value.cpu.stack
 const profileReady=computed(()=>caps.value.profileVersion==='comic-v3.1' && !!caps.value.auditVersion)
 const ready=computed(()=>caps.value.llm?.available && (algorithm.value!==3 || profileReady.value) && (algorithm.value>=2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
 const state=k=>({QUEUED:'排队',STARTING:'启动中',RUNNING:'处理中',DRAFT:'待审核',ACCEPTED:'已采纳',REVOKED:'已撤回',FAILED:'失败',REVIEW:'待确认',OFF:'未同步',PENDING:'待同步',DONE:'已同步',LOCKED:'已锁定',CONFLICT:'内容冲突'})[k] || k
+const stages={PREPARE:'准备中',PAGES:'OCR 与画面',CHAPTERS:'分段剧情',MERGE:'合并分段',FINAL:'整本简介',AUDIT:'语义核对',FEATURES:'结构化特征',VECTORS:'语义向量',SAVE:'保存草稿'}
+function progress(row){
+  const pages=row.total ? '页面 '+row.processed+' / '+row.total : ''
+  const stage=stages[row.stage]
+  if(!stage) return pages
+  const count=row.stage_total>1 ? ' '+row.stage_done+' / '+row.stage_total : ''
+  const retry=row.stage_attempt>1 ? '（第 '+row.stage_attempt+' 次尝试）' : ''
+  return stage+count+retry
+}
 const tone=k=>k==='FAILED'?'danger':k==='DRAFT'?'warning':k==='ACCEPTED'?'success':'info'
 const parse=v=>typeof v==='string'?JSON.parse(v):v
 let timer, sequence=0, previewSeq=0
@@ -190,6 +201,15 @@ function search(){
   const value=Number(filter.value)
   if(!Number.isSafeInteger(value)||value<0) return ElMessage.warning('请输入有效 GID')
   gid.value=value; page.value=0; load()
+}
+async function resume(row){
+  await ElMessageBox.confirm('按原任务的 '+row.mode+' 模式和提示词 v'+row.prompt_version+' 继续生成。复用匹配的页面与分段，补算缺失或变化的证据。','继续生成 V3')
+  busy.value=true
+  try{
+    await api.post(root+'/'+row.gid+'/runs/'+row.run_id+'/resume')
+    ElMessage.success('已按原参数加入队列')
+    await load()
+  }finally{busy.value=false}
 }
 async function submit(row=null,history=false){
   const gids=history?[]:row?[row.gid]:[...new Set(input.value.trim().split(/[,，\s]+/).map(Number))]

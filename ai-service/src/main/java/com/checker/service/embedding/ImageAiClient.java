@@ -53,7 +53,7 @@ public class ImageAiClient {
             }
         };
         slow.setConnectTimeout(3000);
-        slow.setReadTimeout(170000);
+        slow.setReadTimeout(660_000);
         contentHttp = new RestTemplate(slow);
     }
 

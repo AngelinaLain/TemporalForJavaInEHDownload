@@ -61,6 +61,7 @@ public class ComicQueue {
             return db.update("""
                 UPDATE eh_comic_content SET run_id=?, mode=?, lang=?, direction=?, prompt_version=?,
                 algorithm_version=?,orientation=?,quality=NULL,status='QUEUED',last_error=NULL,processed=0,total=0,failures=NULL,
+                stage=NULL,stage_done=0,stage_total=0,stage_attempt=1,
                 original_summary=(SELECT g.summary FROM eh_galleries g WHERE g.gid=eh_comic_content.gid),
                 original_source=(SELECT g.summary_source FROM eh_galleries g WHERE g.gid=eh_comic_content.gid),
                 current_summary=NULL,archive_prior=NULL,komga_prior=NULL,archive_status='OFF',komga_status='OFF',
@@ -74,6 +75,19 @@ public class ComicQueue {
             SELECT gid,?,?,?,?,?,?,?,'QUEUED',summary,summary_source FROM eh_galleries WHERE gid=? AND filename IS NOT NULL
             AND filename<>'' AND NOT EXISTS (SELECT 1 FROM eh_comic_content WHERE gid=?)
             """,run,mode,lang,direction,version,algorithm,orientation,gid,gid);
+    }
+
+    /** Only resume the observed failed run. Its immutable evidence remains accessible in history. */
+    @org.springframework.transaction.annotation.Transactional
+    public int resume(long gid,String run) {
+        var rows=db.queryForList("""
+                SELECT mode,lang,direction,prompt_version,orientation FROM eh_comic_content
+                WHERE gid=? AND run_id=? AND algorithm_version=3 AND status='FAILED' FOR UPDATE
+                """,gid,run);
+        if(rows.isEmpty()) return 0;
+        var row=rows.get(0);
+        return submit(gid,(String)row.get("mode"),(String)row.get("lang"),(String)row.get("direction"),
+                true,Integer.valueOf(row.get("prompt_version").toString()),3,(String)row.get("orientation"));
     }
 
     /** 版本不可变；未指定版本时在进入队列前固定当前活动版本。 */

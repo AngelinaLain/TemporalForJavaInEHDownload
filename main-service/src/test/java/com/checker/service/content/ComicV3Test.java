@@ -96,18 +96,43 @@ class ComicV3Test {
         long gid=System.currentTimeMillis();
         db.update("INSERT INTO eh_galleries(gid,filename,summary,tags) VALUES(?,'book.cbz','旧文',JSON_ARRAY('旅行'))",gid);
         assertEquals(1,queue.submit(gid,"STANDARD","zh","auto",false,null,3,"mixed"));
-        String run=db.queryForObject("SELECT run_id FROM eh_comic_content WHERE gid=?",String.class,gid);
+        String firstRun=db.queryForObject("SELECT run_id FROM eh_comic_content WHERE gid=?",String.class,gid);
         var caps=json.readTree("""
             {"llm":{"version":"local"},"auditVersion":"test","profileVersion":"comic-v3.1"}
             """);
         var story=window(1).put("detailedSummary","两人相约出发").put("plot","一起旅行");
         when(ai.profile(anyList(),eq(false),anyString(),anyString(),any(),eq(true))).thenReturn(window(1));
-        when(ai.profile(anyList(),eq(true),anyString(),anyString(),any(),eq(false))).thenReturn(story);
+        // A failed book-level request must not invalidate an already verified chapter.
+        when(ai.profile(anyList(),eq(true),anyString(),anyString(),any(),eq(false)))
+            .thenThrow(new org.springframework.web.client.HttpServerErrorException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE))
+            .thenReturn(story);
+        var interrupted=new ComicNarrative.Stats();
+        interrupted.profile=true;
+        interrupted.size=interrupted.selected=1;
+        assertThrows(org.springframework.web.client.HttpServerErrorException.class,()->
+            new ComicNarrative(ai,db,json).generate(gid,firstRun,
+                List.of(new ComicEvidence.Part(List.of(1),"约定")),prompts.active(),caps,interrupted,Set.of(),()->{}));
+        db.update("UPDATE eh_comic_content SET status='FAILED',stage='FINAL',stage_attempt=3 WHERE gid=?",gid);
+        var partial=profiles.read(gid,firstRun,false);
+        assertTrue(partial.path("partial").asBoolean());
+        assertEquals("车站",partial.at("/featureTexts/setting").asText());
+        assertThrows(IllegalArgumentException.class,()->profiles.read(gid+1,firstRun,false));
+        assertThrows(IllegalArgumentException.class,()->profiles.read(gid,null,false));
+        assertThrows(IllegalArgumentException.class,()->profiles.rebuild(gid,firstRun));
+        assertEquals(1,queue.resume(gid,firstRun));
+        assertEquals(0,queue.resume(gid,firstRun));
+        String run=db.queryForObject("""
+            SELECT run_id FROM eh_comic_content WHERE gid=? AND status='QUEUED' AND stage IS NULL AND stage_attempt=1
+              AND mode='STANDARD' AND lang='zh' AND direction='auto' AND algorithm_version=3 AND orientation='mixed'
+            """,String.class,gid);
+        assertNotEquals(firstRun,run);
+        assertEquals("HISTORICAL",profiles.read(gid,firstRun,false).path("status").asText());
         var stats=new ComicNarrative.Stats();
         stats.profile=true;
         stats.size=stats.selected=1;
         var result=new ComicNarrative(ai,db,json).generate(gid,run,
             List.of(new ComicEvidence.Part(List.of(1),"约定")),prompts.active(),caps,stats,Set.of(),()->{});
+        verify(ai,times(1)).profile(anyList(),eq(false),anyString(),anyString(),any(),eq(true));
         profiles.create(gid,run,result.story(),result.quality(),caps,prompts.active().version(),"STANDARD",()->{});
         db.update("UPDATE eh_comic_content SET status='DRAFT',draft=?,quality=? WHERE gid=?",
             result.story().toString(),result.quality().toString(),gid);

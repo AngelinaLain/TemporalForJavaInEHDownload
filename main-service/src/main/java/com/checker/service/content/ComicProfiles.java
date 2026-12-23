@@ -48,14 +48,8 @@ public class ComicProfiles {
     }
 
     void create(long gid,String run,JsonNode story,JsonNode quality,JsonNode caps,int prompt,String mode,Runnable pulse) {
-        var features=new ComicFeatures(json,story);
-        var chapters=db.queryForList("SELECT chapter_no,pages,story FROM eh_comic_chapter WHERE run_id=? ORDER BY chapter_no",run);
-        if(chapters.isEmpty()) throw new IllegalArgumentException("缺少分段证据");
-        for(var row:chapters) {
-            var pages=new ArrayList<Integer>();
-            parse(row.get("pages").toString()).forEach(p->pages.add(p.asInt()));
-            features.chapter(((Number)row.get("chapter_no")).intValue(),pages,parse(row.get("story").toString()));
-        }
+        ComicProgress.phase(pulse,"FEATURES",0,1);
+        var features=chapterFeatures(run,story);
         var gallery=db.queryForMap("""
                 SELECT g.title,g.original_title,g.rating,g.page_count,g.duplicate_of_gid,COALESCE(g.tags,JSON_ARRAY()) AS tags,
                        v.labels,v.clip_version FROM eh_galleries g
@@ -89,6 +83,7 @@ public class ComicProfiles {
         }
         doc.set("quality",quality);
         var vectors=embed(doc.path("featureTexts"),caps.path("semantic"),pulse);
+        ComicProgress.phase(pulse,"SAVE",0,1);
         db.update("""
                 INSERT INTO eh_comic_profile(run_id,gid,schema_version,document,vector_data)
                 VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE document=VALUES(document),
@@ -107,10 +102,10 @@ public class ComicProfiles {
         texts.fields().forEachRemaining(e->items.add(Map.of("id",e.getKey(),"text",e.getValue().asText())));
         int dimension=0;
         for(int start=0;start<items.size();start+=32) {
-            pulse.run();
+            ComicProgress.phase(pulse,"VECTORS",start,items.size());
             var batch=items.subList(start,Math.min(start+32,items.size()));
             try {
-                var response=ai.semantic(batch);
+                var response=ComicProgress.retry(pulse,()->ai.semantic(batch));
                 check(response!=null && version.equals(response.path("modelVersion").asText())
                         && response.path("normalized").asBoolean() && response.path("results").isArray());
                 int dim=response.path("dimension").asInt();
@@ -140,6 +135,34 @@ public class ComicProfiles {
         return out;
     }
 
+    private ComicFeatures chapterFeatures(String run,JsonNode story) {
+        var features=new ComicFeatures(json,story);
+        var chapters=db.queryForList("SELECT chapter_no,pages,story FROM eh_comic_chapter WHERE run_id=? ORDER BY chapter_no",run);
+        if(chapters.isEmpty()) throw new IllegalArgumentException("缺少分段证据");
+        for(var row:chapters) {
+            var pages=new ArrayList<Integer>();
+            parse(row.get("pages").toString()).forEach(p->pages.add(p.asInt()));
+            features.chapter(((Number)row.get("chapter_no")).intValue(),pages,parse(row.get("story").toString()));
+        }
+        return features;
+    }
+
+    /** Explicit run inspection only. Never publish unfinished evidence to the index. */
+    private ObjectNode partial(long gid,String run) {
+        var runs=db.queryForList("""
+                SELECT status FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version=3
+                    AND status IN ('RUNNING','FAILED','REVIEW')
+                UNION ALL SELECT 'HISTORICAL' FROM eh_comic_analysis_run
+                    WHERE gid=? AND run_id=? AND algorithm_version=3 AND status IN ('FAILED','REVIEW')
+                """,String.class,gid,run,gid,run);
+        if(runs.isEmpty()) throw new IllegalArgumentException("没有可用的 V3 元数据");
+        var doc=chapterFeatures(run,json.createObjectNode()).finish(json.createArrayNode(),null);
+        doc.put("schemaVersion",VERSION).put("gid",gid).put("runId",run)
+                .put("status",runs.get(0)).put("partial",true);
+        doc.putObject("vectors").put("status","PENDING");
+        return doc;
+    }
+
     public ObjectNode read(long gid,String run,boolean includeVectors) {
         // A run id is mandatory for draft inspection. Public index consumers only see the accepted current run.
         var rows=db.queryForList("""
@@ -149,6 +172,7 @@ public class ComicProfiles {
                 LEFT JOIN eh_comic_content c ON c.gid=p.gid AND c.run_id=p.run_id
                 WHERE p.gid=? AND (p.run_id=? OR (? IS NULL AND c.status='ACCEPTED'))
                 """,includeVectors,gid,run,run);
+        if(rows.isEmpty() && run!=null) return partial(gid,run);
         if(rows.isEmpty()) throw new IllegalArgumentException("没有可用的 V3 元数据");
         var row=rows.get(0);
         var doc=(ObjectNode)parse(row.get("document").toString());

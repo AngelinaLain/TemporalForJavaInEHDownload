@@ -1,0 +1,5 @@
+ALTER TABLE eh_comic_content
+    ADD COLUMN stage VARCHAR(20) NULL,
+    ADD COLUMN stage_done INT NOT NULL DEFAULT 0,
+    ADD COLUMN stage_total INT NOT NULL DEFAULT 0,
+    ADD COLUMN stage_attempt INT NOT NULL DEFAULT 1;

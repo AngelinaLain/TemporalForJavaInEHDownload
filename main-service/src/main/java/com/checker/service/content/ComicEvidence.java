@@ -1,7 +1,7 @@
 package com.checker.service.content;
 
 import com.fasterxml.jackson.databind.*;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -13,17 +13,27 @@ import java.security.MessageDigest;
 import java.util.*;
 
 @Service
-@RequiredArgsConstructor
 public class ComicEvidence {
     static final String BASE="http://eh-ai-service/api/ai/embedding/content";
     private final RestTemplate http;
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
+    public ComicEvidence(@Qualifier("comicHttp") RestTemplate http,JdbcTemplate db,ObjectMapper json) {
+        this.http=http;
+        this.db=db;
+        this.json=json;
+    }
+
     public JsonNode capabilities() { return http.getForObject(BASE,JsonNode.class); }
 
     JsonNode page(long gid, int number, String kind, byte[] image, String lang, String direction,
                   String version, String context, Integer promptVersion, String prompt) throws Exception {
+        return page(gid,number,kind,image,lang,direction,version,context,promptVersion,prompt,()->{});
+    }
+
+    JsonNode page(long gid,int number,String kind,byte[] image,String lang,String direction,
+                  String version,String context,Integer promptVersion,String prompt,Runnable pulse) throws Exception {
         var digest=MessageDigest.getInstance("SHA-256");
         digest.update(image);
         String cacheKey="jpeg2200-v1|"+lang+"|"+direction+"|"+version+"|"+context;
@@ -44,7 +54,7 @@ public class ComicEvidence {
         parts.add("direction",direction);
         parts.add("context",context);
         if (!"ocr".equals(kind) && prompt!=null && !prompt.isBlank()) parts.add("prompt",prompt);
-        var response=http.postForObject(BASE+"/page",parts,JsonNode.class);
+        var response=ComicProgress.retry(pulse,()->http.postForObject(BASE+"/page",parts,JsonNode.class));
         if (response==null || response.path("pageNumber").asInt()!=number
                 || !version.equals(response.path("modelVersion").asText())) throw new IllegalStateException("证据版本或页码错误");
         if ("cpu".equals(kind) && response instanceof com.fasterxml.jackson.databind.node.ObjectNode cpu) {
@@ -81,7 +91,7 @@ public class ComicEvidence {
 
     JsonNode evaluate(JsonNode story,List<Part> segments,Runnable heartbeat) {
         heartbeat.run();
-        return http.postForObject(BASE+"/evaluate",Map.of("story",story,"segments",segments),JsonNode.class);
+        return ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/evaluate",Map.of("story",story,"segments",segments),JsonNode.class));
     }
 
     JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat) {
@@ -106,7 +116,7 @@ public class ComicEvidence {
         Map<String,Object> body=new HashMap<>(Map.of("segments",parts,"final",last,"promptVersion",version,
                 "prompt",prompt,"timeline",timeline));
         if(profile) body.put("profileVersion",ComicProfiles.VERSION);
-        var result=http.postForObject(BASE+"/summary",body,JsonNode.class);
+        var result=ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/summary",body,JsonNode.class));
         Set<Integer> pages=new HashSet<>();
         parts.forEach(p->pages.addAll(p.pages()));
         if(result==null || result.path("summary").asText("").isBlank() || result.path("evidencePages").isEmpty())

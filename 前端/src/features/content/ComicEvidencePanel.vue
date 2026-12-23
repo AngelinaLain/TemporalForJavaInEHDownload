@@ -15,12 +15,20 @@
     <ul v-if="quality.warnings.length"><li v-for="item in quality.warnings" :key="item">{{ item }}</li></ul>
     <small>本地模型二次核对了 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
   </section>
+  <ComicProfilePanel v-if="chapters.length && Number(book.algorithm_version)===3 && ['FAILED','REVIEW'].includes(book.status)"
+                     :book="book" @locate="select" />
   <el-collapse v-if="chapters.length || history.length" class="records">
     <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
       <article v-for="{chapter_no,pages:nums,story} in chapters" :key="chapter_no">
         <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong>　{{ story.summary }}
         <div v-for="(event,i) in story.events" :key="i">
           <el-button link type="primary" @click="select(event.page)">第 {{ event.page }} 页</el-button> {{ event.action }}
+        </div>
+        <div v-for="(facet,i) in story.facets" :key="'facet'+i">
+          <el-button link type="primary" @click="select(facet.page)">第 {{ facet.page }} 页</el-button> {{ facet.kind }} · {{ facet.value }}
+        </div>
+        <div v-for="(link,i) in story.links" :key="'link'+i">
+          <el-button link type="primary" @click="select(link.page)">第 {{ link.page }} 页</el-button> {{ link.source }} → {{ link.target }} · {{ link.relation }}
         </div>
         <div>{{ [...(story.characters||[]),...(story.relationships||[])].join(' · ') }}</div>
         <el-button v-for="n in story.evidencePages" :key="n" link type="primary" @click="select(n)">核对第 {{ n }} 页</el-button>
@@ -97,6 +105,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import api from '../../api'
+import ComicProfilePanel from './ComicProfilePanel.vue'
 const props=defineProps({book:Object,quality:Object})
 const emit=defineEmits(['queued'])
 const root='/comic-content/'+props.book.gid

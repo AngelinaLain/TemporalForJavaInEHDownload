@@ -92,6 +92,15 @@ public class ComicController {
         return Result.success(count);
     }
 
+    @PostMapping("/{gid}/runs/{run}/resume")
+    public Result<Integer> resume(@PathVariable("gid") long gid,@PathVariable("run") String run) {
+        try {
+            int count=queue.resume(gid,run);
+            if(count==0) return Result.error(409,"该任务已变化或无法续跑，请刷新后核对");
+            return Result.success(count);
+        } catch(IllegalArgumentException ex) { return Result.error(400,ex.getMessage()); }
+    }
+
     @GetMapping("/prompts")
     public Result<?> prompts() {
         return Result.success(prompts.overview());

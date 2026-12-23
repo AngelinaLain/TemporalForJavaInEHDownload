@@ -98,7 +98,7 @@ public class ComicNarrative {
         String model=caps.path("llm").path("version").asText();
         boolean timeline=caps.hasNonNull("auditVersion");
         List<Part> layer=new ArrayList<>();
-        db.update("DELETE FROM eh_comic_chapter WHERE run_id=?",run);
+        var completed=new ArrayList<Integer>();
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
         Map<Integer,List<Part>> windows=new TreeMap<>();
         var selected=ComicAnalysis.sample(stats.size,stats.selected);
@@ -110,32 +110,44 @@ public class ComicNarrative {
         for(var window:windows.entrySet()) {
             var batch=window.getValue();
             JsonNode chapter;
+            ComicProgress.phase(pulse,"CHAPTERS",stats.chapters,windows.size());
             stats.chapters++;
             try { chapter=stage(gid,batch,false,timeline,model,stats.profile,prompt,pulse); }
             catch(org.springframework.web.client.RestClientResponseException bad) {
-                if(!Set.of(422,502).contains(bad.getStatusCode().value())) throw bad;
+                if(bad.getStatusCode().value()!=422 && (stats.profile || bad.getStatusCode().value()!=502)) throw bad;
                 stats.missingChapters++;
                 continue;
             }
             stats.events+=chapter.path("events").size();
-            db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?)",
+            db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?) "+
+                    "ON DUPLICATE KEY UPDATE pages=VALUES(pages),story=VALUES(story)",
                     run,window.getKey()+1,json.writeValueAsString(batch.stream().flatMap(p->p.pages().stream()).toList()),
                     chapter.toString());
+            completed.add(window.getKey()+1);
             layer.add(reduce(chapter));
         }
         if(layer.isEmpty()) throw new IllegalArgumentException("缺少可信事件");
+        // A redelivered activity can have earlier rows. Only verified windows enter this run's profile.
+        var args=new ArrayList<Object>();
+        args.add(run);
+        args.addAll(completed);
+        db.update("DELETE FROM eh_comic_chapter WHERE run_id=? AND chapter_no NOT IN ("+
+                String.join(",",Collections.nCopies(completed.size(),"?"))+")",args.toArray());
         while(layer.size()>6) {
             List<Part> next=new ArrayList<>();
             for(int i=0;i<layer.size();i+=6) {
+                ComicProgress.phase(pulse,"MERGE",i/6,(layer.size()+5)/6);
                 var batch=layer.subList(i,Math.min(layer.size(),i+6));
                 next.add(reduce(stage(gid,batch,false,false,model,stats.profile,prompt,pulse)));
             }
             layer=next;
         }
+        ComicProgress.phase(pulse,"FINAL",0,1);
         var story=stage(gid,layer,true,false,model,stats.profile,prompt,pulse);
         var sample=auditPages(pages,story);
         JsonNode audit=null;
         if(timeline && !sample.isEmpty()) {
+            ComicProgress.phase(pulse,"AUDIT",0,1);
             try {
                 var result=evidence.evaluate(story,sample,pulse);
                 if(validAudit(result,sample,model)) audit=result;

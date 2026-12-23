@@ -18,6 +18,7 @@ import org.springframework.web.client.RestClientResponseException;
 import java.util.*;
 import java.util.zip.ZipEntry;
 
+@lombok.extern.slf4j.Slf4j
 @Component
 @ActivityImpl(taskQueues=Constants.TASK_QUEUE)
 @RequiredArgsConstructor
@@ -94,23 +95,23 @@ public class ComicAnalysis implements ComicContentActivity {
 
     @Override public void generateComicDraft(long gid,String runId) {
         if(db.update("""
-            UPDATE eh_comic_content SET status='RUNNING',processed=0 WHERE gid=? AND run_id=?
+            UPDATE eh_comic_content SET status='RUNNING',processed=0,
+                stage='PREPARE',stage_done=0,stage_total=0,stage_attempt=1 WHERE gid=? AND run_id=?
             AND status IN ('RUNNING','STARTING')
             """,gid,runId)==0) return;
         var ctx=Activity.getExecutionContext();
-        Runnable pulse=()->ctx.heartbeat(gid);
         long start=System.currentTimeMillis();
         Map<String,Long> times=new TreeMap<>();
         Set<Integer> failures=new TreeSet<>();
         String error="归档读取失败";
-        try {
+        try(var pulse=new ComicProgress(db,gid,runId,()->ctx.heartbeat(gid),30_000)) {
             var row=db.queryForMap("SELECT * FROM eh_comic_content WHERE gid=? AND run_id=?",gid,runId);
             String mode=(String)row.get("mode"), lang=(String)row.get("lang"), dir=(String)row.get("direction");
             boolean fast="FAST".equals(mode), deep="DEEP".equals(mode);
             error="提示词版本不存在，请重新分析";
             var prompt=promptOf(row);
             error="内网模型未就绪，请检查 /v1/info";
-            var caps=evidence.capabilities();
+            var caps=ComicProgress.retry(pulse,evidence::capabilities);
             boolean vision=caps.path("vlm").path("available").asBoolean();
             boolean ocr=caps.path("ocr").path("available").asBoolean();
             boolean v3="3".equals(row.get("algorithm_version").toString());
@@ -143,7 +144,7 @@ public class ComicAnalysis implements ComicContentActivity {
                 int processed=0, extras=0;
                 db.update("UPDATE eh_comic_content SET total=?,models=? WHERE gid=? AND run_id=?",selected.size(),caps.toString(),gid,runId);
                 for(int n:selected) {
-                    pulse.run();
+                    ComicProgress.phase(pulse,"PAGES",processed,selected.size());
                     try {
                         byte[] img=ComicArchive.jpeg(zip,pages.get(n-1));
                         JsonNode text=json.createObjectNode(), layout=json.createObjectNode();
@@ -195,8 +196,8 @@ public class ComicAnalysis implements ComicContentActivity {
                                 List.of(n),limit(words,1350)+"\n"+limit(scene,950)));
                     } catch (ActivityCompletionException cancel) { throw cancel; }
                     catch (java.io.IOException | IllegalArgumentException badPage) { failures.add(n); }
-                    db.update("UPDATE eh_comic_content SET processed=?,failures=? WHERE gid=? AND run_id=?",
-                            ++processed,json.writeValueAsString(failures),gid,runId);
+                    db.update("UPDATE eh_comic_content SET processed=?,stage_done=?,failures=? WHERE gid=? AND run_id=?",
+                            ++processed,processed,json.writeValueAsString(failures),gid,runId);
                 }
                 return true;
             });
@@ -216,10 +217,15 @@ public class ComicAnalysis implements ComicContentActivity {
                     profiles.create(gid,runId,story,result.quality(),caps,prompt.version(),mode,pulse);
                 }
                 quality=result.quality().toString();
-            } else story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
+            } else {
+                ComicProgress.phase(pulse,"FINAL",0,1);
+                story=evidence.summarize(parts,String.valueOf(prompt.version()),prompt.segment(),prompt.finalPrompt(),pulse);
+            }
+            pulse.run();
             times.put("summary",System.currentTimeMillis()-merge);
             db.update("""
-                UPDATE eh_comic_content SET draft=?,quality=?,source=?,status='DRAFT',duration_ms=?,timing=?,last_error=?
+                UPDATE eh_comic_content SET draft=?,quality=?,source=?,status='DRAFT',stage='DONE',
+                stage_done=1,stage_total=1,stage_attempt=1,duration_ms=?,timing=?,last_error=?
                 WHERE gid=? AND run_id=?
                 """,story.toString(),quality,String.join("+",sources),System.currentTimeMillis()-start,
                 json.writeValueAsString(times),failures.isEmpty()?null:"部分页面失败，建议重试或核对证据",gid,runId);
@@ -227,8 +233,12 @@ public class ComicAnalysis implements ComicContentActivity {
         catch(Exception failure) {
             boolean review=failure instanceof IllegalArgumentException ||
                     (failure instanceof RestClientResponseException r && r.getStatusCode().value()==422);
+            String reason=ComicProgress.reason(failure);
+            log.warn("漫画分析 gid={} run={} cause={} step={}",gid,runId,reason,error);
             db.update("UPDATE eh_comic_content SET status=?,last_error=?,duration_ms=? WHERE gid=? AND run_id=?",
-                    review?"REVIEW":"FAILED",review?"正文证据不足，请人工确认":error,System.currentTimeMillis()-start,gid,runId);
+                    review?"REVIEW":"FAILED",review?"正文证据不足，请人工确认":error+"（"+reason+"）",System.currentTimeMillis()-start,gid,runId);
+            if(!review) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure(
+                    error+" ("+reason+")","ComicGenerationFailed");
         }
     }
 
@@ -246,8 +256,9 @@ public class ComicAnalysis implements ComicContentActivity {
         pulse.run();
         long start=System.currentTimeMillis();
         String version=caps.path(Set.of("ocr","cpu").contains(kind)?kind:"vlm").path("version").asText();
-        try { return evidence.page(gid,page,kind,image,lang,dir,version,context,promptVersion,taskPrompt); }
+        try { return evidence.page(gid,page,kind,image,lang,dir,version,context,promptVersion,taskPrompt,pulse); }
         catch (org.springframework.web.client.RestClientException | IllegalStateException failure) {
+            log.warn("漫画页面取证失败 gid={} page={} kind={} cause={}",gid,page,kind,ComicProgress.reason(failure));
             failed.add(page);
             return json.createObjectNode();
         } finally { times.merge(kind,System.currentTimeMillis()-start,Long::sum); }
