@@ -31,6 +31,8 @@ public class ComicPages {
         if(!key.isBlank()) db.queryForList("""
                 SELECT block_id,corrected FROM eh_comic_correction WHERE gid=? AND page_no=? AND evidence_key=?
                 """,gid,number,key).forEach(edit->edits.put((String)edit.get("block_id"),(String)edit.get("corrected")));
+        if(text.path("qrBoxes").isArray()) page.set("qrBoxes",text.get("qrBoxes"));
+        if("1".equals(edits.get(ComicPurity.PAGE_OVERRIDE))) page.put("manualInclude",true);
         var blocks=page.putArray("blocks");
         for(var node:text.path("blocks")) {
             if(!(node instanceof ObjectNode original)) continue;
@@ -52,7 +54,7 @@ public class ComicPages {
         var lines=new ArrayList<String>();
         String previous="";
         for(var line:page.path("blocks")) {
-            if(!line.path("accepted").asBoolean() || "sfx".equals(line.path("kind").asText())) continue;
+            if(!line.path("accepted").asBoolean() || ("sfx".equals(line.path("kind").asText()) && !line.path("manual").asBoolean())) continue;
             String group=line.path("panelId").asText("-")+"/"+line.path("bubbleId").asText("-");
             String text=line.path("text").asText("").strip();
             if(text.isBlank()) continue;
@@ -111,6 +113,10 @@ public class ComicPages {
         var ids=new HashSet<String>();
         page.path("blocks").forEach(line->ids.add(line.path("id").asText()));
         request.changes().forEach((id,text)->{
+            if(ComicPurity.PAGE_OVERRIDE.equals(id) && "3".equals(row.get("algorithm_version").toString())
+                    && (("1".equals(text) && (page.path("nonStory").asBoolean() || !page.path("qrBoxes").isEmpty()))
+                        || ("0".equals(text) && page.path("manualInclude").asBoolean())))
+                ids.add(id);
             if(key.isBlank() || !ids.contains(id) || text==null || text.length()>1000)
                 throw new IllegalArgumentException("区域或更正文字无效");
             db.update("""

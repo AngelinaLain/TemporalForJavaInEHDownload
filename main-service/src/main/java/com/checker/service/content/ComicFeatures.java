@@ -55,6 +55,8 @@ final class ComicFeatures {
     }
 
     private void add(Signal signal,int page) {
+        if(ComicPurity.promotional(signal.value) || ComicPurity.promotional(signal.source)
+                || ComicPurity.promotional(signal.target)) return;
         signals.computeIfAbsent(signal,k->new TreeSet<>()).add(page);
     }
 
@@ -98,7 +100,7 @@ final class ComicFeatures {
         groups.forEach((kind,values)->put(kind,String.join("、",values)));
         if(tags.isArray()) {
             var names=new TreeSet<String>();
-            for(var tag:tags) if(tag.isTextual() && !tag.asText().isBlank()) names.add(clean(tag.asText()));
+            for(var tag:tags) if(tag.isTextual() && !tag.asText().isBlank() && !ComicPurity.promotional(tag.asText())) names.add(clean(tag.asText()));
             document.set("tags",json.valueToTree(names));
             put("tags",String.join("、",names));
         }

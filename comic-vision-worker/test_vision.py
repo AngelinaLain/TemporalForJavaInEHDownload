@@ -140,3 +140,15 @@ def test_gateway(monkeypatch):
     assert result["fallbackReason"] == "accelerator_unavailable"
     assert analyze()["fallbackReason"] == "cooldown"
     assert down.call_count == 1
+
+def test_qr_positions_only(monkeypatch):
+    import app
+    import numpy as np
+
+    class Detector:
+        def detectMulti(self, img):
+            assert img.shape[:2] == (1200, 600)
+            return True, np.array([[[60,120],[120,120],[120,240],[60,240]]])
+
+    monkeypatch.setattr(app.cv2, "QRCodeDetector", Detector)
+    assert app.qr_boxes(np.zeros((2400,1200,3), dtype=np.uint8)) == [[0.1, 0.1, 0.2, 0.2]]

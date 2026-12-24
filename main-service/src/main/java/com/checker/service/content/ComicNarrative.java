@@ -25,7 +25,22 @@ public class ComicNarrative {
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
         boolean weak,profile;
+        int filteredBlocks,qrBoxes,filteredItems,rewrites;
+        final List<Integer> excluded=new ArrayList<>();
+        final List<Integer> filteredPages=new ArrayList<>();
+        void generated(JsonNode result) {
+            filteredItems+=result.path("filteredItems").asInt();
+            rewrites+=result.path("qualityRetries").asInt();
+        }
         void observe(JsonNode page) {
+            if(profile) {
+                int n=page.path("pageNumber").asInt();
+                if(page.path("nonStory").asBoolean()) excluded.add(n);
+                int codes=page.path("manualInclude").asBoolean()?0:page.path("qrBoxes").size();
+                qrBoxes+=codes;
+                filteredBlocks+=page.path("filteredBlocks").asInt();
+                if(codes>0 || page.path("filteredBlocks").asInt()>0) filteredPages.add(n);
+            }
             if(page.path("degraded").asBoolean()) degraded++;
             if(page.path("truncated").asBoolean()) truncated++;
             int accepted=0, good=0;
@@ -52,7 +67,7 @@ public class ComicNarrative {
         String extra=last ? "各分段是证据窗口，不一定是不同故事。依据有页码的事件归纳主线，不补写因果。"
                 : "仅概括当前分段的情节，区分独立故事。";
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION+"-narrative-2":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
@@ -62,6 +77,7 @@ public class ComicNarrative {
         var result=profile
                 ? evidence.profile(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : evidence.call(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline);
+        if(profile) ComicPurity.cleanOutput(result);
         if((profile || result.hasNonNull("modelVersion")) && !model.equals(result.path("modelVersion").asText()))
             throw new IllegalStateException("摘要模型版本已变化");
         db.update("""
@@ -125,6 +141,7 @@ public class ComicNarrative {
                 stats.missingChapters++;
                 continue;
             }
+            stats.generated(chapter);
             stats.events+=chapter.path("events").size();
             db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?) "+
                     "ON DUPLICATE KEY UPDATE pages=VALUES(pages),story=VALUES(story)",
@@ -146,7 +163,9 @@ public class ComicNarrative {
             for(int i=0;i<layer.size();i+=6) {
                 ComicProgress.phase(pulse,"MERGE",i/6,(layer.size()+5)/6);
                 var batch=layer.subList(i,Math.min(layer.size(),i+6));
-                next.add(reduce(stage(gid,batch,false,false,model,stats.profile,prompt,pulse)));
+                var merged=stage(gid,batch,false,false,model,stats.profile,prompt,pulse);
+                stats.generated(merged);
+                next.add(reduce(merged));
             }
             layer=next;
         }
@@ -166,6 +185,12 @@ public class ComicNarrative {
         var quality=grade(story,audit,sample,stats,pages.size(),failures.size());
         if(stats.profile) {
             quality.put("version",ComicProfiles.VERSION);
+            stats.generated(story);
+            var purity=quality.putObject("purity");
+            purity.put("filteredBlocks",stats.filteredBlocks).put("qrBoxes",stats.qrBoxes)
+                    .put("filteredItems",stats.filteredItems).put("qualityRetries",stats.rewrites);
+            purity.set("excludedPages",json.valueToTree(stats.excluded));
+            purity.set("filteredPages",json.valueToTree(stats.filteredPages));
             quality.put("qualityVersion",caps.path("qualityVersion").asText("legacy"));
             continuity.review(quality,story);
         }

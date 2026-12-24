@@ -38,7 +38,7 @@
         </el-select>
       </div>
       <el-alert v-if="algorithm===3" :closable="false" :type="profileReady?'info':'warning'"
-        :title="!profileReady ? '需升级内网 Image AI 以支持 V3 结构化提取' :
+        :title="!profileReady ? '需升级内网 Image AI 以支持 V3 内容净化' :
           caps.semantic?.available ? '提取分段事件、人物关系和语义向量。采纳后可供检索。' :
           '语义模型未就绪。保留结构化特征与分段文本，可稍后补算向量。'"/>
       <small v-if="algorithm>=2 && workerReady">{{ caps.cpu.acceleratorConfigured ? '优先使用内网 GPU 进行分镜与识别，故障时自动切回 CPU' : '本机 CPU · CTD + MangaLens + PP-OCRv6 Medium' }}</small>
@@ -159,10 +159,10 @@ const targets={archive:'归档',komga:'Komga'}
 const languages=computed(()=>algorithm.value>=2 ? {auto:'自动语言',ja:'日文',zh:'中文',en:'英文'} : {auto:'中日英混合',ja:'日文', 'ja-vert':'日文竖排',zh:'中文','zh-vert':'中文竖排',en:'英文'})
 const hints={FAST:'均匀抽取最多 24 页，适合先试跑。',STANDARD:'逐页提取对白，选取少量关键画面。',DEEP:'逐页提取对白，结合分镜顺序和更多关键画面。'}
 const workerReady=computed(()=>caps.value.cpu?.available && caps.value.cpu.stack>=2)
-const profileReady=computed(()=>caps.value.profileVersion==='comic-v3.1' && !!caps.value.auditVersion)
+const profileReady=computed(()=>caps.value.profileVersion==='comic-v3.1' && caps.value.qualityVersion==='narrative-3' && !!caps.value.auditVersion)
 const ready=computed(()=>caps.value.llm?.available && (algorithm.value!==3 || profileReady.value) && (algorithm.value>=2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
 const state=k=>({QUEUED:'排队',STARTING:'启动中',RUNNING:'处理中',DRAFT:'待审核',ACCEPTED:'已采纳',REVOKED:'已撤回',FAILED:'失败',REVIEW:'待确认',OFF:'未同步',PENDING:'待同步',DONE:'已同步',LOCKED:'已锁定',CONFLICT:'内容冲突'})[k] || k
-const stages={PREPARE:'准备中',PAGES:'OCR 与画面',CHAPTERS:'分段剧情',MERGE:'合并分段',FINAL:'整本简介',AUDIT:'语义核对',FEATURES:'结构化特征',VECTORS:'语义向量',SAVE:'保存草稿'}
+const stages={PREPARE:'准备中',PAGES:'页面取证',CLEAN:'净化与画面识别',CHAPTERS:'分段剧情',MERGE:'合并分段',FINAL:'整本简介',AUDIT:'语义核对',FEATURES:'结构化特征',VECTORS:'语义向量',SAVE:'保存草稿'}
 function progress(row){
   const pages=row.total ? '页面 '+row.processed+' / '+row.total : ''
   const stage=stages[row.stage]

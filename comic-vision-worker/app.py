@@ -88,6 +88,28 @@ def decode(data):
         raise HTTPException(422, "Invalid page") from None
 
 
+def qr_boxes(img):
+    """Detect positions only. QR content must never be followed or passed to OCR prompts."""
+    h, w = img.shape[:2]
+    small = cv2.resize(img, (max(1, round(w*1200/max(w,h))), max(1, round(h*1200/max(w,h)))),
+                       interpolation=cv2.INTER_AREA) if max(w,h)>1200 else img
+    try:
+        ok, points = cv2.QRCodeDetector().detectMulti(small)
+    except cv2.error:
+        return []
+    if not ok or points is None:
+        return []
+    h, w = small.shape[:2]
+    boxes = []
+    for poly in points[:12]:
+        left, top = poly.min(axis=0)
+        right, bottom = poly.max(axis=0)
+        box = [float(np.clip(v, 0, 1)) for v in (left/w, top/h, right/w, bottom/h)]
+        if box[0] < box[2] and box[1] < box[3]:
+            boxes.append(box)
+    return boxes
+
+
 @app.post("/v1/layout/detect")
 @app.post("/v1/balloon/detect")
 @app.post("/v1/text/detect")
@@ -103,6 +125,7 @@ def analyze(
     orientation: Literal["auto", "horizontal", "vertical", "mixed"] = Form("auto"),
     direction: Literal["auto", "rtl", "ltr"] = Form("auto"),
     mode: Literal["FAST", "STANDARD", "DEEP"] = Form("STANDARD"),
+    qrOnly: bool = Form(False),
     box: str = Form("0,0,1,1", max_length=100),
 ):
     data = image.file.read(MAX_BYTES + 1)
@@ -111,6 +134,9 @@ def analyze(
     img = decode(data)
     engine = app.state.engine
     path = request.url.path
+    if path == "/v1/page/analyze" and qrOnly:
+        return dict(pageNumber=pageNumber, modelVersion=HYBRID_VERSION if app.state.gateway else engine.version,
+                    qrBoxes=qr_boxes(img))
     if path in ("/v1/layout/detect", "/v1/balloon/detect"):
         regions = engine.regions(img)
         if "balloon" in path:
@@ -124,12 +150,16 @@ def analyze(
         raise HTTPException(422, "Invalid box") from None
     # Batch means all text regions on ONE page. Books are streamed page by page.
     if app.state.gateway and path in ("/v1/page/analyze", "/v1/ocr/batch"):
-        return app.state.gateway.analyze(
+        result = app.state.gateway.analyze(
             engine, data, img, pageNumber, language, orientation, direction, mode
         )
-    return engine.analyze(
-        img, pageNumber, language, orientation, direction, mode, path.endswith("/region"), [x, y, r, b]
-    )
+    else:
+        result = engine.analyze(
+            img, pageNumber, language, orientation, direction, mode, path.endswith("/region"), [x, y, r, b]
+        )
+    if path == "/v1/page/analyze":
+        result["qrBoxes"] = qr_boxes(img)
+    return result
 
 
 class Item(BaseModel):

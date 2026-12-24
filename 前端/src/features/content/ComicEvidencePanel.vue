@@ -7,6 +7,16 @@
     </div>
     <div>原页证据 {{ quality.covered }} / {{ quality.selected }} 页，整本 {{ quality.totalPages }} 页 ·
       {{ quality.events }} 件事件 · {{ quality.blocks }} 个文字区域，存疑 {{ quality.uncertain }}，过滤 {{ quality.ignored }}，人工修订 {{ quality.manual }}</div>
+    <details v-if="quality.purity">
+      <summary>内容净化 · 排除 {{ quality.purity.excludedPages.length }} 页，过滤 {{ quality.purity.filteredBlocks }} 个文字区域</summary>
+      <div>定位二维码 {{ quality.purity.qrBoxes }} 个 · 移除生成内容 {{ quality.purity.filteredItems }} 项 · 质量重写 {{ quality.purity.qualityRetries }} 次</div>
+      <div v-if="quality.purity.excludedPages.length">整页排除
+        <el-button v-for="n in quality.purity.excludedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+      </div>
+      <div v-if="quality.purity.filteredPages.length">含过滤区域
+        <el-button v-for="n in quality.purity.filteredPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+      </div>
+    </details>
     <p v-if="quality.audit">{{ quality.audit.reason }}</p>
     <div v-if="quality.audit" class="bar">
       <span>事实 {{ verdict[quality.audit.facts] }} · 人物关系 {{ verdict[quality.audit.cast] }}</span>
@@ -75,7 +85,12 @@
         <small v-if="detail.backend">{{ detail.backend.toUpperCase() }} · {{ detail.pipeline }}</small>
         <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
       </div>
-      <el-alert v-if="detail.nonStory" title="该页被归类为空白、广告或制作人员页，未纳入剧情。" :closable="false" />
+      <el-alert v-if="detail.nonStory" :title="(detail.excludeReason || '该页被归类为非正文')+'，未纳入剧情。'" :closable="false" />
+      <div class="bar" v-if="book.algorithm_version===3 && (detail.nonStory || detail.manualInclude || detail.qrBoxes?.length)">
+        <span v-if="detail.qrBoxes?.length">二维码 {{ detail.qrBoxes.length }} 个</span>
+        <el-checkbox v-model="includePage" :disabled="!editable">保留整页和二维码区域</el-checkbox>
+        <small>需要恢复的文字可在下方单独勾选。</small>
+      </div>
       <div class="split">
         <div v-if="url" class="canvas">
           <img :src="url" alt="原页与版面识别框" />
@@ -84,7 +99,8 @@
               <polygon v-if="layers[r.kind]" :class="r.kind" :points="points(r)" vector-effect="non-scaling-stroke"/>
             </template>
             <template v-if="layers.text">
-              <polygon v-for="b in detail.blocks" :key="b.id" class="text" :points="points(b)" vector-effect="non-scaling-stroke"/>
+              <polygon v-for="(box,i) in detail.qrBoxes" :key="'qr'+i" class="removed" :points="points({box})" vector-effect="non-scaling-stroke"/>
+              <polygon v-for="b in detail.blocks" :key="b.id" :class="b.filterReason?'removed':'text'" :points="points(b)" vector-effect="non-scaling-stroke"/>
             </template>
           </svg>
           <template v-for="b in detail.blocks" :key="b.id">
@@ -101,6 +117,10 @@
               · {{ b.kind==='sfx'?'拟声词':(b.bubbleId || '框外') }} · {{ b.engine || 'OCR' }} · {{ b.scoreKind==='heuristic'?'文本估分':'综合分' }} {{ Math.round(100*b.score) }}
               <el-tag size="small" v-if="b.manual">人工</el-tag>
               <el-tag size="small" v-else-if="!b.accepted || b.review" type="warning">{{ b.accepted?'存疑':'已过滤' }}</el-tag>
+            </div>
+            <div v-if="b.filterReason" class="bar">
+              <small>{{ b.filterReason }}</small>
+              <el-checkbox v-if="editable" v-model="restored[b.id]">恢复正文</el-checkbox>
             </div>
             <el-input type="textarea" autosize v-model="edits[b.id]" :readonly="!editable" maxlength="1000"/>
             <small v-if="b.original!=null || edits[b.id]!==b.text">原文 {{ b.original ?? b.text }}</small>
@@ -128,13 +148,18 @@ const emit=defineEmits(['queued'])
 const root='/comic-content/'+props.book.gid
 const run=root+'/runs/'+props.book.run_id
 const pages=ref([]), history=ref([]), chapters=ref([]), detail=ref(null), current=ref(null)
+const restored=ref({}), includePage=ref(false)
 const edits=ref({}), saving=ref(false), loading=ref(false), focus=ref(''), viewer=ref(null), url=ref('')
 const lines={}, labels={panel:'分镜',bubble:'气泡',text:'文字',order:'顺序'}
 const verdict={supported:'有依据',contradicted:'有冲突',uncertain:'不确定',absent:'未涉及'}
 const layers=ref({panel:true,bubble:true,text:true,order:true})
 const index=computed(()=>pages.value.indexOf(current.value))
 const editable=computed(()=>detail.value?.evidenceKey && ['DRAFT','REVIEW','FAILED'].includes(props.book.status))
-const changes=computed(()=>Object.fromEntries((detail.value?.blocks||[]).filter(b=>edits.value[b.id]!==b.text).map(b=>[b.id,edits.value[b.id]])))
+const changes=computed(()=>{
+  const out=Object.fromEntries((detail.value?.blocks||[]).filter(b=>restored.value[b.id] || edits.value[b.id]!==b.text).map(b=>[b.id,edits.value[b.id]]))
+  if(includePage.value!==!!detail.value?.manualInclude) out['@includePage']=includePage.value?'1':'0'
+  return out
+})
 const dirty=computed(()=>Object.keys(changes.value).length>0)
 const parse=v=>typeof v==='string'?JSON.parse(v):v
 const scene=computed(()=>parse(detail.value?.scene))
@@ -164,6 +189,8 @@ async function select(n){
     const [data,image]=await Promise.all([api.get(run+'/pages/'+n),api.get(root+'/preview/'+n,{responseType:'blob',timeout:180000})])
     if(seq!==id) return
     detail.value=data.data
+    restored.value={}
+    includePage.value=!!detail.value.manualInclude
     edits.value=Object.fromEntries(detail.value.blocks.map(b=>[b.id,b.text]))
     url.value=URL.createObjectURL(image.data)
   }finally{if(seq===id) loading.value=false}
@@ -202,6 +229,7 @@ button.box{cursor:pointer;pointer-events:auto}
 .canvas svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:none;stroke-width:2px}
 .panel{stroke:#2387e6}
 .bubble{stroke:#029c71;stroke-dasharray:5 3}
+.removed{stroke:#bc3542;fill:#bc354222;stroke-dasharray:4 2}
 .text{stroke:#f38324;stroke-width:1px}
 .selected{outline:3px solid #e23159;background:#ee315625}
 .box b{position:absolute;top:0;left:0;color:white;background:#993a04;font:11px/14px sans-serif;padding:0 2px}

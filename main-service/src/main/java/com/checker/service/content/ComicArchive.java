@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -50,6 +51,10 @@ public class ComicArchive {
     }
 
     static byte[] jpeg(ZipFile zip,ZipEntry entry) throws IOException {
+        return jpeg(zip,entry,null);
+    }
+
+    static byte[] jpeg(ZipFile zip,ZipEntry entry,JsonNode detail) throws IOException {
         try (var stream=zip.getInputStream(entry)) {
             byte[] raw=stream.readNBytes(20*1024*1024+1);
             if (raw.length>20*1024*1024) throw new IOException("单页过大");
@@ -57,10 +62,32 @@ public class ComicArchive {
             double scale=Math.min(1,2200.0/Math.max(image.getWidth(),image.getHeight()));
             var resized=VisualThumbnail.resize(image,Math.max(1,(int)(image.getWidth()*scale)),
                     Math.max(1,(int)(image.getHeight()*scale)));
+            if(detail!=null) mask(resized,detail);
             var out=new ByteArrayOutputStream();
             if (!ImageIO.write(resized,"jpeg",out)) throw new IOException("JPEG 编码失败");
             return out.toByteArray();
         }
+    }
+
+    static void mask(BufferedImage image,JsonNode page) {
+        var boxes=new ArrayList<JsonNode>();
+        for(var b:page.path("blocks"))
+            if(b.hasNonNull("filterReason") || (b.path("manual").asBoolean() && !b.path("accepted").asBoolean()))
+                boxes.add(b.path("box"));
+        if(!page.path("manualInclude").asBoolean()) page.path("qrBoxes").forEach(boxes::add);
+        if(boxes.isEmpty()) return;
+        var g=image.createGraphics();
+        try {
+            g.setColor(java.awt.Color.WHITE);
+            int w=image.getWidth(),h=image.getHeight();
+            for(var b:boxes) {
+                if(b.size()!=4) continue;
+                int x=(int)(b.path(0).asDouble()*w), y=(int)(b.path(1).asDouble()*h);
+                int right=(int)Math.ceil(b.path(2).asDouble()*w), bottom=(int)Math.ceil(b.path(3).asDouble()*h);
+                if(x>=0 && y>=0 && x<right && y<bottom && right<=w && bottom<=h)
+                    g.fillRect(x-2,y-2,right-x+4,bottom-y+4);
+            }
+        } finally { g.dispose(); }
     }
 
     public byte[] preview(EhGalleriesEntity gallery,int page) throws Exception {

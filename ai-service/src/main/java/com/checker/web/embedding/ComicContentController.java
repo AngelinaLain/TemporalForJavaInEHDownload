@@ -64,7 +64,7 @@ public class ComicContentController {
             throws Exception {
         if (prompt.length()>8000) throw new IllegalArgumentException("prompt 不能超过 8000 字符");
         String route = switch (kind) {
-            case "cpu" -> "cpu";
+            case "cpu", "qr" -> "cpu";
             case "ocr" -> "ocr";
             case "layout" -> "comic/layout";
             case "vision" -> "vision/describe";
@@ -75,7 +75,8 @@ public class ComicContentController {
         form.add("pageNumber", String.valueOf(page));
         form.add("direction", direction);
         form.add("language", language);
-        if ("cpu".equals(kind)) {
+        if ("qr".equals(kind)) form.add("qrOnly","true");
+        else if ("cpu".equals(kind)) {
             var options=context.split("/",-1);
             if(options.length!=2) throw new IllegalArgumentException("需要文字方向和模式");
             form.add("orientation",options[0]);
@@ -85,7 +86,7 @@ public class ComicContentController {
         form.add("image", new ByteArrayResource(file.getBytes()) {
             @Override public String getFilename() { return "page.jpg"; }
         });
-        return "cpu".equals(kind) ? worker(form) : imageAi.comic(route,form);
+        return "cpu".equals(route) ? worker(form) : imageAi.comic(route,form);
     }
 
     @PostMapping("/semantic")
