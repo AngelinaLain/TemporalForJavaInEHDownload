@@ -73,7 +73,16 @@ class ComicV4Test {
     void templateLibraryAndRejectedOpeningSurviveRetry() throws Exception {
         var ds=new DriverManagerDataSource(System.getenv("VISUAL_TEST_JDBC_URL"),"root",System.getenv("VISUAL_TEST_DB_PASSWORD"));
         Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
-        var db=new JdbcTemplate(ds);
+        var tx=new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds);
+        var status=tx.getTransaction(null);
+        try {
+            exerciseV4(new JdbcTemplate(ds));
+        } finally {
+            tx.rollback(status);
+        }
+    }
+
+    private void exerciseV4(JdbcTemplate db) throws Exception {
         var prompts=new ComicPromptService(db);
         var queue=new ComicQueue(db,null,prompts);
         var ai=mock(ComicEvidence.class);
