@@ -12,6 +12,20 @@
       <span>事实 {{ verdict[quality.audit.facts] }} · 人物关系 {{ verdict[quality.audit.cast] }}</span>
       <el-button v-for="n in quality.audit.evidencePages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
     </div>
+    <details v-if="quality.checkedPages?.length">
+      <summary>送交复核的原页（{{ quality.checkedPages.length }} 页）</summary>
+      <el-button v-for="n in quality.checkedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+    </details>
+    <details v-if="quality.relationshipChecks?.length">
+      <summary>待核对的人物关系（{{ quality.relationshipChecks.length }} 组，包含剧透）</summary>
+      <article v-for="(pair,i) in quality.relationshipChecks" :key="i">
+        <b>{{ pair.source }} → {{ pair.target }}</b>
+        <div v-for="(claim,j) in pair.claims" :key="j">
+          {{ claim.relation }}
+          <el-button v-for="n in claim.pages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+        </div>
+      </article>
+    </details>
     <ul v-if="quality.warnings.length"><li v-for="item in quality.warnings" :key="item">{{ item }}</li></ul>
     <small>本地模型二次核对了 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
   </section>
@@ -21,6 +35,9 @@
     <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
       <article v-for="{chapter_no,pages:nums,story} in chapters" :key="chapter_no">
         <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong>　{{ story.summary }}
+        <div v-for="start in story.storyStarts" :key="'start'+start.page">
+          <el-button link type="primary" @click="select(start.page)">第 {{ start.page }} 页</el-button> 分篇线索 · {{ start.cue }}
+        </div>
         <div v-for="(event,i) in story.events" :key="i">
           <el-button link type="primary" @click="select(event.page)">第 {{ event.page }} 页</el-button> {{ event.action }}
         </div>
@@ -171,6 +188,7 @@ defineExpose({select})
 </script>
 
 <style scoped>
+.audit details{margin:6px 0}.audit summary{cursor:pointer}
 section,.records{margin:16px 0;line-height:1.65;overflow-wrap:anywhere}
 .audit{background:var(--el-fill-color-light);padding:12px 16px;border-radius:8px}
 .bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}

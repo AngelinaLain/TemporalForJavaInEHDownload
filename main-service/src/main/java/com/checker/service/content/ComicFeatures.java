@@ -12,7 +12,8 @@ import static com.checker.service.content.ComicAnalysis.limit;
 final class ComicFeatures {
     static final Set<String> KINDS=Set.of("theme","genre","setting","emotion","trope","keyword",
             "character","pace","perspective","visualStyle","turningPoint");
-    private record Signal(String kind,String value,String source,String target) {}
+    private record Signal(String kind,String value,String source,String target,int start) {}
+    private final NavigableSet<Integer> starts=new TreeSet<>(Set.of(0));
     private final Map<Signal,SortedSet<Integer>> signals=new LinkedHashMap<>();
     private final Map<String,String> texts=new LinkedHashMap<>();
     private final ObjectMapper json;
@@ -21,7 +22,7 @@ final class ComicFeatures {
     ComicFeatures(ObjectMapper json,JsonNode story) {
         this.json=json;
         document=json.createObjectNode();
-        for(String field:List.of("summary","detailedSummary","plot","contentType","language","background",
+        for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",
                 "uncertain","themes"))
             if(story.hasNonNull(field)) document.set(field,story.get(field));
@@ -61,16 +62,20 @@ final class ComicFeatures {
         ComicProfiles.validateWindow(chapter,new HashSet<>(pages));
         var c=document.withArray("chapters").addObject().put("number",number);
         c.set("pages",json.valueToTree(pages));
-        for(String key:List.of("summary","events","evidencePages","uncertain","characters","relationships"))
+        for(var start:chapter.path("storyStarts")) starts.add(start.path("page").asInt());
+        for(String key:List.of("storyStarts","summary","events","evidencePages","uncertain","characters","relationships"))
             if(chapter.hasNonNull(key)) c.set(key,chapter.get(key));
         var input=new StringJoiner("\n").add(chapter.path("summary").asText());
         for(var event:chapter.path("events")) input.add(event.path("action").asText());
         put("chapter-"+number,input.toString());
-        for(var f:chapter.path("facets"))
-            add(new Signal(f.path("kind").asText(),clean(f.path("value").asText()),"",""),f.path("page").asInt());
+        for(var f:chapter.path("facets")) {
+            int page=f.path("page").asInt();
+            String kind=f.path("kind").asText();
+            add(new Signal(kind,clean(f.path("value").asText()),"","","character".equals(kind)?starts.floor(page):0),page);
+        }
         for(var r:chapter.path("links"))
             add(new Signal("relationship",clean(r.path("relation").asText()),
-                    clean(r.path("source").asText()),clean(r.path("target").asText())),r.path("page").asInt());
+                    clean(r.path("source").asText()),clean(r.path("target").asText()),starts.floor(r.path("page").asInt())),r.path("page").asInt());
     }
 
     ObjectNode finish(JsonNode tags,JsonNode visual) {
@@ -83,6 +88,10 @@ final class ComicFeatures {
             if(!key.source.isEmpty()) {
                 item.put("source",key.source).put("target",key.target);
                 value=key.source+" 与 "+key.target+" "+value;
+            }
+            if(key.start>0) {
+                item.put("storyStartPage",key.start);
+                value="第"+key.start+"页起 · "+value;
             }
             groups.computeIfAbsent(key.kind,k->new LinkedHashSet<>()).add(value);
         });

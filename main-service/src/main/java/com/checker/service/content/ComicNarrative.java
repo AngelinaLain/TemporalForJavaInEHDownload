@@ -52,7 +52,7 @@ public class ComicNarrative {
         String extra=last ? "各分段是证据窗口，不一定是不同故事。依据有页码的事件归纳主线，不补写因果。"
                 : "仅概括当前分段的情节，区分独立故事。";
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION:"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION+"-narrative-2":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
@@ -74,7 +74,13 @@ public class ComicNarrative {
     static Part reduce(JsonNode chapter) {
         Set<Integer> pages=new TreeSet<>();
         chapter.path("evidencePages").forEach(p->pages.add(p.asInt()));
-        var text=new StringBuilder(chapter.path("summary").asText()).append(" ");
+        var text=new StringBuilder();
+        for(var start:chapter.path("storyStarts")) {
+            int n=start.path("page").asInt();
+            pages.add(n);
+            text.append("第").append(n).append("页分篇线索「").append(start.path("cue").asText()).append("」 ");
+        }
+        text.append(chapter.path("summary").asText()).append(" ");
         for(var event:chapter.path("events")) {
             int n=event.path("page").asInt();
             pages.add(n);
@@ -99,6 +105,7 @@ public class ComicNarrative {
         boolean timeline=caps.hasNonNull("auditVersion");
         List<Part> layer=new ArrayList<>();
         var completed=new ArrayList<Integer>();
+        var continuity=new ComicContinuity();
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
         Map<Integer,List<Part>> windows=new TreeMap<>();
         var selected=ComicAnalysis.sample(stats.size,stats.selected);
@@ -124,6 +131,7 @@ public class ComicNarrative {
                     run,window.getKey()+1,json.writeValueAsString(batch.stream().flatMap(p->p.pages().stream()).toList()),
                     chapter.toString());
             completed.add(window.getKey()+1);
+            if(stats.profile) continuity.collect(chapter);
             layer.add(reduce(chapter));
         }
         if(layer.isEmpty()) throw new IllegalArgumentException("缺少可信事件");
@@ -143,8 +151,8 @@ public class ComicNarrative {
             layer=next;
         }
         ComicProgress.phase(pulse,"FINAL",0,1);
-        var story=stage(gid,layer,true,false,model,stats.profile,prompt,pulse);
-        var sample=auditPages(pages,story);
+        var story=stage(gid,continuity.withIndex(layer),true,false,model,stats.profile,prompt,pulse);
+        var sample=stats.profile ? auditPages(pages,story,continuity.reviewPages()) : auditPages(pages,story);
         JsonNode audit=null;
         if(timeline && !sample.isEmpty()) {
             ComicProgress.phase(pulse,"AUDIT",0,1);
@@ -156,22 +164,38 @@ public class ComicNarrative {
             }
         }
         var quality=grade(story,audit,sample,stats,pages.size(),failures.size());
-        if(stats.profile) quality.put("version",ComicProfiles.VERSION);
+        if(stats.profile) {
+            quality.put("version",ComicProfiles.VERSION);
+            quality.put("qualityVersion",caps.path("qualityVersion").asText("legacy"));
+            continuity.review(quality,story);
+        }
         return new Result(story,quality);
     }
 
     static List<Part> auditPages(List<Part> pages,JsonNode story) {
+        return auditPages(pages,story,null);
+    }
+
+    static List<Part> auditPages(List<Part> pages,JsonNode story,Set<Integer> priority) {
         Set<Integer> chosen=new LinkedHashSet<>();
         story.path("evidencePages").forEach(p->chosen.add(p.asInt()));
         if(chosen.isEmpty() || chosen.size()>12) return List.of();
         Set<Integer> available=new HashSet<>();
         pages.forEach(p->available.add(p.pages().get(0)));
         if(!available.containsAll(chosen)) return List.of();
+        // V3 keeps all citations plus an independent, uniformly spaced sample and relationship checks.
+        if(priority!=null) {
+            for(int i:ComicAnalysis.sample(pages.size(),8)) chosen.add(pages.get(i-1).pages().get(0));
+            for(int n:priority) {
+                if(chosen.size()>=24) break;
+                if(available.contains(n)) chosen.add(n);
+            }
+        }
         for(int i:ComicAnalysis.sample(pages.size(),12)) {
             if(chosen.size()>=12) break;
             chosen.add(pages.get(i-1).pages().get(0));
         }
-        int budget=Math.min(1300,6000/chosen.size());
+        int budget=Math.min(1300,(priority==null?6000:5400)/chosen.size());
         return pages.stream().filter(p->chosen.contains(p.pages().get(0))).map(p->{
             String text=p.text();
             int split=text.indexOf("\n画面 ");

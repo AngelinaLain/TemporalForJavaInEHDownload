@@ -26,6 +26,13 @@ public class ComicProfiles {
         check(!window.path("summary").asText("").isBlank());
         check(window.path("evidencePages").isArray() && !window.path("evidencePages").isEmpty());
         for(var p:window.path("evidencePages")) check(p.isIntegralNumber() && pages.contains(p.asInt()));
+        if(window.has("storyStarts")) {
+            check(window.path("storyStarts").isArray());
+            for(var start:window.path("storyStarts")) {
+                check(start.path("page").isIntegralNumber() && pages.contains(start.path("page").asInt()));
+                check(start.path("cue").isTextual() && !start.path("cue").asText().isBlank());
+            }
+        }
         for(String key:List.of("events","facets","links")) {
             check(window.path(key).isArray());
             for(var item:window.path(key)) {

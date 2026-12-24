@@ -6,6 +6,7 @@
         <strong>{{ doc.partial?'分段元数据（整本生成未完成）':'检索元数据' }}</strong>
         <el-tag size="small">{{ doc.schemaVersion }}</el-tag>
         <small>{{ doc.status==='ACCEPTED'?'已采纳，可供检索':'未发布' }}</small>
+        <el-tag v-if="doc.storyForm" size="small" type="info">{{ forms[doc.storyForm] || '篇章待核对' }}</el-tag>
         <small>{{ doc.facets.length }} 个特征 · {{ doc.chapters.length }} 个分段</small>
       </div>
       <div class="heading">
@@ -18,7 +19,8 @@
       </div>
       <el-collapse>
         <el-collapse-item title="详细剧情、主题及人物关系（包含剧透）">
-          <p v-if="doc.detailedSummary">{{ doc.detailedSummary }}</p>
+          <p v-if="doc.incompleteFields?.length" class="notice">请检查句尾完整性 · {{ doc.incompleteFields.map(k=>labels[k]||k).join('、') }}</p>
+          <p v-if="doc.detailedSummary" class="detail">{{ doc.detailedSummary }}</p>
           <p v-for="k in fields" :key="k"><b>{{ labels[k] }}</b>　{{ doc[k] }}</p>
           <small>特征由模型推断。展开词条查看原页，核对后再采纳。</small>
           <div v-for="(items,key) in groups" :key="key" class="group">
@@ -26,7 +28,7 @@
             <div class="terms">
               <el-popover v-for="(item,i) in items" :key="i" trigger="click" width="260">
                 <template #reference>
-                  <button type="button">{{ item.source ? item.source+' → '+item.target+' · ' : '' }}{{ item.value }}</button>
+                  <button type="button"><small v-if="item.storyStartPage">第 {{ item.storyStartPage }} 页起 · </small>{{ item.source ? item.source+' → '+item.target+' · ' : '' }}{{ item.value }}</button>
                 </template>
                 <b>原页证据</b>
                 <div class="refs"><el-button v-for="n in item.evidencePages" :key="n" link
@@ -49,7 +51,8 @@ const props=defineProps({book:{type:Object,required:true}})
 defineEmits(['locate'])
 const root='/comic-content/'+props.book.gid+'/runs/'+props.book.run_id
 const doc=ref(null), failed=ref(false), loading=ref(true), working=ref(false)
-const labels={theme:'主题',genre:'题材',setting:'场景',emotion:'情绪',trope:'情节类型',keyword:'关键词',
+const forms={collection:'短篇合集',single:'单一故事',uncertain:'篇章待核对'}
+const labels={summary:'无剧透简介',plot:'剧情',detailedSummary:'详细简介',theme:'主题',genre:'题材',setting:'场景',emotion:'情绪',trope:'情节类型',keyword:'关键词',
   character:'人物',relationship:'人物关系',pace:'节奏',perspective:'叙事视角',visualStyle:'视觉风格',
   turningPoint:'转折',background:'背景',mainConflict:'主要冲突',endingType:'结局类型'}
 const fields=computed(()=>['background','mainConflict','endingType'].filter(k=>doc.value?.[k]))
@@ -74,6 +77,8 @@ async function rebuild(){
 </script>
 
 <style scoped>
+.detail{white-space:pre-line}
+.notice{color:var(--el-color-warning-dark-2)}
 .profile{margin:16px 0;min-height:40px;line-height:1.65;overflow-wrap:anywhere}
 .heading,.terms,.refs{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .heading{margin:8px 0}

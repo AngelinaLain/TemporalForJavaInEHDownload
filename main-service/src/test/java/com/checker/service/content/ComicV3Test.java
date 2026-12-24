@@ -25,6 +25,60 @@ class ComicV3Test {
         return n;
     }
 
+    @Test void allTwelveCitationsStillLeaveRoomForMiddleEndAndCastChecks() {
+        var story=json.createObjectNode();
+        var refs=story.putArray("evidencePages");
+        var pages=new ArrayList<ComicEvidence.Part>();
+        var selected=ComicAnalysis.sample(184,24);
+        for(int n:selected) {
+            if(refs.size()<12) refs.add(n);
+            pages.add(new ComicEvidence.Part(List.of(n),"原文 "+"甲".repeat(900)+"\n画面 "+"乙".repeat(500)));
+        }
+        var sample=ComicNarrative.auditPages(pages,story,Set.of(112));
+        var nums=sample.stream().map(p->p.pages().get(0)).toList();
+        assertTrue(nums.containsAll(selected.subList(0,12)));
+        assertTrue(nums.containsAll(List.of(112,184)));
+        assertTrue(nums.size()<=24);
+        assertEquals(nums,new ArrayList<>(new TreeSet<>(nums)));
+        assertTrue(sample.stream().mapToInt(p->p.text().length()).sum()<=5400);
+        assertTrue(sample.stream().allMatch(p->p.text().contains("画面")));
+        assertEquals(12,ComicNarrative.auditPages(pages,story).size());
+        refs.set(0,json.getNodeFactory().numberNode(999));
+        assertTrue(ComicNarrative.auditPages(pages,story,Set.of()).isEmpty());
+    }
+
+    @Test void doNotMergeNamesAcrossStoriesOrSilentlyResolveRelationshipChanges() {
+        var first=window(1);
+        var second=window(6);
+        second.putArray("storyStarts").addObject().put("page",6).put("cue","短篇二");
+        var third=window(11);
+        ((ObjectNode)third.at("/links/0")).put("relation","队友");
+        var continuity=new ComicContinuity();
+        continuity.collect(first);
+        continuity.collect(second);
+        var f=new ComicFeatures(json,json.createObjectNode().put("storyForm","collection"));
+        f.chapter(1,List.of(1),first);
+        f.chapter(2,List.of(6),second);
+        var doc=f.finish(json.createArrayNode(),null);
+        assertEquals(3,doc.path("facets").size());
+        assertEquals(6,doc.at("/facets/2/storyStartPage").asInt());
+        assertEquals("短篇二",doc.at("/chapters/1/storyStarts/0/cue").asText());
+        assertTrue(ComicNarrative.reduce(second).text().contains("短篇二"));
+        continuity.collect(third);
+        var index=continuity.withIndex(List.of()).get(0);
+        assertTrue(index.text().contains("不可断言"));
+        assertTrue(index.pages().containsAll(List.of(6,11)));
+        var quality=json.createObjectNode();
+        var story=json.createObjectNode();
+        story.putArray("incompleteFields").add("detailedSummary");
+        continuity.review(quality,story);
+        assertTrue(quality.path("requiresReview").asBoolean());
+        assertEquals(2,quality.path("warnings").size());
+        assertEquals("[6]",quality.at("/relationshipChecks/0/claims/0/pages").toString());
+        assertEquals("[11]",quality.at("/relationshipChecks/0/claims/1/pages").toString());
+        assertThrows(IllegalArgumentException.class,()->ComicProfiles.validateWindow(second,Set.of(1)));
+    }
+
     @Test void preserveRareEventsAndRejectBadCitations() {
         var f=new ComicFeatures(json,json.createObjectNode().put("plot","出发"));
         f.chapter(1,List.of(1,2),window(2));
