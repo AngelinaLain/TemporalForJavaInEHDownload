@@ -65,10 +65,39 @@
           </div>
           <p>这里只列出节点已安装的兼容权重。更换模型或精度会改变向量版本，旧版本与新版本不能混用。</p>
         </section>
+        <section v-if="node.story">
+          <div class="subhead">
+            <b>剧情摘要与画面描述 · Qwen3-VL</b>
+            <el-tag :type="node.story.loaded?'success':'info'">
+              {{ activeStory ? '已载入 · '+modelTitle(activeStory.model)+' · '+storyDevice(activeStory.device) : '按需加载' }}
+            </el-tag>
+          </div>
+          <el-alert v-if="!storyChoices.length" type="warning" :closable="false" title="无法读取本地多模态模型，请检查 llama 服务后刷新。" />
+          <template v-else>
+            <div class="grid">
+              <el-form-item label="多模态模型">
+                <el-select aria-label="剧情模型" :model-value="selectedStory?.model" @change="pickStoryModel">
+                  <el-option v-for="name in storyModels" :key="name" :label="modelTitle(name)" :value="name"/>
+                </el-select>
+              </el-form-item>
+              <el-form-item label="剧情模型设备">
+                <el-radio-group aria-label="剧情模型设备" :model-value="selectedStory?.device" @change="pickStoryDevice">
+                  <el-radio-button v-for="d in ['gpu','cpu']" :key="d" :value="d"
+                    :disabled="!storyChoices.some(x=>x.model===selectedStory?.model && x.device===d)">
+                    {{ storyDevice(d) }}
+                  </el-radio-button>
+                </el-radio-group>
+              </el-form-item>
+            </div>
+            <p v-if="!selectedStory" class="warning">原配置已不可用，请重新选择模型。</p>
+            <p v-else-if="selectedStory.model.endsWith('Q8_0')">Q8 权重较大，使用核显时会占用更多系统内存。</p>
+            <p>文字和图像共用一套模型。切换时先卸载旧模型，再验证新模型，可能需要几十秒。不会更改 CoSMo 的设备。</p>
+          </template>
+        </section>
         <section>
-          <div class="subhead"><b>本地模型服务</b></div>
+          <div class="subhead"><b>{{ node.story?'检索服务':'本地模型服务' }}</b></div>
           <div class="grid">
-            <el-form-item v-for="(title,k) in names" :key="k" :label="title">
+            <el-form-item v-for="(title,k) in otherModels" :key="k" :label="title">
               <el-select v-model="form.models[k]" :disabled="!node.models[k].choices.length && !form.models[k]">
                 <el-option :label="node.models[k].default ? '默认 · '+node.models[k].default : '未配置'" value=""/>
                 <el-option v-for="id in node.models[k].choices" :key="id" :label="id" :value="id"/>
@@ -77,7 +106,7 @@
               <small v-else-if="!form.models[k] && node.models[k].revision">{{ node.models[k].revision }}</small>
             </el-form-item>
           </div>
-          <p>候选项来自各自的内网服务，设备由对应模型进程管理。选择模型不会下载权重。</p>
+          <p>只列出内网服务提供的模型，选择后不会下载权重。</p>
         </section>
       </el-form>
       <div class="actions">
@@ -96,6 +125,25 @@ import { readImageRuntime, saveImageRuntime } from '../api'
 
 const names={llm:'剧情摘要 · LLM',vlm:'画面描述 · VLM',semantic:'检索向量'}
 const node=ref(null), form=ref(null), loading=ref(false), saving=ref(false), error=ref('')
+const otherModels=computed(()=>node.value?.story?{semantic:names.semantic}:names)
+const storyChoices=computed(()=>node.value?.story?.choices || [])
+const storyModels=computed(()=>[...new Set(storyChoices.value.map(item=>item.model))])
+const selectedStory=computed(()=>storyChoices.value.find(item=>item.id===(form.value?.models.llm || node.value?.models.llm.default)))
+const activeStory=computed(()=>storyChoices.value.find(item=>item.id===node.value?.story?.loaded))
+const storyDevice=d=>d==='gpu'?'GPU · '+node.value.story.backend:'CPU'
+const modelTitle=name=>name.replace('Qwen3VL-','Qwen3-VL ').replace('-Instruct-', ' Instruct · ')
+function chooseStory(item){
+  if(!item) return
+  form.value.models.llm=item.id
+  form.value.models.vlm=item.id
+}
+function pickStoryModel(model){
+  const options=storyChoices.value.filter(item=>item.model===model)
+  chooseStory(options.find(item=>item.device===selectedStory.value?.device) || options[0])
+}
+function pickStoryDevice(device){
+  chooseStory(storyChoices.value.find(item=>item.model===selectedStory.value?.model && item.device===device))
+}
 const clone=value=>JSON.parse(JSON.stringify(value))
 const gib=n=>(n/1024).toFixed(1)
 const device=value=>value==='cuda'?'GPU':value==='cpu'?'CPU':'未就绪'
@@ -115,7 +163,7 @@ async function refresh(){
   finally { loading.value=false }
 }
 async function save(){
-  if(!await ElMessageBox.confirm('设置对该节点的所有调用生效。切换视觉模型时服务会短暂暂停接收推理请求。','应用推理设置',{confirmButtonText:'应用'}).catch(()=>false)) return
+  if(!await ElMessageBox.confirm('设置对该节点的所有调用生效。切换模型期间会暂停接收推理请求，验证完成后再保存。','应用推理设置',{confirmButtonText:'应用'}).catch(()=>false)) return
   saving.value=true
   try {
     const result=await saveImageRuntime({revision:node.value.revision,config:form.value})
