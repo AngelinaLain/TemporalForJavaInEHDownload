@@ -9,3 +9,6 @@ export const fetchProviderModels = id => api.post(`/ai/config/providers/${id}/mo
 export const listUseCases = () => api.get('/ai/config/use-cases')
 export const getDefaultPrompt = useCase => api.get(`/ai/config/use-cases/${useCase}/default-prompt`)
 export const updateUseCase = (useCase, payload) => api.put(`/ai/config/use-cases/${useCase}`, payload)
+
+export const readImageRuntime = () => api.get('/comic-content/runtime', { silent: true })
+export const saveImageRuntime = payload => api.post('/comic-content/runtime', payload, { timeout: 180000 })

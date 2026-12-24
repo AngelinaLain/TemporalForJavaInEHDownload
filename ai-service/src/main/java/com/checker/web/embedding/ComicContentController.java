@@ -89,6 +89,18 @@ public class ComicContentController {
         return "cpu".equals(route) ? worker(form) : imageAi.comic(route,form);
     }
 
+    @GetMapping("/runtime")
+    public JsonNode runtimeSettings() {
+        return imageAi.comic("content/runtime",null);
+    }
+
+    @PostMapping("/runtime")
+    public JsonNode updateRuntime(@RequestBody JsonNode body) {
+        if(!body.path("config").isObject() || !body.path("revision").isTextual() || body.toString().length()>8192)
+            throw new IllegalArgumentException("运行配置不完整");
+        return imageAi.comic("content/runtime/apply",body);
+    }
+
     @PostMapping("/page-stream")
     public JsonNode classify(@RequestBody JsonNode request) {
         var pages=request.path("pages");

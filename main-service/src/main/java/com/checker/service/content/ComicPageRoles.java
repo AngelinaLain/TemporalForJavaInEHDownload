@@ -99,14 +99,19 @@ class ComicPageRoles {
                         String.class,gid,key);
                 var response=cached.isEmpty()?ai.classify(batch):json.readTree(cached.get(0));
                 validate(response,version,batch.stream().map(Input::number).toList());
-                if(cached.isEmpty()) db.update("""
+                if(cached.isEmpty() && !response.hasNonNull("fallbackReason")) db.update("""
                         INSERT INTO eh_comic_stage_cache(gid,cache_key,result) VALUES(?,?,?)
                         ON DUPLICATE KEY UPDATE result=VALUES(result)
                         """,gid,key,response.toString());
                 var core=selected.subList(start,Math.min(start+20,selected.size()));
                 for(var row:response.get("results")) {
                     int n=row.get("number").asInt();
-                    if(core.contains(n)) roles.get(n).put("version",version).set("cosmo",row);
+                    if(core.contains(n)) {
+                        var role=roles.get(n).put("version",version).put("cached",!cached.isEmpty())
+                                .put("device",response.path("device").asText(cap.path("device").asText()));
+                        if(response.hasNonNull("fallbackReason")) role.put("fallback",true);
+                        role.set("cosmo",row);
+                    }
                 }
             } catch(RestClientException | IllegalArgumentException | IOException unavailable) {
                 log.warn("CoSMo 旁路不可用 gid={} offset={} cause={}",gid,start,ComicProgress.reason(unavailable));

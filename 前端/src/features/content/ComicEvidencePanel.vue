@@ -53,6 +53,9 @@
         <el-table-column label="CoSMo 对照" min-width="130"><template #default="{row}">
           <span :class="{conflict:row.disagrees}">{{ row.cosmo ? categories[row.cosmo.label]+' '+Math.round(row.cosmo.confidence*100)+'%' : '不可用' }}</span>
         </template></el-table-column>
+        <el-table-column label="分类设备" width="95"><template #default="{row}">
+          {{ row.device==='cuda'?'GPU':row.device==='cpu'?'CPU':'—' }}{{ row.fallback?' 回退':row.cached?' 缓存':'' }}
+        </template></el-table-column>
         <el-table-column label="相似作品 / DINO 确认" min-width="145"><template #default="{row}">{{ row.works }} / {{ row.dino }}</template></el-table-column>
         <el-table-column label="依据" min-width="116"><template #default="{row}">{{ row.signal || '—' }}{{ row.mixed?' · 有对白':'' }}</template></el-table-column>
         <el-table-column label="V4 处理" min-width="105"><template #default="{row}">

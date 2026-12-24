@@ -1,5 +1,13 @@
 # 漫画内容理解 V1 / V2 / V3 / V4 · #16
 
+## 内网 Image AI 运行设置
+
+管理员可在「AI 设置 → 内网 Image AI」读取并应用 1.6 及以上版本的设备和模型配置。浏览器只访问 GalleryImport 的 /api/comic-content/runtime，内网服务地址和密钥仍由部署端维护。配置影响整台节点，运行任务期间暂不可更改。修改保存至 Image AI 模型卷，刷新状态可看到当前实际设备及 GPU 内存占用。
+
+- CoSMo 默认自动选择 GPU，支持 GPU、CPU、批量、空闲释放和失败回退。设备或批量改变后重新计算分类，GPU 回退结果不写入 GPU 分类缓存。关闭分类只影响 V4 旁路对照。
+- DINOv2、CLIP 及通用图像分类共享设备。更换模型或精度可能使向量版本变化，旧证据仍保留。候选权重由 Image AI 服务器的 /models/choices 提供。
+- 摘要、画面描述和语义向量只能选择本地服务公布的模型。设备由各自的模型进程控制，调整 CoSMo 不会改变剧情模型或 OCR 的设备。
+
 ## V4 页面分类和证据
 
 升级 Image AI 到 1.5.0，按其 CONTENT.md 安装 CoSMo 权重。GalleryImport 启动时通过 Flyway V35 创建独立证据表。在漫画内容理解页主动选 V4，建议使用 STANDARD 核对全书。FAST 仍只取至多 24 页。新归档自动任务可选 COMIC_CONTENT_ALGORITHM=4。升级不会提交历史任务或改变已采纳的元数据。

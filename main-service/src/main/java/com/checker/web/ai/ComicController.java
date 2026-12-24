@@ -3,6 +3,9 @@ package com.checker.web.ai;
 import com.checker.dao.catalog.EhGalleriesMapper;
 import com.checker.service.content.*;
 import com.checker.shared.Result;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -130,6 +133,31 @@ public class ComicController {
             JOIN eh_galleries g ON g.gid=c.gid WHERE (?=0 OR c.gid=?)
             ORDER BY c.updated_at DESC,c.gid LIMIT 21 OFFSET ?
             """,gid,gid,Math.max(0,page)*20L));
+    }
+
+    @GetMapping("/runtime")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> runtime() {
+        try { return Result.success(evidence.runtime(null)); }
+        catch(RestClientException ex) { return Result.error(503,"无法读取运行配置，请确认内网 Image AI 已升级到 1.6"); }
+    }
+
+    @PostMapping("/runtime")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> configure(@RequestBody JsonNode change) {
+        if(change==null || !change.path("config").isObject() || !change.path("revision").isTextual())
+            return Result.error(400,"运行配置不完整");
+        if(Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM eh_comic_content WHERE status IN ('STARTING','RUNNING'))
+                """,Boolean.class))) return Result.error(409,"有漫画任务正在运行，请等当前任务完成再应用");
+        try { return Result.success(evidence.runtime(change)); }
+        catch(RestClientResponseException ex) {
+            return switch(ex.getStatusCode().value()) {
+                case 409 -> Result.error(409,"节点正忙或配置已变化，请刷新后重试");
+                case 400,422 -> Result.error(422,"设备、模型或参数不可用，请刷新后重新选择");
+                default -> Result.error(503,"切换失败，请检查节点内存、模型和配置目录");
+            };
+        } catch(RestClientException unavailable) { return Result.error(503,"无法确认设置结果，请刷新运行状态"); }
     }
 
     @GetMapping("/capabilities")

@@ -72,6 +72,11 @@ public class ComicEvidence {
         return response;
     }
 
+    public JsonNode runtime(JsonNode change) {
+        if(change==null) return http.getForObject(BASE+"/runtime",JsonNode.class);
+        return http.postForObject(BASE+"/runtime",change,JsonNode.class);
+    }
+
     JsonNode classify(List<?> pages) {
         return http.postForObject(BASE+"/page-stream",Map.of("pages",pages),JsonNode.class);
     }

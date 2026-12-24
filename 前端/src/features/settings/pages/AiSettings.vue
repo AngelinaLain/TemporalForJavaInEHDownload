@@ -6,6 +6,8 @@
       type="info" :closable="false" show-icon class="notice"
     />
 
+    <ImageAiRuntime />
+
     <el-card shadow="hover">
       <template #header>
         <div class="header-row">
@@ -119,6 +121,7 @@ import PageHeading from '../../../shared/components/PageHeading.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as aiSettingsApi from '../api'
+import ImageAiRuntime from '../components/ImageAiRuntime.vue'
 import ComicPromptSettings from '../components/ComicPromptSettings.vue'
 
 const loading = ref(false)

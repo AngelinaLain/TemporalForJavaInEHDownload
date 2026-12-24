@@ -1,0 +1,146 @@
+<template>
+  <el-card shadow="hover" class="runtime" v-loading="loading">
+    <template #header>
+      <div class="headline">
+        <div><h3>内网 Image AI</h3><p>控制漫画页面分类、视觉特征和本地推理服务。</p></div>
+        <el-button :disabled="saving || loading" @click="refresh">刷新状态</el-button>
+      </div>
+    </template>
+    <el-alert v-if="error" :title="error" type="warning" :closable="false" />
+    <template v-if="node && form">
+      <div class="status">
+        <el-tag :type="node.gpuAvailable?'success':'info'">{{ node.backend }}</el-tag>
+        <strong>{{ node.gpuName || 'CPU 节点' }}</strong>
+        <span v-if="node.memory.gpu_utilization_percent!=null">GPU 负载 {{ node.memory.gpu_utilization_percent }}%</span>
+        <span v-if="node.memory.gpu_memory_used_mb!=null">GPU 内存 {{ gib(node.memory.gpu_memory_used_mb) }} / {{ gib(node.memory.gpu_memory_total_mb) }} GiB</span>
+      </div>
+      <el-form label-position="top" :disabled="saving">
+        <section>
+          <div class="subhead"><b>CoSMo · V4 页面分类</b>
+            <el-tag v-if="!node.pageStream.weightsReady" type="warning">缺少权重</el-tag>
+            <el-tag v-else-if="node.config.cosmo.model==='off'" type="info">已停用</el-tag>
+            <el-tag v-else :type="node.pageStream.fallbackReason?'warning':'success'">
+              {{ node.pageStream.activeDevice ? '实际运行于 '+device(node.pageStream.activeDevice) : '待加载 · '+device(node.pageStream.device) }}
+            </el-tag>
+          </div>
+          <p v-if="node.pageStream.fallbackReason" class="warning">最近 GPU 推理异常 · {{ node.pageStream.fallbackReason }}，请核对运行设备。</p>
+          <div class="grid">
+            <el-form-item label="分类模型">
+              <el-select v-model="form.cosmo.model">
+                <el-option label="CoSMo v4 · 图文九分类" value="cosmo-v4" :disabled="!node.pageStream.weightsReady"/>
+                <el-option label="关闭分类对照" value="off"/>
+              </el-select>
+            </el-form-item>
+            <el-form-item label="推理设备">
+              <el-radio-group v-model="form.cosmo.device" :disabled="off">
+                <el-radio-button v-for="d in devices" :key="d.key" :value="d.key" :disabled="d.disabled">{{ d.title }}</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item label="GPU 失败时回退到 CPU">
+              <el-switch v-model="form.cosmo.fallback" :disabled="off || form.cosmo.device==='cpu'" />
+            </el-form-item>
+            <el-form-item label="每批编码页数">
+              <el-input-number v-model="form.cosmo.batchSize" :min="1" :max="4" :precision="0" :disabled="off" />
+            </el-form-item>
+            <el-form-item label="空闲释放时间（秒）">
+              <el-input-number v-model="form.cosmo.idleSeconds" :min="15" :max="1800" :step="15" :precision="0" :disabled="off"/>
+            </el-form-item>
+          </div>
+          <p>自动模式优先使用 GPU。分类按需加载，批量越大占用内存越多。已有匹配缓存的页面会复用结果。</p>
+        </section>
+        <section>
+          <div class="subhead"><b>视觉特征 · 去重与识别</b><el-tag type="info">当前 {{ device(node.visualDevice) }}</el-tag></div>
+          <div class="grid">
+            <el-form-item label="共用设备">
+              <el-radio-group v-model="form.visual.device">
+                <el-radio-button v-for="d in devices" :key="d.key" :value="d.key" :disabled="d.disabled">{{ d.title }}</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item v-for="k in ['dinov2','clip']" :key="k" :label="k==='clip'?'CLIP 语义识别':'DINOv2 去重'">
+              <el-select v-model="form.visual[k]">
+                <el-option :label="node.visualDefaults[k]" value="default"/>
+                <el-option v-for="id in node.visualModels[k]" :key="id" :label="id" :value="id"/>
+              </el-select>
+            </el-form-item>
+          </div>
+          <p>这里只列出节点已安装的兼容权重。更换模型或精度会改变向量版本，旧版本与新版本不能混用。</p>
+        </section>
+        <section>
+          <div class="subhead"><b>本地模型服务</b></div>
+          <div class="grid">
+            <el-form-item v-for="(title,k) in names" :key="k" :label="title">
+              <el-select v-model="form.models[k]" :disabled="!node.models[k].choices.length && !form.models[k]">
+                <el-option :label="node.models[k].default ? '默认 · '+node.models[k].default : '未配置'" value=""/>
+                <el-option v-for="id in node.models[k].choices" :key="id" :label="id" :value="id"/>
+              </el-select>
+              <small v-if="!node.models[k].choices.length && node.models[k].default">暂时无法获取候选模型</small>
+              <small v-else-if="!form.models[k] && node.models[k].revision">{{ node.models[k].revision }}</small>
+            </el-form-item>
+          </div>
+          <p>候选项来自各自的内网服务，设备由对应模型进程管理。选择模型不会下载权重。</p>
+        </section>
+      </el-form>
+      <div class="actions">
+        <el-button :disabled="saving" @click="form=clone(node.defaults)">填入部署默认值</el-button>
+        <el-button :disabled="!dirty || saving" @click="form=clone(node.config)">撤销修改</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!dirty || !form.cosmo.batchSize || !form.cosmo.idleSeconds" @click="save">应用到内网节点</el-button>
+      </div>
+    </template>
+  </el-card>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { readImageRuntime, saveImageRuntime } from '../api'
+
+const names={llm:'剧情摘要 · LLM',vlm:'画面描述 · VLM',semantic:'检索向量'}
+const node=ref(null), form=ref(null), loading=ref(false), saving=ref(false), error=ref('')
+const clone=value=>JSON.parse(JSON.stringify(value))
+const gib=n=>(n/1024).toFixed(1)
+const device=value=>value==='cuda'?'GPU':value==='cpu'?'CPU':'未就绪'
+const devices=computed(()=>[{key:'auto',title:'自动'},{key:'gpu',title:'GPU',disabled:!node.value?.gpuAvailable},{key:'cpu',title:'CPU'}])
+const off=computed(()=>form.value?.cosmo.model==='off')
+const dirty=computed(()=>!!node.value && JSON.stringify(form.value)!==JSON.stringify(node.value.config))
+function display(data){
+  node.value=data
+  form.value=clone(data.config)
+  error.value=''
+}
+async function refresh(){
+  if(dirty.value && !await ElMessageBox.confirm('刷新会丢弃尚未应用的设置。','刷新运行状态').catch(()=>false)) return
+  loading.value=true
+  try { display((await readImageRuntime()).data) }
+  catch(e){ error.value=e.message || '无法读取内网 Image AI 配置' }
+  finally { loading.value=false }
+}
+async function save(){
+  if(!await ElMessageBox.confirm('设置对该节点的所有调用生效。切换视觉模型时服务会短暂暂停接收推理请求。','应用推理设置',{confirmButtonText:'应用'}).catch(()=>false)) return
+  saving.value=true
+  try {
+    const result=await saveImageRuntime({revision:node.value.revision,config:form.value})
+    display(result.data)
+    ElMessage.success('内网节点已保存并应用设置')
+  } catch(e){error.value=e.message || '无法确认设置结果，请刷新状态'}
+  finally {saving.value=false}
+}
+onMounted(refresh)
+</script>
+
+<style scoped>
+.runtime{margin:16px 0}
+.headline,.status,.subhead,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.headline{justify-content:space-between}
+h3,p{margin:0}
+p,small,.status span{color:var(--el-text-color-secondary);font-size:13px;line-height:1.65}
+.status{margin-bottom:16px}
+section{padding:16px 0;border-top:1px solid var(--el-border-color-lighter)}
+.subhead{margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 22px;margin-bottom:10px}
+.grid :deep(.el-form-item){margin-bottom:0;min-width:0}
+.grid :deep(.el-select){width:100%}
+small{overflow-wrap:anywhere}
+.actions{justify-content:flex-end}
+.actions :deep(.el-button){margin:0}
+.warning{color:var(--el-color-warning-dark-2)}
+</style>

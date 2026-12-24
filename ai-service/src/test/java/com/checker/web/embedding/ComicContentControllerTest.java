@@ -28,6 +28,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class ComicContentControllerTest {
     @Test
+    void runtimeSettingsUseFixedInternalRoutes() throws Exception {
+        var client=mock(ImageAiClient.class);
+        var data=new ObjectMapper().createObjectNode().put("revision","rev");
+        data.putObject("config").putObject("cosmo").put("device","gpu");
+        when(client.comic("content/runtime",null)).thenReturn(data);
+        when(client.comic("content/runtime/apply",data)).thenReturn(data);
+        var controller=new ComicContentController(client);
+        assertEquals(data,controller.runtimeSettings());
+        assertEquals(data,controller.updateRuntime(data));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,()->controller.updateRuntime(data.get("config")));
+        verify(client).comic("content/runtime/apply",data);
+    }
+
+    @Test
     void forwardsSemanticBatchAndRejectsEmptyInput() throws Exception {
         var client=mock(ImageAiClient.class);
         var mvc=MockMvcBuilders.standaloneSetup(new ComicContentController(client)).build();
