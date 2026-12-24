@@ -24,7 +24,9 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak,profile;
+        boolean weak,profile,v4;
+        int classified,templates,fallbacks;
+        final List<Integer> differences=new ArrayList<>(), review=new ArrayList<>();
         int filteredBlocks,qrBoxes,filteredItems,rewrites;
         final List<Integer> excluded=new ArrayList<>();
         final List<Integer> filteredPages=new ArrayList<>();
@@ -35,6 +37,13 @@ public class ComicNarrative {
         void observe(JsonNode page) {
             if(profile) {
                 int n=page.path("pageNumber").asInt();
+                if(v4) {
+                    var role=page.path("v4");
+                    if(role.has("cosmo")) classified++;
+                    if(role.path("template").asBoolean()) templates++;
+                    if(role.path("disagrees").asBoolean()) differences.add(n);
+                    if(role.path("review").asBoolean()) review.add(n);
+                }
                 if(page.path("nonStory").asBoolean()) excluded.add(n);
                 int codes=page.path("manualInclude").asBoolean()?0:page.path("qrBoxes").size();
                 qrBoxes+=codes;
@@ -58,16 +67,17 @@ public class ComicNarrative {
 
     record Result(JsonNode story,JsonNode quality) {}
 
-    private JsonNode stage(long gid,List<Part> parts,boolean last,boolean timeline,String model,boolean profile,
+    private JsonNode stage(long gid,List<Part> parts,boolean last,boolean timeline,String model,Stats stats,
                            ComicPromptService.PromptSet prompt,Runnable pulse) throws Exception {
         pulse.run();
+        boolean profile=stats.profile;
         String instruction=last ? prompt.finalPrompt() : prompt.segment();
         if(profile && last && instruction.equals(ComicPromptService.DEFAULT_FINAL))
             instruction="生成约200至300字的中文无剧透简介，保留人物动机、处境和故事看点。";
         String extra=last ? "各分段是证据窗口，不一定是不同故事。依据有页码的事件归纳主线，不补写因果。"
                 : "仅概括当前分段的情节，区分独立故事。";
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(stats.v4?"narrative-v4.1":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
@@ -115,6 +125,42 @@ public class ComicNarrative {
         return new Part(List.copyOf(pages),limit(text.toString(),chapter.has("profileVersion") ? 1250 : 950));
     }
 
+    // Never promote a rejected model response to a successful cache entry.
+    private JsonNode excerpt(String run,List<Part> batch,boolean timeline,Exception cause) {
+        var chapter=json.createObjectNode().put("profileVersion",ComicProfiles.VERSION)
+                .put("fallback",true).put("fallbackReason",ComicProgress.reason(cause));
+        var cited=chapter.putArray("evidencePages");
+        var events=chapter.putArray("events");
+        chapter.putArray("facets");
+        chapter.putArray("links");
+        var snippets=new StringJoiner(" ");
+        for(var part:batch) {
+            part.pages().forEach(cited::add);
+            int n=part.pages().get(0);
+            String snippet=part.text().strip();
+            if(timeline) {
+                var rows=db.queryForList("SELECT dialogue,scene FROM eh_comic_v4_evidence WHERE run_id=? AND page_no=? AND included=1",run,n);
+                if(!rows.isEmpty()) {
+                    var row=rows.get(0);
+                    String dialogue=Objects.toString(row.get("dialogue"),"");
+                    try {
+                        var scene=json.readTree(Objects.toString(row.get("scene"),"{}"));
+                        snippet=limit(dialogue,90)+" "+scene.path("scene").asText("");
+                        for(var event:scene.path("events")) {
+                            if(!event.isTextual() || event.asText().isBlank()) continue;
+                            String action=limit(event.asText(),100);
+                            events.addObject().put("page",n).put("action",action);
+                            snippet+=" "+action;
+                            break;
+                        }
+                    } catch(java.io.IOException invalid) { snippet=dialogue; }
+                }
+            }
+            snippets.add("第"+n+"页 "+limit(snippet.strip(),140));
+        }
+        return chapter.put("summary",snippets.toString());
+    }
+
     Result generate(long gid,String run,List<Part> pages,ComicPromptService.PromptSet prompt,JsonNode caps,
                     Stats stats,Set<Integer> failures,Runnable pulse) throws Exception {
         String model=caps.path("llm").path("version").asText();
@@ -135,11 +181,16 @@ public class ComicNarrative {
             JsonNode chapter;
             ComicProgress.phase(pulse,"CHAPTERS",stats.chapters,windows.size());
             stats.chapters++;
-            try { chapter=stage(gid,batch,false,timeline,model,stats.profile,prompt,pulse); }
-            catch(org.springframework.web.client.RestClientResponseException bad) {
-                if(bad.getStatusCode().value()!=422 && (stats.profile || bad.getStatusCode().value()!=502)) throw bad;
-                stats.missingChapters++;
-                continue;
+            try { chapter=stage(gid,batch,false,timeline,model,stats,prompt,pulse); }
+            catch(RestClientException | IllegalArgumentException bad) {
+                if(!stats.v4) {
+                    if(!(bad instanceof org.springframework.web.client.RestClientResponseException http)
+                            || (http.getStatusCode().value()!=422 && (stats.profile || http.getStatusCode().value()!=502))) throw bad;
+                    stats.missingChapters++;
+                    continue;
+                }
+                chapter=excerpt(run,batch,true,bad);
+                stats.fallbacks++;
             }
             stats.generated(chapter);
             stats.events+=chapter.path("events").size();
@@ -163,14 +214,20 @@ public class ComicNarrative {
             for(int i=0;i<layer.size();i+=6) {
                 ComicProgress.phase(pulse,"MERGE",i/6,(layer.size()+5)/6);
                 var batch=layer.subList(i,Math.min(layer.size(),i+6));
-                var merged=stage(gid,batch,false,false,model,stats.profile,prompt,pulse);
+                JsonNode merged;
+                try { merged=stage(gid,batch,false,false,model,stats,prompt,pulse); }
+                catch(RestClientException | IllegalArgumentException bad) {
+                    if(!stats.v4) throw bad;
+                    merged=excerpt(run,batch,false,bad);
+                    stats.fallbacks++;
+                }
                 stats.generated(merged);
                 next.add(reduce(merged));
             }
             layer=next;
         }
         ComicProgress.phase(pulse,"FINAL",0,1);
-        var story=stage(gid,continuity.withIndex(layer),true,false,model,stats.profile,prompt,pulse);
+        var story=stage(gid,continuity.withIndex(layer),true,false,model,stats,prompt,pulse);
         var sample=stats.profile ? auditPages(pages,story,continuity.reviewPages()) : auditPages(pages,story);
         JsonNode audit=null;
         if(timeline && !sample.isEmpty()) {
@@ -246,6 +303,15 @@ public class ComicNarrative {
         var q=json.createObjectNode();
         var warnings=q.putArray("warnings");
         int score=100;
+        if(s.v4) {
+            var report=q.putObject("pageStream").put("mode","shadow").put("classified",s.classified)
+                    .put("templates",s.templates).put("fallbacks",s.fallbacks);
+            report.set("differences",json.valueToTree(s.differences));
+            report.set("review",json.valueToTree(s.review));
+            if(s.classified<s.selected) warnings.add("部分页面缺少 CoSMo 分类，已沿用本地判断");
+            if(!s.review.isEmpty()) warnings.add("存在跨作品重复页或分类分歧，请核对页面用途");
+            if(s.fallbacks>0) { warnings.add("部分分段生成失败，已保留原页摘录，请复核"); score-=10; }
+        }
         if(audit==null) { warnings.add("语义复核不可用或引用无效，未验证草稿"); }
         else {
             q.set("audit",audit);

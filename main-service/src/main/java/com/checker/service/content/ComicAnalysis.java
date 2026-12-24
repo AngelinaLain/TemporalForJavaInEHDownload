@@ -35,6 +35,7 @@ public class ComicAnalysis implements ComicContentActivity {
     private final ComicPages details;
     private final ComicNarrative narrative;
     private final ComicProfiles profiles;
+    private final ComicPageRoles roles;
 
     static List<Integer> sample(int size,int limit) {
         int count=Math.min(size,limit);
@@ -115,7 +116,8 @@ public class ComicAnalysis implements ComicContentActivity {
             var caps=ComicProgress.retry(pulse,evidence::capabilities);
             boolean vision=caps.path("vlm").path("available").asBoolean();
             boolean ocr=caps.path("ocr").path("available").asBoolean();
-            boolean v3="3".equals(row.get("algorithm_version").toString());
+            boolean v4="4".equals(row.get("algorithm_version").toString());
+            boolean v3=v4 || "3".equals(row.get("algorithm_version").toString());
             boolean useLayout=v3 || "2".equals(row.get("algorithm_version").toString());
             if(v3 && (!"narrative-3".equals(caps.path("qualityVersion").asText()) || !ComicProfiles.VERSION.equals(caps.path("profileVersion").asText()) || !caps.hasNonNull("auditVersion"))) {
                 error="请升级 Image AI 至支持 V3 内容净化的版本或选择 V2";
@@ -130,6 +132,7 @@ public class ComicAnalysis implements ComicContentActivity {
             String orientation=(String)row.get("orientation");
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
+            stats.v4=v4;
             if(!vision && !ocr && !worker) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
@@ -169,8 +172,9 @@ public class ComicAnalysis implements ComicContentActivity {
                                 ++done,done,json.writeValueAsString(failures),gid,runId);
                     }
                 }
+                var assessments=v4?roles.prepare(gid,runId,zip,pages,selected.stream().filter(prepared::contains).toList(),caps,pulse):null;
                 for(int n:selected) {
-                    ComicProgress.phase(pulse,v3?"CLEAN":"PAGES",processed,selected.size());
+                    ComicProgress.phase(pulse,v4?"EVIDENCE":v3?"CLEAN":"PAGES",processed,selected.size());
                     if(v3 && !prepared.contains(n)) { processed++; continue; }
                     try {
                         byte[] img=v3?null:ComicArchive.jpeg(zip,pages.get(n-1));
@@ -185,6 +189,7 @@ public class ComicAnalysis implements ComicContentActivity {
                         var detail=v3 ? (ObjectNode)details.detail(gid,runId,n)
                                 : useLayout ? details.prepare(gid,n,text,degraded,reading) : null;
                         if(v3) purity.apply(detail,excluded.contains(n));
+                        if(v4) ComicPageRoles.decide(detail,assessments.get(n),excluded.contains(n));
                         if(useLayout) {
                             text=detail;
                             reading=detail.path("direction").asText(reading);
@@ -224,7 +229,8 @@ public class ComicAnalysis implements ComicContentActivity {
                         }
                         if(useLayout) {
                             details.save(gid,runId,n,detail,scene);
-                            if(!nonStory && (!scene.isEmpty() || !words.isEmpty())) parts.add(new ComicEvidence.Part(List.of(n),
+                            if(v4) roles.save(gid,runId,n,detail,words,scene);
+                            else if(!nonStory && (!scene.isEmpty() || !words.isEmpty())) parts.add(new ComicEvidence.Part(List.of(n),
                                     (words.isEmpty()?"":"原文 "+limit(words,900))+(scene.isEmpty()?"":"\n画面 "+limit(scene,550))));
                         } else if(!scene.isEmpty() || !words.isEmpty()) parts.add(new ComicEvidence.Part(
                                 List.of(n),limit(words,1350)+"\n"+limit(scene,950)));
@@ -237,6 +243,7 @@ public class ComicAnalysis implements ComicContentActivity {
                 return true;
             });
             error="正文证据不足，请人工确认";
+            if(v4) parts.addAll(roles.parts(gid,runId));
             if(parts.isEmpty()) throw new IllegalArgumentException();
             error="本地摘要模型不可用，页面缓存已保留";
             if(!caps.path("llm").path("available").asBoolean()) throw new IllegalStateException();
@@ -248,7 +255,7 @@ public class ComicAnalysis implements ComicContentActivity {
                 var result=narrative.generate(gid,runId,parts,prompt,caps,stats,failures,pulse);
                 story=result.story();
                 if(v3) {
-                    error="V3 结构化元数据生成失败，请检查分段证据";
+                    error="结构化元数据生成失败，请检查分段证据";
                     profiles.create(gid,runId,story,result.quality(),caps,prompt.version(),mode,pulse);
                 }
                 quality=result.quality().toString();

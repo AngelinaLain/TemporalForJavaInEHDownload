@@ -89,6 +89,14 @@ public class ComicContentController {
         return "cpu".equals(route) ? worker(form) : imageAi.comic(route,form);
     }
 
+    @PostMapping("/page-stream")
+    public JsonNode classify(@RequestBody JsonNode request) {
+        var pages=request.path("pages");
+        if(!pages.isArray() || pages.isEmpty() || pages.size()>64)
+            throw new IllegalArgumentException("页面序列需要 1 至 64 项");
+        return imageAi.comic("content/page-stream",request);
+    }
+
     @PostMapping("/semantic")
     public JsonNode semantic(@RequestBody JsonNode request) {
         var items=request.path("items");

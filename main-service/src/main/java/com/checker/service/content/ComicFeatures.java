@@ -65,7 +65,7 @@ final class ComicFeatures {
         var c=document.withArray("chapters").addObject().put("number",number);
         c.set("pages",json.valueToTree(pages));
         for(var start:chapter.path("storyStarts")) starts.add(start.path("page").asInt());
-        for(String key:List.of("storyStarts","summary","events","evidencePages","uncertain","characters","relationships"))
+        for(String key:List.of("fallback","fallbackReason","storyStarts","summary","events","evidencePages","uncertain","characters","relationships"))
             if(chapter.hasNonNull(key)) c.set(key,chapter.get(key));
         var input=new StringJoiner("\n").add(chapter.path("summary").asText());
         for(var event:chapter.path("events")) input.add(event.path("action").asText());

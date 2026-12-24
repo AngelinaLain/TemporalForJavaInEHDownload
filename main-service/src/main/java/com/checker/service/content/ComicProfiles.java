@@ -88,6 +88,10 @@ public class ComicProfiles {
                 grade.put("requiresReview",true);
             }
         }
+        if(quality.has("pageStream")) {
+            doc.put("algorithmVersion",4);
+            models.put("pageStream",caps.path("pageStream").path("version").asText(""));
+        }
         doc.set("quality",quality);
         var vectors=embed(doc.path("featureTexts"),caps.path("semantic"),pulse);
         ComicProgress.phase(pulse,"SAVE",0,1);
@@ -157,12 +161,12 @@ public class ComicProfiles {
     /** Explicit run inspection only. Never publish unfinished evidence to the index. */
     private ObjectNode partial(long gid,String run) {
         var runs=db.queryForList("""
-                SELECT status FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version=3
+                SELECT status FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version IN (3,4)
                     AND status IN ('RUNNING','FAILED','REVIEW')
                 UNION ALL SELECT 'HISTORICAL' FROM eh_comic_analysis_run
-                    WHERE gid=? AND run_id=? AND algorithm_version=3 AND status IN ('FAILED','REVIEW')
+                    WHERE gid=? AND run_id=? AND algorithm_version IN (3,4) AND status IN ('FAILED','REVIEW')
                 """,String.class,gid,run,gid,run);
-        if(runs.isEmpty()) throw new IllegalArgumentException("没有可用的 V3 元数据");
+        if(runs.isEmpty()) throw new IllegalArgumentException("没有可用的结构化元数据");
         var doc=chapterFeatures(run,json.createObjectNode()).finish(json.createArrayNode(),null);
         doc.put("schemaVersion",VERSION).put("gid",gid).put("runId",run)
                 .put("status",runs.get(0)).put("partial",true);
@@ -180,7 +184,7 @@ public class ComicProfiles {
                 WHERE p.gid=? AND (p.run_id=? OR (? IS NULL AND c.status='ACCEPTED'))
                 """,includeVectors,gid,run,run);
         if(rows.isEmpty() && run!=null) return partial(gid,run);
-        if(rows.isEmpty()) throw new IllegalArgumentException("没有可用的 V3 元数据");
+        if(rows.isEmpty()) throw new IllegalArgumentException("没有可用的结构化元数据");
         var row=rows.get(0);
         var doc=(ObjectNode)parse(row.get("document").toString());
         var vectors=(ObjectNode)parse(row.get("vector_data").toString());

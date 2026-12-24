@@ -33,6 +33,7 @@ public class ComicPages {
                 """,gid,number,key).forEach(edit->edits.put((String)edit.get("block_id"),(String)edit.get("corrected")));
         if(text.path("qrBoxes").isArray()) page.set("qrBoxes",text.get("qrBoxes"));
         if("1".equals(edits.get(ComicPurity.PAGE_OVERRIDE))) page.put("manualInclude",true);
+        if("-1".equals(edits.get(ComicPurity.PAGE_OVERRIDE))) page.put("manualExclude",true);
         var blocks=page.putArray("blocks");
         for(var node:text.path("blocks")) {
             if(!(node instanceof ObjectNode original)) continue;
@@ -85,7 +86,11 @@ public class ComicPages {
                 SELECT run_id,algorithm_version,prompt_version,mode,status,created_at,draft,quality
                 FROM eh_comic_analysis_run WHERE gid=? ORDER BY created_at DESC LIMIT 20
                 """,gid);
-        return Map.of("pages",pages,"chapters",chapters,"history",history);
+        var roles=db.queryForList("""
+                SELECT page_no,role_json AS assessment FROM eh_comic_v4_evidence
+                WHERE gid=? AND run_id=? ORDER BY page_no
+                """,gid,run);
+        return Map.of("pages",pages,"chapters",chapters,"history",history,"roles",roles);
     }
 
     public JsonNode detail(long gid,String run,int page) {
@@ -103,7 +108,7 @@ public class ComicPages {
         if(request.changes()==null || request.changes().isEmpty() || request.changes().size()>140)
             throw new IllegalArgumentException("请选择需要更正的文字");
         var rows=db.queryForList("""
-                SELECT * FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version IN (2,3)
+                SELECT * FROM eh_comic_content WHERE gid=? AND run_id=? AND algorithm_version IN (2,3,4)
                 AND status IN ('DRAFT','REVIEW','FAILED') FOR UPDATE
                 """,gid,request.runId());
         if(rows.isEmpty()) throw new IllegalArgumentException("任务已变化，请刷新");
@@ -117,6 +122,8 @@ public class ComicPages {
                     && (("1".equals(text) && (page.path("nonStory").asBoolean() || !page.path("qrBoxes").isEmpty()))
                         || ("0".equals(text) && page.path("manualInclude").asBoolean())))
                 ids.add(id);
+            if(ComicPurity.PAGE_OVERRIDE.equals(id) && "4".equals(row.get("algorithm_version").toString())
+                    && text!=null && Set.of("0","1","-1").contains(text)) ids.add(id);
             if(key.isBlank() || !ids.contains(id) || text==null || text.length()>1000)
                 throw new IllegalArgumentException("区域或更正文字无效");
             db.update("""

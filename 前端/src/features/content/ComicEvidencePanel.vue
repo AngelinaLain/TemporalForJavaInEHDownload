@@ -39,12 +39,30 @@
     <ul v-if="quality.warnings.length"><li v-for="item in quality.warnings" :key="item">{{ item }}</li></ul>
     <small>本地模型二次核对了 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
   </section>
-  <ComicProfilePanel v-if="chapters.length && Number(book.algorithm_version)===3 && ['FAILED','REVIEW'].includes(book.status)"
+  <ComicProfilePanel v-if="chapters.length && Number(book.algorithm_version)>=3 && ['FAILED','REVIEW'].includes(book.status)"
                      :book="book" @locate="select" />
-  <el-collapse v-if="chapters.length || history.length" class="records">
+  <el-collapse v-if="chapters.length || history.length || roles.length" class="records">
+    <el-collapse-item v-if="roles.length" :title="'V4 页面分类对照 · '+roles.length+' 页，待核对 '+roles.filter(r=>r.review).length+' 页'">
+      <p>CoSMo 仅提供对照。点击页码核对原图和文字，修改页面用途后可重新分析。</p>
+      <el-checkbox v-model="onlyReview">只看待核对页</el-checkbox>
+      <el-table :data="onlyReview?roles.filter(r=>r.review):roles" max-height="360" size="small" row-key="n">
+        <el-table-column label="页码" width="68"><template #default="{row}">
+          <el-button link type="primary" @click="select(row.n)">{{ row.n }}</el-button>
+        </template></el-table-column>
+        <el-table-column label="原判断" width="78"><template #default="{row}">{{ row.baseline?'排除':'保留' }}</template></el-table-column>
+        <el-table-column label="CoSMo 对照" min-width="130"><template #default="{row}">
+          <span :class="{conflict:row.disagrees}">{{ row.cosmo ? categories[row.cosmo.label]+' '+Math.round(row.cosmo.confidence*100)+'%' : '不可用' }}</span>
+        </template></el-table-column>
+        <el-table-column label="相似作品 / DINO 确认" min-width="145"><template #default="{row}">{{ row.works }} / {{ row.dino }}</template></el-table-column>
+        <el-table-column label="依据" min-width="116"><template #default="{row}">{{ row.signal || '—' }}{{ row.mixed?' · 有对白':'' }}</template></el-table-column>
+        <el-table-column label="V4 处理" min-width="105"><template #default="{row}">
+          {{ row.manual?'人工':'' }}{{ row.excluded?'排除':'保留' }}{{ row.review?' · 待核对':'' }}
+        </template></el-table-column>
+      </el-table>
+    </el-collapse-item>
     <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
       <article v-for="{chapter_no,pages:nums,story} in chapters" :key="chapter_no">
-        <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong>　{{ story.summary }}
+        <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong> <el-tag v-if="story.fallback" type="warning">分段生成失败 · 原页摘录</el-tag>　{{ story.summary }}
         <div v-for="start in story.storyStarts" :key="'start'+start.page">
           <el-button link type="primary" @click="select(start.page)">第 {{ start.page }} 页</el-button> 分篇线索 · {{ start.cue }}
         </div>
@@ -86,6 +104,15 @@
         <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
       </div>
       <el-alert v-if="detail.nonStory" :title="(detail.excludeReason || '该页被归类为非正文')+'，未纳入剧情。'" :closable="false" />
+      <div class="bar" v-if="detail.v4">
+        <strong>页面用途</strong>
+        <el-radio-group v-model="override" :disabled="!editable" size="small">
+          <el-radio-button value="0">自动判断</el-radio-button>
+          <el-radio-button value="1">保留整页</el-radio-button>
+          <el-radio-button value="-1">排除本页</el-radio-button>
+        </el-radio-group>
+        <small>需要恢复的文字可在下方勾选。排除后仍保留原页证据。</small>
+      </div>
       <div class="bar" v-if="book.algorithm_version===3 && (detail.nonStory || detail.manualInclude || detail.qrBoxes?.length)">
         <span v-if="detail.qrBoxes?.length">二维码 {{ detail.qrBoxes.length }} 个</span>
         <el-checkbox v-model="includePage" :disabled="!editable">保留整页和二维码区域</el-checkbox>
@@ -148,6 +175,9 @@ const emit=defineEmits(['queued'])
 const root='/comic-content/'+props.book.gid
 const run=root+'/runs/'+props.book.run_id
 const pages=ref([]), history=ref([]), chapters=ref([]), detail=ref(null), current=ref(null)
+const roles=ref([]), onlyReview=ref(false), override=ref('0')
+const categories={story:'正文',textstory:'文字故事','first-page':'故事首页',advertisement:'广告',credits:'制作信息',cover:'封面',back_cover:'封底',art:'插画',text:'文字页'}
+const manualValue=d=>d?.manualExclude?'-1':d?.manualInclude?'1':'0'
 const restored=ref({}), includePage=ref(false)
 const edits=ref({}), saving=ref(false), loading=ref(false), focus=ref(''), viewer=ref(null), url=ref('')
 const lines={}, labels={panel:'分镜',bubble:'气泡',text:'文字',order:'顺序'}
@@ -157,6 +187,7 @@ const index=computed(()=>pages.value.indexOf(current.value))
 const editable=computed(()=>detail.value?.evidenceKey && ['DRAFT','REVIEW','FAILED'].includes(props.book.status))
 const changes=computed(()=>{
   const out=Object.fromEntries((detail.value?.blocks||[]).filter(b=>restored.value[b.id] || edits.value[b.id]!==b.text).map(b=>[b.id,edits.value[b.id]]))
+  if(detail.value?.v4 && override.value!==manualValue(detail.value)) out['@includePage']=override.value
   if(includePage.value!==!!detail.value?.manualInclude) out['@includePage']=includePage.value?'1':'0'
   return out
 })
@@ -190,6 +221,7 @@ async function select(n){
     if(seq!==id) return
     detail.value=data.data
     restored.value={}
+    override.value=manualValue(detail.value)
     includePage.value=!!detail.value.manualInclude
     edits.value=Object.fromEntries(detail.value.blocks.map(b=>[b.id,b.text]))
     url.value=URL.createObjectURL(image.data)
@@ -206,6 +238,7 @@ async function correct(){
 }
 onMounted(async()=>{
   const {data}=await api.get(run)
+  roles.value=(data.roles||[]).map(r=>({n:r.page_no,...parse(r.assessment)}))
   pages.value=data.pages
   history.value=data.history
   chapters.value=data.chapters.map(c=>({...c,pages:parse(c.pages),story:parse(c.story)}))
@@ -215,6 +248,7 @@ defineExpose({select})
 </script>
 
 <style scoped>
+.conflict{color:var(--el-color-warning-dark-2);font-weight:600}
 .audit details{margin:6px 0}.audit summary{cursor:pointer}
 section,.records{margin:16px 0;line-height:1.65;overflow-wrap:anywhere}
 .audit{background:var(--el-fill-color-light);padding:12px 16px;border-radius:8px}

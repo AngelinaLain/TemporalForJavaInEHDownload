@@ -55,11 +55,15 @@ public class ComicArchive {
     }
 
     static byte[] jpeg(ZipFile zip,ZipEntry entry,JsonNode detail) throws IOException {
+        return jpeg(zip,entry,detail,2200);
+    }
+
+    static byte[] jpeg(ZipFile zip,ZipEntry entry,JsonNode detail,int edge) throws IOException {
         try (var stream=zip.getInputStream(entry)) {
             byte[] raw=stream.readNBytes(20*1024*1024+1);
             if (raw.length>20*1024*1024) throw new IOException("单页过大");
             BufferedImage image=VisualThumbnail.decode(raw,40_000_000);
-            double scale=Math.min(1,2200.0/Math.max(image.getWidth(),image.getHeight()));
+            double scale=Math.min(1,(double)edge/Math.max(image.getWidth(),image.getHeight()));
             var resized=VisualThumbnail.resize(image,Math.max(1,(int)(image.getWidth()*scale)),
                     Math.max(1,(int)(image.getHeight()*scale)));
             if(detail!=null) mask(resized,detail);

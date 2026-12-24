@@ -72,6 +72,10 @@ public class ComicEvidence {
         return response;
     }
 
+    JsonNode classify(List<?> pages) {
+        return http.postForObject(BASE+"/page-stream",Map.of("pages",pages),JsonNode.class);
+    }
+
     record Part(List<Integer> pages,String text) { }
     /** 分级合并，既限制模型上下文长度，也保证最终引用页均来自实际输入。 */
     JsonNode summarize(List<Part> parts,String version,String segmentPrompt,String finalPrompt,Runnable heartbeat) {

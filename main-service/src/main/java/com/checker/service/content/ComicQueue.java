@@ -41,7 +41,7 @@ public class ComicQueue {
     public int submit(long gid,String mode,String lang,String direction,boolean retry,Integer promptVersion,
                       int algorithm,String orientation) {
         if (lang==null || mode==null || direction==null || orientation==null ||
-                algorithm<1 || algorithm>3 || !Set.of("auto","mixed","horizontal","vertical").contains(orientation)
+                algorithm<1 || algorithm>4 || !Set.of("auto","mixed","horizontal","vertical").contains(orientation)
                 || algorithm==1 && !"auto".equals(orientation)
                 || algorithm>=2 && lang.endsWith("-vert")) throw new IllegalArgumentException("版本或排版参数错误");
         if (gid<=0 || !Set.of("FAST","STANDARD","DEEP").contains(mode)
@@ -81,13 +81,13 @@ public class ComicQueue {
     @org.springframework.transaction.annotation.Transactional
     public int resume(long gid,String run) {
         var rows=db.queryForList("""
-                SELECT mode,lang,direction,prompt_version,orientation FROM eh_comic_content
-                WHERE gid=? AND run_id=? AND algorithm_version=3 AND status='FAILED' FOR UPDATE
+                SELECT mode,lang,direction,prompt_version,orientation,algorithm_version FROM eh_comic_content
+                WHERE gid=? AND run_id=? AND algorithm_version IN (3,4) AND status='FAILED' FOR UPDATE
                 """,gid,run);
         if(rows.isEmpty()) return 0;
         var row=rows.get(0);
         return submit(gid,(String)row.get("mode"),(String)row.get("lang"),(String)row.get("direction"),
-                true,Integer.valueOf(row.get("prompt_version").toString()),3,(String)row.get("orientation"));
+                true,Integer.valueOf(row.get("prompt_version").toString()),((Number)row.get("algorithm_version")).intValue(),(String)row.get("orientation"));
     }
 
     /** 版本不可变；未指定版本时在进入队列前固定当前活动版本。 */
