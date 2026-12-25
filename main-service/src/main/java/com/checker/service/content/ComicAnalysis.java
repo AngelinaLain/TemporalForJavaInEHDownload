@@ -67,7 +67,7 @@ public class ComicAnalysis implements ComicContentActivity {
         return String.join("\n",lines).strip();
     }
 
-    private Set<Integer> keyframes(long gid,List<ZipEntry> pages,List<Integer> selected,int limit,Set<Integer> excluded) {
+    private Set<Integer> keyframes(long gid,List<ZipEntry> pages,List<Integer> selected,int limit,Set<Integer> excluded,boolean v4) {
         var v2=hashes.find(gid);
         var vectors=indexes.vectors(gid,v2);
         var labels=json.valueToTree(indexes.summary(gid).get("labels"));
@@ -80,7 +80,7 @@ public class ComicAnalysis implements ComicContentActivity {
         var used=new ArrayList<float[]>();
         for (int n:selected) {
             Integer i=indices.get(pages.get(n-1).getName());
-            if (i!=null && extra.contains(i)) { excluded.add(n); continue; }
+            if (i!=null && extra.contains(i)) { excluded.add(n); if(!v4) continue; }
             float[] vector=vectors==null || i==null ? null : vectors.pages().get(i);
             if (vector!=null && used.stream().anyMatch(x->VectorSimilarity.cosine(x,vector)>.985)) continue;
             if (vector!=null) used.add(vector);
@@ -144,7 +144,7 @@ public class ComicAnalysis implements ComicContentActivity {
                 stats.selected=selected.size();
                 int budget=fast ? 6 : deep ? Math.max(16,pages.size()/3) : 12;
                 var excluded=new HashSet<Integer>();
-                var keys=keyframes(gid,pages,selected,budget,excluded);
+                var keys=keyframes(gid,pages,selected,budget,excluded,v4);
                 db.update("UPDATE eh_comic_content SET total=?,models=? WHERE gid=? AND run_id=?",selected.size(),caps.toString(),gid,runId);
                 int processed=0, extras=0;
                 var purity=new ComicPurity();
@@ -188,8 +188,29 @@ public class ComicAnalysis implements ComicContentActivity {
                         }
                         var detail=v3 ? (ObjectNode)details.detail(gid,runId,n)
                                 : useLayout ? details.prepare(gid,n,text,degraded,reading) : null;
-                        if(v3) purity.apply(detail,excluded.contains(n));
-                        if(v4) ComicPageRoles.decide(detail,assessments.get(n),excluded.contains(n));
+                        if(v3) purity.apply(detail,excluded.contains(n),v4);
+                        if(v4) {
+                            var role=assessments.get(n);
+                            if(ComicPagePolicy.needsReview(detail,role)) {
+                                var cap=caps.path("pageRole");
+                                if(vision && cap.path("available").asBoolean() && "role-1".equals(cap.path("version").asText())) {
+                                    // Review the unmasked image. An unavailable advisory model must not lose the page.
+                                    try {
+                                        var thumb=ComicArchive.jpeg(zip,pages.get(n-1),null,896);
+                                        var answer=page(gid,n,"role",thumb,lang,reading,caps,
+                                                ComicPagePolicy.context(detail,role),null,null,times,new HashSet<>(),pulse);
+                                        if("role-1".equals(answer.path("policyVersion").asText())) {
+                                            role.put("visual",answer.path("category").asText());
+                                            role.put("narrative",answer.path("narrative").asText());
+                                        }
+                                    } catch(java.io.IOException | IllegalArgumentException unavailable) {
+                                        log.warn("页面复核不可用 gid={} page={}",gid,n);
+                                    }
+                                }
+                                if(!role.has("visual")) role.put("reviewUnavailable",true);
+                            }
+                            ComicPageRoles.decide(detail,role,excluded.contains(n));
+                        }
                         if(useLayout) {
                             text=detail;
                             reading=detail.path("direction").asText(reading);
@@ -209,7 +230,7 @@ public class ComicAnalysis implements ComicContentActivity {
                             detail.put("nonStory",nonStory);
                             weak=stats.weak;
                         }
-                        if(vision && !nonStory && (keys.contains(n) || (weak && extras++<budget/2))) {
+                        if(vision && !nonStory && (keys.contains(n) || (v4 && (words.isBlank() || excluded.contains(n))) || (weak && extras++<budget/2))) {
                             if(v3) img=ComicArchive.jpeg(zip,pages.get(n-1),detail);
                             String task=prompt.vision();
                             if(v3) task=limit(task,7900)+"。只描述正文，忽略水印、宣传、招募、店铺和网页信息。";

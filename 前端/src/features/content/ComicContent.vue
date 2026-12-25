@@ -39,7 +39,7 @@
         </el-select>
       </div>
       <el-alert v-if="algorithm===4" :closable="false" :type="caps.pageStream?.available?'info':'warning'"
-        :title="caps.pageStream?.available ? 'CoSMo 只提供对照。可逐页核对分类、重复页和原文摘录，手动保留或排除。' : 'CoSMo 暂不可用，仍可比对模板并保存原页证据。'"/>
+        :title="caps.pageStream?.available ? 'CoSMo 提供分类线索。可疑页面结合本地视觉复核，依据不足时保留待核对。' : 'CoSMo 暂不可用，仍可比对模板并保存原页证据。'"/>
       <el-alert v-if="algorithm>=3" :closable="false" :type="profileReady?'info':'warning'"
         :title="!profileReady ? '需升级内网 Image AI 以支持 V3 内容净化' :
           caps.semantic?.available ? '提取分段事件、人物关系和语义向量。采纳后可供检索。' :

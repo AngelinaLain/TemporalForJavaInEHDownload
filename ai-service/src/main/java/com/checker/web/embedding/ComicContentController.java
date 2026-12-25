@@ -68,6 +68,7 @@ public class ComicContentController {
             case "ocr" -> "ocr";
             case "layout" -> "comic/layout";
             case "vision" -> "vision/describe";
+            case "role" -> "vision/page-role";
             default -> throw new IllegalArgumentException("不支持的页面类型");
         };
         var form = new LinkedMultiValueMap<String,Object>();

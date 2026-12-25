@@ -87,7 +87,7 @@ public class ComicPages {
                 FROM eh_comic_analysis_run WHERE gid=? ORDER BY created_at DESC LIMIT 20
                 """,gid);
         var roles=db.queryForList("""
-                SELECT page_no,role_json AS assessment FROM eh_comic_v4_evidence
+                SELECT page_no,included,role_json AS assessment FROM eh_comic_v4_evidence
                 WHERE gid=? AND run_id=? ORDER BY page_no
                 """,gid,run);
         return Map.of("pages",pages,"chapters",chapters,"history",history,"roles",roles);

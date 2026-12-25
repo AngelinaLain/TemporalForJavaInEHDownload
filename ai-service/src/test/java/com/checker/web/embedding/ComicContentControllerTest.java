@@ -57,6 +57,17 @@ class ComicContentControllerTest {
     }
 
     @Test
+    void routesPageRoleReviewToLocalVision() throws Exception {
+        var imageAi = mock(ImageAiClient.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new ComicContentController(imageAi)).build();
+        mvc.perform(multipart("/api/ai/embedding/content/page")
+                        .file(new MockMultipartFile("image","page.jpg","image/jpeg",new byte[]{1}))
+                        .param("kind","role").param("pageNumber","2").param("language","zh").param("direction","rtl"))
+                .andExpect(status().isOk());
+        verify(imageAi).comic(eq("vision/page-role"),any());
+    }
+
+    @Test
     void forwardsCustomPagePrompt() throws Exception {
         var imageAi = mock(ImageAiClient.class);
         var json = new ObjectMapper();

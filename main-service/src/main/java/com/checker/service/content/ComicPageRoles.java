@@ -13,9 +13,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.io.IOException;
 import java.security.MessageDigest;
-import java.text.Normalizer;
 import java.util.*;
-import java.util.regex.Pattern;
 import java.util.zip.*;
 
 @Service
@@ -30,11 +28,6 @@ class ComicPageRoles {
     private final VisualIndexService indexes;
     private static final Set<String> LABELS=Set.of("advertisement","cover","story","textstory","first-page",
             "credits","art","text","back_cover");
-    private static final Pattern SHOP=Pattern.compile("(淘宝|淘寶|天猫|京东)(搜索|搜尋|搜店|店铺|店鋪)|(?:搜索|搜尋)店[铺鋪]|(?:备注|備註).{0,12}(优惠|優惠)");
-    private static final Pattern GROUP=Pattern.compile("汉化组|漢化組|翻译组|翻譯組|本组自行|本組自行");
-    private static final Pattern NOTICE=Pattern.compile("声明|聲明|外流|联系我们|聯絡我們|发布|發佈|严禁转载|禁止转载");
-    private static final Pattern HIRING=Pattern.compile("招募.{0,15}(翻译|翻譯|嵌字|校对|汉化|漢化)");
-
     private record Input(int number,String jpeg,String text) {}
     private static String raw(JsonNode detail) {
         var text=new StringJoiner("\n");
@@ -74,6 +67,19 @@ class ComicPageRoles {
             role.put("works",match==null?0:match.works.size()).put("dino",match==null?0:match.confirmed.size())
                     .put("template",match!=null && match.template());
             roles.put(n,role);
+        }
+        for(int n:selected) {
+            var role=roles.get(n);
+            role.put("edge",n==1 || n==entries.size());
+            role.put("storyHint",ComicPagePolicy.storyHint(details.detail(gid,run,n)));
+        }
+        // Only consecutive physical pages count. FAST samples can be far apart.
+        for(int n:selected) {
+            var role=roles.get(n);
+            for(int delta:new int[]{-1,1}) {
+                var near=roles.get(n+delta);
+                if(near!=null) role.put(delta<0?"prevStory":"nextStory",near.path("storyHint").asBoolean());
+            }
         }
         var cap=caps.path("pageStream");
         if(!cap.path("available").asBoolean() || cap.path("version").asText().isBlank()) return roles;
@@ -145,51 +151,7 @@ class ComicPageRoles {
     }
 
     static void decide(ObjectNode page,ObjectNode role,boolean clipExcluded) {
-        boolean baseline=page.path("nonStory").asBoolean();
-        String text=Normalizer.normalize(raw(page),Normalizer.Form.NFKC).replaceAll("(?U)\\s+","");
-        boolean notice=GROUP.matcher(text).find() && NOTICE.matcher(text).find();
-        boolean ad=SHOP.matcher(text).find() || HIRING.matcher(text).find();
-        boolean dialogue=false;
-        for(var b:page.path("blocks")) {
-            if(!b.path("accepted").asBoolean() || b.path("text").asText("").isBlank()) continue;
-            String line=b.path("text").asText("").replaceAll("(?U)\\s+","");
-            if(b.path("manual").asBoolean() || (("bubble".equals(b.path("kind").asText())
-                    || !b.path("bubbleId").asText("").isBlank()) && !SHOP.matcher(line).find()
-                    && !HIRING.matcher(line).find() && !GROUP.matcher(line).find() && !NOTICE.matcher(line).find()))
-                dialogue=true;
-        }
-        boolean manual=page.path("manualInclude").asBoolean() || page.path("manualExclude").asBoolean();
-        // CoSMo and recurrence are advisory only. Never veto a dialogue page from CLIP alone.
-        boolean excluded=manual?page.path("manualExclude").asBoolean():!dialogue && (baseline || ad || notice);
-        if(excluded) {
-            if(manual || ad || notice) page.put("excludeReason",manual?"人工排除":ad?"店铺或招募信息":"汉化发布声明");
-        } else page.remove("excludeReason");
-        page.put("nonStory",excluded);
-        String label=role.path("cosmo").path("label").asText("");
-        boolean disagrees=switch(label) {
-            case "story","textstory","first-page" -> baseline;
-            case "advertisement","credits","back_cover","cover" -> !baseline;
-            default -> false;
-        };
-        boolean mixed=dialogue && (notice || ad || baseline);
-        if(mixed && !manual) {
-            int filtered=page.path("filteredBlocks").asInt();
-            for(var b:page.path("blocks")) {
-                if(!b.path("accepted").asBoolean() || b.path("manual").asBoolean()) continue;
-                String s=b.path("text").asText("").replaceAll("(?U)\\s+","");
-                if(SHOP.matcher(s).find() || HIRING.matcher(s).find()
-                        || (notice && (GROUP.matcher(s).find() || NOTICE.matcher(s).find()))) {
-                    ((ObjectNode)b).put("accepted",false).put("filterReason","宣传或发布声明");
-                    filtered++;
-                }
-            }
-            page.put("filteredBlocks",filtered);
-        }
-        role.put("clipExcluded",clipExcluded).put("baseline",baseline).put("excluded",excluded).put("manual",manual)
-                .put("disagrees",disagrees).put("mixed",mixed)
-                .put("review",!manual && (mixed || disagrees || role.path("template").asBoolean() || baseline!=excluded))
-                .put("signal",ad?"店铺或招募":notice?"汉化声明":role.path("template").asBoolean()?"跨作品重复":clipExcluded?"CLIP 非正文":"");
-        page.set("v4",role);
+        ComicPagePolicy.decide(page,role,clipExcluded);
     }
 
     void save(long gid,String run,int n,ObjectNode page,String dialogue,String scene) {

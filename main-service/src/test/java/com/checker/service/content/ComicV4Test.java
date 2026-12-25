@@ -45,6 +45,9 @@ class ComicV4Test {
             var r=json.createObjectNode();
             r.putObject("cosmo").put("label","story");
             ComicPageRoles.decide(item,r,false);
+            assertFalse(item.get("nonStory").asBoolean());
+            r.put("visual",r.path("cue").asText()).put("narrative","absent");
+            ComicPageRoles.decide(item,r,false);
             assertTrue(item.get("nonStory").asBoolean());
             item.put("manualInclude",true);
             ComicPageRoles.decide(item,r,false);
@@ -54,6 +57,79 @@ class ComicV4Test {
         ComicPageRoles.decide(ordinary,role,false);
         assertFalse(ordinary.get("nonStory").asBoolean());
         assertTrue(role.path("disagrees").asBoolean());
+    }
+
+    @Test void visualDisagreementOrMissingEvidenceCannotDiscardPages() {
+        for(String state:List.of("present","uncertain","")) {
+            var p=page("淘宝搜索店铺");
+            new ComicPurity().apply(p,true);
+            var role=json.createObjectNode().put("visual","advertisement").put("narrative",state);
+            ComicPageRoles.decide(p,role,true);
+            assertFalse(p.path("nonStory").asBoolean());
+            assertTrue(role.path("review").asBoolean());
+        }
+        for(String flag:List.of("degraded","truncated","manualInclude")) {
+            var p=page("招募翻译").put(flag,true);
+            var role=json.createObjectNode().put("visual","recruitment").put("narrative","absent");
+            ComicPageRoles.decide(p,role,false);
+            assertFalse(p.path("nonStory").asBoolean());
+        }
+        var opening=page("我的名字叫小光","我是候补生");
+        var role=json.createObjectNode().put("visual","advertisement").put("narrative","absent");
+        role.putObject("cosmo").put("label","advertisement").put("confidence",.98);
+        new ComicPurity().apply(opening,true);
+        ComicPageRoles.decide(opening,role,true);
+        assertFalse(opening.path("nonStory").asBoolean());
+        assertTrue(ComicPages.dialogue(opening).contains("小光"));
+    }
+
+    @Test void silentNarrationAndContinuityProtectStory() {
+        for(String kind:List.of("panels","neighbors","narration","manual","silent")) {
+            var p=page("淘宝搜索店铺");
+            var r=json.createObjectNode().put("visual","advertisement").put("narrative","absent");
+            switch(kind) {
+                case "panels" -> { for(int i=0;i<2;i++) p.withArray("regions").addObject().put("kind","panel"); }
+                case "neighbors" -> r.put("prevStory",true).put("nextStory",true);
+                case "narration","manual" -> p.withArray("blocks").addObject().put("accepted",true).put("kind",kind)
+                        .put("manual",kind.equals("manual")).put("text","那一天我们离开了车站");
+                case "silent" -> r.put("visual","silent");
+            }
+            new ComicPurity().apply(p,true);
+            ComicPageRoles.decide(p,r,true);
+            assertFalse(p.path("nonStory").asBoolean(),kind);
+            assertFalse(ComicPages.dialogue(p).contains("淘宝"));
+        }
+    }
+
+    @Test void separateSupplementsFromAdsAndPreserveMetadata() {
+        Map.of("后记 感谢阅读","afterword","翻译：甲 嵌字：乙","credits","本组自行发布外流资源","notice",
+                "人物介绍 小光","characters","测试群 翻譯 N2以上","recruitment","淘宝搜索店铺","advertisement")
+                .forEach((text,kind)->{
+                    var p=page(text);
+                    var r=json.createObjectNode().put("visual",kind).put("narrative","absent");
+                    assertTrue(ComicPagePolicy.needsReview(p,r));
+                    ComicPageRoles.decide(p,r,false);
+                    assertEquals(kind,r.path("category").asText());
+                    if(Set.of("recruitment","advertisement").contains(kind)) assertEquals("exclude",r.path("action").asText());
+                    else {
+                        assertEquals(text,r.path("metadataText").asText());
+                        assertEquals(kind.equals("characters")?"keep":"supplement",r.path("action").asText());
+                    }
+                });
+    }
+
+    @Test void protectPlainDiaryAndFilterOnlyTheShopBlock() {
+        var purity=new ComicPurity();
+        var p=page("今天终于回家了。","淘宝搜索店铺");
+        ((ObjectNode)p.at("/blocks/0")).putArray("box").add(.2).add(.02).add(.6).add(.10);
+        for(int n=1;n<=3;n++) purity.scan(p.put("pageNumber",n));
+        purity.apply(p,true,true);
+        var r=json.createObjectNode().put("visual","advertisement").put("narrative","absent");
+        ComicPageRoles.decide(p,r,true);
+        assertEquals("mixed",r.get("category").asText());
+        assertFalse(p.path("nonStory").asBoolean());
+        assertTrue(ComicPages.dialogue(p).contains("回家"));
+        assertFalse(ComicPages.dialogue(p).contains("淘宝"));
     }
 
     @Test void rejectInvalidShadowBatch() {

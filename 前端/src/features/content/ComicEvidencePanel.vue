@@ -8,9 +8,9 @@
     <div>原页证据 {{ quality.covered }} / {{ quality.selected }} 页，整本 {{ quality.totalPages }} 页 ·
       {{ quality.events }} 件事件 · {{ quality.blocks }} 个文字区域，存疑 {{ quality.uncertain }}，过滤 {{ quality.ignored }}，人工修订 {{ quality.manual }}</div>
     <details v-if="quality.purity">
-      <summary>内容净化 · 排除 {{ quality.purity.excludedPages.length }} 页，过滤 {{ quality.purity.filteredBlocks }} 个文字区域</summary>
+      <summary>内容净化 · 未纳入剧情 {{ quality.purity.excludedPages.length }} 页，过滤 {{ quality.purity.filteredBlocks }} 个文字区域</summary>
       <div>定位二维码 {{ quality.purity.qrBoxes }} 个 · 移除生成内容 {{ quality.purity.filteredItems }} 项 · 质量重写 {{ quality.purity.qualityRetries }} 次</div>
-      <div v-if="quality.purity.excludedPages.length">整页排除
+      <div v-if="quality.purity.excludedPages.length">未纳入剧情
         <el-button v-for="n in quality.purity.excludedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
       </div>
       <div v-if="quality.purity.filteredPages.length">含过滤区域
@@ -42,14 +42,24 @@
   <ComicProfilePanel v-if="chapters.length && Number(book.algorithm_version)>=3 && ['FAILED','REVIEW'].includes(book.status)"
                      :book="book" @locate="select" />
   <el-collapse v-if="chapters.length || history.length || roles.length" class="records">
-    <el-collapse-item v-if="roles.length" :title="'V4 页面分类对照 · '+roles.length+' 页，待核对 '+roles.filter(r=>r.review).length+' 页'">
-      <p>CoSMo 仅提供对照。点击页码核对原图和文字，修改页面用途后可重新分析。</p>
+    <el-collapse-item v-if="roles.length" :title="'V4 页面用途与剧情证据 · '+roles.length+' 页，待核对 '+roles.filter(r=>r.review).length+' 页'">
+      <p>CoSMo 仅供参考。附页单存保留原文，不进入剧情。点击页码可核对原图、文字及调整用途。</p>
       <el-checkbox v-model="onlyReview">只看待核对页</el-checkbox>
       <el-table :data="onlyReview?roles.filter(r=>r.review):roles" max-height="360" size="small" row-key="n">
         <el-table-column label="页码" width="68"><template #default="{row}">
           <el-button link type="primary" @click="select(row.n)">{{ row.n }}</el-button>
         </template></el-table-column>
-        <el-table-column label="原判断" width="78"><template #default="{row}">{{ row.baseline?'排除':'保留' }}</template></el-table-column>
+        <el-table-column label="页面用途" min-width="100"><template #default="{row}">{{ categories[row.category] || '旧版记录' }}</template></el-table-column>
+        <el-table-column label="V4 处理" min-width="126"><template #default="{row}">
+          {{ actionLabel(row) }}{{ row.review?' · 待核对':'' }}
+        </template></el-table-column>
+        <el-table-column label="原因" min-width="185"><template #default="{row}">
+          {{ row.signal || '—' }}{{ row.continuous?' · 邻页连续':'' }}
+        </template></el-table-column>
+        <el-table-column label="视觉复核" min-width="136"><template #default="{row}">
+          {{ row.reviewUnavailable?'不可用':categories[row.visual] || '—' }}
+          {{ row.narrative?(' · '+({present:'有剧情',absent:'无剧情',uncertain:'存疑'}[row.narrative] || '存疑')):'' }}
+        </template></el-table-column>
         <el-table-column label="CoSMo 对照" min-width="130"><template #default="{row}">
           <span :class="{conflict:row.disagrees}">{{ row.cosmo ? categories[row.cosmo.label]+' '+Math.round(row.cosmo.confidence*100)+'%' : '不可用' }}</span>
         </template></el-table-column>
@@ -57,10 +67,6 @@
           {{ row.device==='cuda'?'GPU':row.device==='cpu'?'CPU':'—' }}{{ row.fallback?' 回退':row.cached?' 缓存':'' }}
         </template></el-table-column>
         <el-table-column label="相似作品 / DINO 确认" min-width="145"><template #default="{row}">{{ row.works }} / {{ row.dino }}</template></el-table-column>
-        <el-table-column label="依据" min-width="116"><template #default="{row}">{{ row.signal || '—' }}{{ row.mixed?' · 有对白':'' }}</template></el-table-column>
-        <el-table-column label="V4 处理" min-width="105"><template #default="{row}">
-          {{ row.manual?'人工':'' }}{{ row.excluded?'排除':'保留' }}{{ row.review?' · 待核对':'' }}
-        </template></el-table-column>
       </el-table>
     </el-collapse-item>
     <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
@@ -106,7 +112,16 @@
         <small v-if="detail.backend">{{ detail.backend.toUpperCase() }} · {{ detail.pipeline }}</small>
         <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
       </div>
-      <el-alert v-if="detail.nonStory" :title="(detail.excludeReason || '该页被归类为非正文')+'，未纳入剧情。'" :closable="false" />
+      <div v-if="detail.v4?.category" class="bar">
+        <strong>{{ categories[detail.v4.category] }}</strong>
+        <span>{{ actionLabel(roles.find(r=>r.n===current) || detail.v4) }} · {{ detail.v4.signal }}</span>
+        <span v-if="detail.v4.cue">规则线索 · {{ categories[detail.v4.cue] }}</span>
+      </div>
+      <details v-if="detail.v4?.metadataText">
+        <summary>附页或角色资料摘录</summary>
+        <p style="white-space:pre-wrap">{{ detail.v4.metadataText }}</p>
+      </details>
+      <el-alert v-if="detail.nonStory && !detail.v4?.category" :title="(detail.excludeReason || '该页被归类为非正文')+'，未纳入剧情。'" :closable="false" />
       <div class="bar" v-if="detail.v4">
         <strong>页面用途</strong>
         <el-radio-group v-model="override" :disabled="!editable" size="small">
@@ -179,7 +194,14 @@ const root='/comic-content/'+props.book.gid
 const run=root+'/runs/'+props.book.run_id
 const pages=ref([]), history=ref([]), chapters=ref([]), detail=ref(null), current=ref(null)
 const roles=ref([]), onlyReview=ref(false), override=ref('0')
-const categories={story:'正文',textstory:'文字故事','first-page':'故事首页',advertisement:'广告',credits:'制作信息',cover:'封面',back_cover:'封底',art:'插画',text:'文字页'}
+const categories={mixed:'正文含宣传',silent:'无对白剧情',afterword:'作者后记',characters:'角色介绍',notice:'汉化声明',recruitment:'招募',unknown:'用途存疑',story:'正文',textstory:'文字故事','first-page':'故事首页',advertisement:'广告',credits:'制作信息',cover:'封面',back_cover:'封底',art:'插画',text:'文字页'}
+function actionLabel(row){
+  if(row.manual) return row.excluded?'人工排除':'人工保留'
+  if(row.action==='supplement') return '附页单存'
+  if(row.excluded) return '自动排除'
+  if(row.included===false || row.included===0) return '保留 · 缺证据'
+  return row.action==='clean'?'局部净化':'保留'
+}
 const manualValue=d=>d?.manualExclude?'-1':d?.manualInclude?'1':'0'
 const restored=ref({}), includePage=ref(false)
 const edits=ref({}), saving=ref(false), loading=ref(false), focus=ref(''), viewer=ref(null), url=ref('')
@@ -241,7 +263,7 @@ async function correct(){
 }
 onMounted(async()=>{
   const {data}=await api.get(run)
-  roles.value=(data.roles||[]).map(r=>({n:r.page_no,...parse(r.assessment)}))
+  roles.value=(data.roles||[]).map(r=>({n:r.page_no,included:r.included,...parse(r.assessment)}))
   pages.value=data.pages
   history.value=data.history
   chapters.value=data.chapters.map(c=>({...c,pages:parse(c.pages),story:parse(c.story)}))

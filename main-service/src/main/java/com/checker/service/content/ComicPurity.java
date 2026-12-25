@@ -57,6 +57,10 @@ final class ComicPurity {
     }
 
     void apply(ObjectNode page, boolean excluded) {
+        apply(page,excluded,false);
+    }
+
+    void apply(ObjectNode page, boolean excluded, boolean v4) {
         int count=0, promotional=0, hints=0, remaining=0;
         boolean manual=page.path("manualInclude").asBoolean();
         boolean qr=!page.path("qrBoxes").isEmpty();
@@ -77,7 +81,7 @@ final class ComicPurity {
             if(ADDRESS.matcher(s).find()) reason="网址或联系方式";
             else if(promotional(s) || (outside(b) && (hints>=2 || qr) && CREDIT.matcher(s).find()))
                 reason="宣传、招募或店铺";
-            else if(key!=null && occurrences.getOrDefault(key,Set.of()).size()>=3)
+            else if(key!=null && occurrences.getOrDefault(key,Set.of()).size()>=3 && !(v4 && ComicPagePolicy.prose(s)))
                 reason="跨页固定边缘文字";
             if(reason!=null) {
                 count++;
