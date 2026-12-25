@@ -133,7 +133,9 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
-            stats.v43=v4 && "v4.3".equals(caps.path("narrativeVersion").asText());
+            stats.v44=v4 && "v4.4".equals(caps.path("narrativeVersion").asText())
+                    && "claims-1".equals(caps.path("claimVersion").asText());
+            stats.v43=stats.v44 || v4 && "v4.3".equals(caps.path("narrativeVersion").asText());
             if(!vision && !ocr && !worker) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
@@ -164,6 +166,7 @@ public class ComicAnalysis implements ComicContentActivity {
                                 var qr=page(gid,n,"qr",img,lang,dir,caps,"qr-v1",null,null,times,failures,pulse);
                                 if(qr.has("qrBoxes")) detail.set("qrBoxes",qr.get("qrBoxes"));
                             }
+                            if(v4) details.restore(gid,n,detail,img);
                             purity.scan(detail);
                             details.save(gid,runId,n,detail,"");
                             prepared.add(n);
@@ -298,6 +301,7 @@ public class ComicAnalysis implements ComicContentActivity {
             boolean review=failure instanceof IllegalArgumentException ||
                     (failure instanceof RestClientResponseException r && r.getStatusCode().value()==422);
             String reason=ComicProgress.reason(failure);
+            if("未获得可核实的原页引用".equals(failure.getMessage())) error=failure.getMessage();
             log.warn("漫画分析 gid={} run={} cause={} step={}",gid,runId,reason,error);
             db.update("UPDATE eh_comic_content SET status=?,last_error=?,duration_ms=? WHERE gid=? AND run_id=?",
                     review?"REVIEW":"FAILED",error+"（"+reason+"）",System.currentTimeMillis()-start,gid,runId);

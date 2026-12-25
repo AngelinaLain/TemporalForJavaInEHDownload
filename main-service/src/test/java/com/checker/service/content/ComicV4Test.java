@@ -170,6 +170,76 @@ class ComicV4Test {
         assertTrue(grade.get("finalFallback").asBoolean());
     }
 
+    @Test void templateRequiresCorroborationAndHonorsManualChoice() {
+        var role=json.createObjectNode().put("template",true).put("works",22)
+                .put("visual","mixed").put("narrative","present");
+        role.putObject("cosmo").put("label","advertisement").put("confidence",.92);
+        var ad=page("招募翻译","时间充裕");
+        ((ObjectNode)ad.at("/blocks/1")).put("bubbleId","r1");
+        ComicPageRoles.decide(ad,role,false);
+        assertTrue(ad.path("nonStory").asBoolean());
+        assertEquals("recruitment",role.path("category").asText());
+        var story=page("我们去车站吧！");
+        ComicPageRoles.decide(story,role.deepCopy(),true);
+        assertFalse(story.path("nonStory").asBoolean());
+        ad.put("manualInclude",true);
+        ComicPageRoles.decide(ad,role,false);
+        assertFalse(ad.path("nonStory").asBoolean());
+        var notice=page("本组自行发布外流资源","请联系我们");
+        var r=json.createObjectNode().put("prevStory",true).put("nextStory",true)
+                .put("visual","notice").put("narrative","absent");
+        ComicPageRoles.decide(notice,r,false);
+        assertEquals("supplement",r.path("action").asText());
+        assertTrue(notice.path("nonStory").asBoolean());
+    }
+
+    @Test void ledgerScopesPeopleAndVerifiesQuotesBeforeIndexing() {
+        var ai=mock(ComicEvidence.class);
+        when(ai.checkClaims(anyList())).thenAnswer(inv->{
+            JsonNode items=json.valueToTree(inv.getArgument(0,Object.class));
+            var reply=json.createObjectNode().put("version","claims-1").put("modelVersion","test");
+            for(var item:items) {
+                var check=reply.withArray("checks").addObject().put("verdict","supported");
+                check.put("id",item.get("id").asInt()).put("page",item.get("page").asInt());
+                check.put("quote",item.path("claim").asText().contains("游泳")?"不在原文中":"车站");
+            }
+            return reply;
+        });
+        var pages=List.of(new ComicEvidence.Part(List.of(1),"原文 对白：我叫小林。\n旁白：小林去车站。"),
+                new ComicEvidence.Part(List.of(8),"原文 对白：小林同学，到车站了。"),
+                new ComicEvidence.Part(List.of(13),"原文 框外参考：短篇二\n对白：我叫小林。\n旁白：车站"));
+        var ledger=new ComicLedger(json,ai,pages,"test",()->{});
+        var doc=new ComicFeatures(json,json.createObjectNode());
+        for(var part:pages) {
+            int n=part.pages().get(0);
+            var chapter=new ComicV3Test().window(n);
+            chapter.withArray("characters").add("小林").add("角色A");
+            chapter.withArray("facets").addObject().put("page",n).put("kind","theme").put("value","招聘翻译和嵌字");
+            ((ObjectNode)chapter.at("/events/0")).put("action","小林去车站");
+            chapter.withArray("events").addObject().put("page",n).put("action","小林在游泳");
+            if(n==13) chapter.withArray("storyStarts").addObject().put("cue","短篇二").put("page",13);
+            var segment=ledger.chapter(chapter,List.of(part));
+            assertTrue(segment.text().contains("小林去车站"));
+            assertFalse(segment.text().contains("游泳"));
+            assertEquals(1,chapter.path("events").size());
+            doc.chapter(n,part.pages(),chapter);
+        }
+        var story=json.createObjectNode().put("summary","小林去车站。").put("detailedSummary","小林去车站。招聘翻译和嵌字。");
+        ledger.finish(story);
+        assertEquals(2,story.path("identities").size());
+        assertEquals("[1,8]",story.at("/identities/0/evidencePages").toString());
+        assertEquals(3,story.path("timeline").size());
+        assertEquals("[1,8,13]",story.path("evidencePages").toString());
+        assertFalse(story.path("detailedSummary").asText().contains("招聘"));
+        var output=doc.finish(json.createArrayNode().add("图源君"),null);
+        assertFalse(output.path("featureTexts").toString().contains("招聘"));
+        assertFalse(output.path("featureTexts").toString().contains("角色A"));
+        assertFalse(output.path("featureTexts").toString().contains("游泳"));
+        var report=json.createObjectNode();
+        ledger.report(report);
+        assertTrue(report.at("/claims/uncertain").asInt()>=3);
+    }
+
     @Test void rejectInvalidShadowBatch() {
         var result=json.createObjectNode().put("version","test").put("mode","shadow");
         var p=result.putArray("results").addObject().put("number",1).put("label","story").put("confidence",1);
@@ -268,5 +338,23 @@ class ComicV4Test {
         assertTrue(details.prepare(gid,1,page("车站"),false,"rtl").path("manualExclude").asBoolean());
         assertEquals(4,db.queryForObject("SELECT algorithm_version FROM eh_comic_content WHERE gid=?",Integer.class,gid));
         assertEquals(6,roles.parts(gid,run).size());
+        var changed=page("新文字").put("evidenceKey","d".repeat(64));
+        byte[] jpeg={2,3,4};
+        var legacy=java.security.MessageDigest.getInstance("SHA-256");
+        legacy.update(jpeg);
+        String legacyKey=HexFormat.of().formatHex(legacy.digest("jpeg2200-v1|zh|auto|old|mixed/STANDARD"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        db.update("UPDATE eh_comic_page_layout SET detail=JSON_SET(detail,'$.modelVersion','old'),evidence_key=? WHERE run_id=? AND page_no=1",legacyKey,run);
+        db.update("UPDATE eh_comic_correction SET evidence_key=? WHERE gid=? AND page_no=1",legacyKey,gid);
+        details.restore(gid,1,changed,jpeg);
+        assertTrue(changed.path("manualExclude").asBoolean(),"legacy exclusion survives a change of OCR mode");
+        String identity=changed.path("pageKey").asText();
+        db.update("INSERT INTO eh_comic_correction VALUES(?,1,?,'@includePage','0')",gid,identity);
+        details.restore(gid,1,changed,jpeg);
+        assertFalse(changed.path("manualExclude").asBoolean(),"explicit reset must override older decisions");
+        db.update("UPDATE eh_comic_correction SET corrected='-1' WHERE gid=? AND evidence_key=?",gid,identity);
+        var replacement=page("另一页");
+        details.restore(gid,1,replacement,new byte[]{4,5});
+        assertFalse(replacement.path("manualExclude").asBoolean());
     }
 }

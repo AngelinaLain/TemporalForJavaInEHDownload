@@ -18,16 +18,27 @@ final class ComicFeatures {
     private final Map<String,String> texts=new LinkedHashMap<>();
     private final ObjectMapper json;
     private final ObjectNode document;
+    private final boolean strict;
 
     ComicFeatures(ObjectMapper json,JsonNode story) {
         this.json=json;
         document=json.createObjectNode();
+        strict=story.has("factChecks");
+        for(String field:List.of("identities","timeline","factChecks","narrativeVersion"))
+            if(story.has(field)) document.set(field,story.get(field));
         for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",
                 "uncertain","themes"))
             if(story.hasNonNull(field)) document.set(field,story.get(field));
         document.putArray("chapters");
-        put("plot",join(story,"detailedSummary","plot","background","mainConflict"));
+        if(strict) {
+            var verified=new LinkedHashSet<String>();
+            for(var entry:story.path("factChecks"))
+                if(Set.of("statement","event").contains(entry.path("kind").asText())
+                        && "supported".equals(entry.path("verdict").asText()))
+                    verified.add(entry.path("claim").asText());
+            put("plot",String.join("\n",verified));
+        } else put("plot",join(story,"detailedSummary","plot","background","mainConflict"));
     }
 
     static String clean(String value) {
@@ -44,6 +55,7 @@ final class ComicFeatures {
     }
 
     private void put(String key,String text) {
+        text=ComicPurity.narrativeText(text);
         if(text.isBlank()) return;
         int offset=0,chunk=1;
         while(offset<text.length()) {
@@ -55,8 +67,9 @@ final class ComicFeatures {
     }
 
     private void add(Signal signal,int page) {
-        if(ComicPurity.promotional(signal.value) || ComicPurity.promotional(signal.source)
-                || ComicPurity.promotional(signal.target)) return;
+        if(ComicPurity.supplemental(signal.value) || ComicPurity.supplemental(signal.source)
+                || ComicPurity.supplemental(signal.target) || ComicPurity.placeholder(signal.value)
+                || ComicPurity.placeholder(signal.source) || ComicPurity.placeholder(signal.target)) return;
         signals.computeIfAbsent(signal,k->new TreeSet<>()).add(page);
     }
 
@@ -67,7 +80,8 @@ final class ComicFeatures {
         for(var start:chapter.path("storyStarts")) starts.add(start.path("page").asInt());
         for(String key:List.of("fallback","fallbackReason","storyStarts","summary","events","evidencePages","uncertain","characters","relationships"))
             if(chapter.hasNonNull(key)) c.set(key,chapter.get(key));
-        var input=new StringJoiner("\n").add(chapter.path("summary").asText());
+        var input=new StringJoiner("\n");
+        if(!strict && !chapter.has("factChecks")) input.add(chapter.path("summary").asText());
         for(var event:chapter.path("events")) input.add(event.path("action").asText());
         put("chapter-"+number,input.toString());
         for(var f:chapter.path("facets")) {
@@ -100,7 +114,7 @@ final class ComicFeatures {
         groups.forEach((kind,values)->put(kind,String.join("、",values)));
         if(tags.isArray()) {
             var names=new TreeSet<String>();
-            for(var tag:tags) if(tag.isTextual() && !tag.asText().isBlank() && !ComicPurity.promotional(tag.asText())) names.add(clean(tag.asText()));
+            for(var tag:tags) if(tag.isTextual() && !tag.asText().isBlank() && !ComicPurity.supplemental(tag.asText())) names.add(clean(tag.asText()));
             document.set("tags",json.valueToTree(names));
             put("tags",String.join("、",names));
         }

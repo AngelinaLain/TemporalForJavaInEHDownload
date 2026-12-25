@@ -27,6 +27,26 @@ final class ComicPurity {
         return Normalizer.normalize(value,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replaceAll("(?U)\\s+","");
     }
 
+    private static final Pattern EXTRA=Pattern.compile(
+            "(?:招[聘募收]|募集).{0,18}(?:翻[译譯]|校[对對]|嵌字|[汉漢]化|[画畫][师師]|美工)"
+            +"|(?:翻[译譯]|嵌字|[汉漢]化|校[对對]).{0,10}(?:招募|招聘|职位|職位|有償|有偿)"
+            +"|[图圖]源|[测測][试試]群|淘[宝寶]搜|[汉漢]化[组組]|[画畫][师師]大大"
+            +"|^(?:翻[译譯]|嵌字|校[对對]|修[图圖])[:：]|^(?:后记|後記|あとがき)$");
+    static boolean supplemental(String value) {
+        return promotional(value) || EXTRA.matcher(normalize(value)).find();
+    }
+
+    static String narrativeText(String value) {
+        var clean=new StringBuilder();
+        for(String sentence:value.split("(?<=[。！？!?\\n])"))
+            if(!supplemental(sentence)) clean.append(sentence);
+        return clean.toString().strip();
+    }
+
+    static boolean placeholder(String name) {
+        return name.matches("(?iu).*(?:角色|人物|主角|男性|女性|男子|女子|男人|女人|character|person)[\\s_-]*[a-z0-9甲乙丙丁](?![a-z]).*");
+    }
+
     static boolean promotional(String value) {
         String s=normalize(value);
         return ADDRESS.matcher(s).find() || PROMO.matcher(s).find() || LABEL.matcher(s).matches();

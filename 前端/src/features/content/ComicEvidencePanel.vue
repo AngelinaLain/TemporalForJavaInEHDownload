@@ -7,6 +7,11 @@
     </div>
     <div>原页证据 {{ quality.covered }} / {{ quality.selected }} 页，整本 {{ quality.totalPages }} 页 ·
       {{ quality.events }} 件事件 · {{ quality.blocks }} 个文字区域，存疑 {{ quality.uncertain }}，过滤 {{ quality.ignored }}，人工修订 {{ quality.manual }}</div>
+    <div v-if="quality.claims" class="bar">
+      <b>事实核验 {{ quality.qualityVersion }}</b>
+      <span>有依据 {{ quality.claims.supported }} · 存疑 {{ quality.claims.uncertain }} · 冲突 {{ quality.claims.contradicted }} · 隔离 {{ quality.claims.suppressed }}</span>
+      <span v-if="quality.claims.unavailable">其中核验不可用 {{ quality.claims.unavailable }}</span>
+    </div>
     <el-alert v-if="quality.finalFallback" type="warning" :closable="false"
       :title="'整本生成未通过校验（'+quality.fallbackReason+'），已用分段证据整理待核草稿，可能包含剧透。'"/>
     <div class="bar" v-if="quality.failedPages?.length">部分取证失败
@@ -71,7 +76,7 @@
           {{ actionLabel(row) }}{{ row.review?' · 待核对':'' }}
         </template></el-table-column>
         <el-table-column label="原因" min-width="185"><template #default="{row}">
-          {{ row.signal || '—' }}{{ row.continuous?' · 邻页连续':'' }}
+          {{ row.isolation || row.signal || '—' }}{{ row.continuous?' · 邻页连续':'' }}
         </template></el-table-column>
         <el-table-column label="视觉复核" min-width="136"><template #default="{row}">
           {{ row.reviewUnavailable?'不可用':categories[row.visual] || '—' }}
@@ -129,7 +134,10 @@
         <small v-if="detail.backend">{{ detail.backend.toUpperCase() }} · {{ detail.pipeline }}</small>
         <small>{{ detail.direction==='rtl'?'从右向左':'从左向右' }} · {{ detail.elapsedMs }} ms {{ detail.degraded?' · 降级识别':'' }}</small>
       </div>
+      <el-alert v-if="detail.unmatchedEdit" type="warning" title="部分历史文字修订无法匹配当前文字位置，请核对原页。" :closable="false"/>
       <div v-if="detail.v4?.category" class="bar">
+        <small v-if="detail.pageDecisionRestored && detail.v4.manual">已沿用原图的人工选择</small>
+        <small v-if="detail.v4.isolation">{{ detail.v4.isolation }}</small>
         <strong>{{ categories[detail.v4.category] }}</strong>
         <span>{{ actionLabel(roles.find(r=>r.n===current) || detail.v4) }} · {{ detail.v4.signal }}</span>
         <span v-if="detail.v4.cue">规则线索 · {{ categories[detail.v4.cue] }}</span>

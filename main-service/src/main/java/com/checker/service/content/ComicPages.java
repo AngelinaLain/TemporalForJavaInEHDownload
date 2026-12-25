@@ -51,6 +51,66 @@ public class ComicPages {
         return page;
     }
 
+    private static String digest(byte[] image,String suffix) {
+        try {
+            var hash=java.security.MessageDigest.getInstance("SHA-256");
+            hash.update(image);
+            return HexFormat.of().formatHex(hash.digest(suffix.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch(java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private static String anchor(JsonNode b) {
+        if(b.path("box").size()!=4) return "";
+        String value=b.path("original").asText(b.path("text").asText(""));
+        return "@b"+digest(new byte[0],b.get("box")+"\n"+value).substring(0,36);
+    }
+
+    // Use the actual image, not the model, analysis mode, page number alone or a fuzzy hash.
+    void restore(long gid,int n,ObjectNode page,byte[] jpeg) {
+        String identity=digest(jpeg,"|page-use-v1");
+        page.put("pageKey",identity);
+        var saved=new HashMap<String,String>();
+        db.queryForList("SELECT block_id,corrected FROM eh_comic_correction WHERE gid=? AND page_no=? AND evidence_key=?",
+                gid,n,identity).forEach(row->saved.put((String)row.get("block_id"),(String)row.get("corrected")));
+        // Recover old corrections only when the exact legacy cache digest can be reproduced.
+        var legacy=db.queryForList("""
+                SELECT c.block_id,c.corrected,c.evidence_key,r.mode,r.options->>'$.lang' AS lang,
+                  r.options->>'$.direction' AS dir,r.options->>'$.orientation' AS orientation,
+                  l.detail->>'$.modelVersion' AS version,l.detail
+                FROM eh_comic_correction c JOIN eh_comic_page_layout l
+                ON l.gid=c.gid AND l.page_no=c.page_no AND l.evidence_key=c.evidence_key
+                JOIN eh_comic_analysis_run r ON r.gid=l.gid AND r.run_id=l.run_id
+                WHERE c.gid=? AND c.page_no=? AND c.evidence_key<>? ORDER BY r.created_at DESC
+                """,gid,n,identity);
+        for(var row:legacy) {
+            String id=row.get("block_id").toString();
+            String suffix="jpeg2200-v1|"+row.get("lang")+"|"+row.get("dir")+"|"+row.get("version")+"|"
+                    +row.get("orientation")+"/"+row.get("mode");
+            if(!digest(jpeg,suffix).equals(row.get("evidence_key"))) continue;
+            String value=(String)row.get("corrected");
+            if(ComicPurity.PAGE_OVERRIDE.equals(id)) saved.putIfAbsent(id,value);
+            else try {
+                for(var b:json.readTree(row.get("detail").toString()).path("blocks"))
+                    if(id.equals(b.path("id").asText()) && !anchor(b).isEmpty()) saved.putIfAbsent(anchor(b),value);
+            } catch(java.io.IOException ignored) { page.put("unmatchedEdit",true); }
+        }
+        String decision=saved.remove(ComicPurity.PAGE_OVERRIDE);
+        if(decision!=null) {
+            page.remove(List.of("manualInclude","manualExclude"));
+            if("1".equals(decision)) page.put("manualInclude",true);
+            if("-1".equals(decision)) page.put("manualExclude",true);
+            page.put("pageDecisionRestored",true);
+        }
+        for(var b:page.path("blocks")) {
+            String value=saved.remove(anchor(b));
+            if(value!=null && b instanceof ObjectNode line) {
+                if(!line.has("original")) line.put("original",line.path("text").asText());
+                line.put("text",value).put("manual",true).put("accepted",!value.isBlank()).put("review",false);
+            }
+        }
+        if(!saved.isEmpty()) page.put("unmatchedEdit",true);
+    }
+
     static String dialogue(JsonNode page) {
         if(page.has("ocrLayers")) return ComicOcrLayers.lines(page);
         var lines=new ArrayList<String>();
@@ -131,6 +191,15 @@ public class ComicPages {
                 INSERT INTO eh_comic_correction(gid,page_no,evidence_key,block_id,corrected) VALUES(?,?,?,?,?)
                 ON DUPLICATE KEY UPDATE corrected=VALUES(corrected)
                 """,gid,request.page(),key,id,text.strip());
+            String pageKey=page.path("pageKey").asText("");
+            if(!pageKey.isEmpty()) {
+                String stable=ComicPurity.PAGE_OVERRIDE.equals(id)?id:"";
+                for(var b:page.path("blocks")) if(id.equals(b.path("id").asText())) stable=anchor(b);
+                if(!stable.isEmpty()) db.update("""
+                        INSERT INTO eh_comic_correction(gid,page_no,evidence_key,block_id,corrected) VALUES(?,?,?,?,?)
+                        ON DUPLICATE KEY UPDATE corrected=VALUES(corrected)
+                        """,gid,request.page(),pageKey,stable,text.strip());
+            }
         });
         int changed=queue.submit(gid,(String)row.get("mode"),(String)row.get("lang"),(String)row.get("direction"),
                 true,Integer.valueOf(row.get("prompt_version").toString()),((Number)row.get("algorithm_version")).intValue(),(String)row.get("orientation"));

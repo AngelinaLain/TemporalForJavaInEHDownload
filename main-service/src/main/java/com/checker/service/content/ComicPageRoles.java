@@ -73,7 +73,8 @@ class ComicPageRoles {
             role.put("edge",n==1 || n==entries.size());
             var page=(ObjectNode)details.detail(gid,run,n);
             ComicOcrLayers.classify(page);
-            role.put("storyHint",ComicPagePolicy.storyHint(page));
+            role.put("storyHint",ComicPagePolicy.storyHint(page)
+                    && (page.path("manualInclude").asBoolean() || !ComicPagePolicy.supplemental(page,role)));
         }
         // Only consecutive physical pages count. FAST samples can be far apart.
         for(int n:selected) {

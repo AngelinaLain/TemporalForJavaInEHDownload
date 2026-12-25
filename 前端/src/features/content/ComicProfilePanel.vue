@@ -18,6 +18,34 @@
           :loading="working" @click="rebuild">重建语义向量</el-button>
       </div>
       <el-collapse>
+        <el-collapse-item v-if="doc.factChecks" :title="'事实核验 · '+doc.factChecks.length+' 条，待核对 '+pending.length+' 条'">
+          <p>“有依据”表示本页材料支持该项。点击页码核对原图，候选页不能单独证明断言。</p>
+          <el-checkbox v-model="onlyPending">只看存疑和冲突</el-checkbox>
+          <el-table :data="onlyPending?pending:doc.factChecks" max-height="420" size="small">
+            <el-table-column label="原页" width="62"><template #default="{row}">
+              <el-button v-if="row.page" link type="primary" @click="$emit('locate',row.page)">{{ row.page }}</el-button>
+              <span v-else>—</span>
+            </template></el-table-column>
+            <el-table-column label="类别" width="66"><template #default="{row}">{{ kinds[row.kind] || row.kind }}</template></el-table-column>
+            <el-table-column label="核验结果" width="95"><template #default="{row}">
+              <el-tag size="small" :type="row.verdict==='supported'?'success':row.verdict==='contradicted'?'danger':'warning'">
+                {{ verdicts[row.verdict] || '存疑' }}
+              </el-tag>
+            </template></el-table-column>
+            <el-table-column label="断言" prop="claim" min-width="178"/>
+            <el-table-column label="本页摘录" min-width="168"><template #default="{row}">{{ row.quote || '未找到可核实摘录' }}</template></el-table-column>
+          </el-table>
+        </el-collapse-item>
+        <el-collapse-item v-if="doc.identities" :title="'人物与事件时间线 · '+doc.identities.length+' 人，'+doc.timeline.length+' 件事件'">
+          <div class="heading" v-for="person in doc.identities" :key="person.storyStartPage+'-'+person.name">
+            <b>{{ person.name }}</b><small v-if="person.storyStartPage">第 {{ person.storyStartPage }} 页起</small>
+            <el-button v-for="n in person.evidencePages" :key="n" link type="primary" @click="$emit('locate',n)">第 {{ n }} 页</el-button>
+          </div>
+          <div v-for="(event,index) in doc.timeline" :key="index">
+            <el-button link type="primary" @click="$emit('locate',event.page)">第 {{ event.page }} 页</el-button> {{ event.action }}
+          </div>
+          <small v-if="!doc.timeline.length">没有通过逐条核验的事件，请检查原页证据。</small>
+        </el-collapse-item>
         <el-collapse-item title="详细剧情、主题及人物关系（包含剧透）">
           <p v-if="doc.incompleteFields?.length" class="notice">请检查句尾完整性 · {{ doc.incompleteFields.map(k=>labels[k]||k).join('、') }}</p>
           <p v-if="doc.detailedSummary" class="detail">{{ doc.detailedSummary }}</p>
@@ -51,6 +79,10 @@ const props=defineProps({book:{type:Object,required:true}})
 defineEmits(['locate'])
 const root='/comic-content/'+props.book.gid+'/runs/'+props.book.run_id
 const doc=ref(null), failed=ref(false), loading=ref(true), working=ref(false)
+const onlyPending=ref(false)
+const pending=computed(()=>(doc.value?.factChecks||[]).filter(item=>item.verdict!=='supported'))
+const kinds={character:'人物',location:'地点',statement:'剧情',event:'事件',relationship:'关系'}
+const verdicts={supported:'有依据',uncertain:'存疑',contradicted:'冲突'}
 const forms={collection:'短篇合集',single:'单一故事',uncertain:'篇章待核对'}
 const labels={summary:'无剧透简介',plot:'剧情',detailedSummary:'详细简介',theme:'主题',genre:'题材',setting:'场景',emotion:'情绪',trope:'情节类型',keyword:'关键词',
   character:'人物',relationship:'人物关系',pace:'节奏',perspective:'叙事视角',visualStyle:'视觉风格',

@@ -103,6 +103,14 @@ public class ComicContentController {
         return imageAi.comic("content/runtime/apply",body);
     }
 
+    @PostMapping("/verify-claims")
+    public JsonNode verifyClaims(@RequestBody JsonNode request) {
+        var items=request.path("items");
+        if(!items.isArray() || items.isEmpty() || items.size()>8)
+            throw new IllegalArgumentException("每次核对 1 至 8 条事实");
+        return imageAi.comic("content/verify-claims",request);
+    }
+
     @PostMapping("/page-stream")
     public JsonNode classify(@RequestBody JsonNode request) {
         var pages=request.path("pages");

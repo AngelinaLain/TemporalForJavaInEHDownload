@@ -108,15 +108,23 @@ public class ComicEvidence {
     }
 
     JsonNode call(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
-        return request(parts,last,version,prompt,heartbeat,timeline,false,false);
+        return request(parts,last,version,prompt,heartbeat,timeline,false,null);
     }
 
     JsonNode profile(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
-        return request(parts,last,version,prompt,heartbeat,timeline,true,false);
+        return request(parts,last,version,prompt,heartbeat,timeline,true,null);
     }
 
     JsonNode narrative(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean timeline) {
-        return request(parts,last,version,prompt,heartbeat,timeline,true,true);
+        return request(parts,last,version,prompt,heartbeat,timeline,true,"v4.3");
+    }
+
+    JsonNode timeline(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean window) {
+        return request(parts,last,version,prompt,heartbeat,window,true,"v4.4");
+    }
+
+    JsonNode checkClaims(List<?> items) {
+        return http.postForObject(BASE+"/verify-claims",Map.of("items",items),JsonNode.class);
     }
 
     JsonNode semantic(List<Map<String,String>> items) {
@@ -124,12 +132,12 @@ public class ComicEvidence {
     }
 
     private JsonNode request(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,
-                             boolean timeline,boolean profile,boolean v43) {
+                             boolean timeline,boolean profile,String narrative) {
         heartbeat.run();
         Map<String,Object> body=new HashMap<>(Map.of("segments",parts,"final",last,"promptVersion",version,
                 "prompt",prompt,"timeline",timeline));
         if(profile) body.put("profileVersion",ComicProfiles.VERSION);
-        if(v43) body.put("narrativeVersion","v4.3");
+        if(narrative!=null) body.put("narrativeVersion",narrative);
         var result=ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/summary",body,JsonNode.class));
         Set<Integer> pages=new HashSet<>();
         parts.forEach(p->pages.addAll(p.pages()));
@@ -138,7 +146,7 @@ public class ComicEvidence {
         for(var p:result.path("evidencePages")) if(!p.isIntegralNumber() || !pages.contains(p.asInt())) throw new IllegalArgumentException("页码不符");
         for(var event:result.path("events")) if(!pages.contains(event.path("page").asInt()))
             throw new IllegalArgumentException("事件引用无效");
-        if(v43 && !"v4.3".equals(result.path("narrativeVersion").asText()))
+        if(narrative!=null && !narrative.equals(result.path("narrativeVersion").asText()))
             throw new IllegalStateException("剧情生成策略版本已变化");
         if(profile) {
             if(!ComicProfiles.VERSION.equals(result.path("profileVersion").asText())

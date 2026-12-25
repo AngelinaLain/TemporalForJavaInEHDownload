@@ -82,6 +82,11 @@ final class ComicPagePolicy {
         return "";
     }
 
+    static boolean supplemental(JsonNode page,ObjectNode role) {
+        String cue=cue(page,role);
+        return AUX.contains(cue) || ADS.contains(cue);
+    }
+
     static boolean needsReview(ObjectNode page,ObjectNode role) {
         if(page.path("manualInclude").asBoolean() || page.path("manualExclude").asBoolean()) return false;
         String label=role.at("/cosmo/label").asText("");
@@ -99,7 +104,7 @@ final class ComicPagePolicy {
         for(var b:page.path("blocks")) {
             if(!b.path("accepted").asBoolean() || b.path("manual").asBoolean()) continue;
             String s=compact(b.path("text").asText(""));
-            if(SHOP.matcher(s).find() || HIRING.matcher(s).find()
+            if(ComicPurity.supplemental(s) || SHOP.matcher(s).find() || HIRING.matcher(s).find()
                     || ("notice".equals(cue) && GROUP.matcher(s).find() && NOTICE.matcher(s).find())) {
                 ((ObjectNode)b).put("accepted",false).put("filterReason","宣传或发布声明");
                 count++;
@@ -132,9 +137,27 @@ final class ComicPagePolicy {
                     && page.path("filteredBlocks").asInt()>=2);
         boolean safe=!story && confirmed && "absent".equals(narrative)
                 && !page.path("truncated").asBoolean() && !page.path("degraded").asBoolean();
-        boolean skip=manual?page.path("manualExclude").asBoolean():safe && (ADS.contains(visual) || AUX.contains(visual));
+        // A recruitment template often has both panels and speech boxes. A text edit or an
+        // explicit story/silent/character verdict still protects a genuine narrative page.
+        boolean edited=false;
+        for(var b:page.path("blocks")) if(b.path("manual").asBoolean() && b.path("accepted").asBoolean()) edited=true;
+        boolean repeated=recurring && role.path("works").asInt()>=4;
+        boolean strongAd=ADS.contains(cue) && repeated && "advertisement".equals(label)
+                && (ADS.contains(visual) || "mixed".equals(visual)) && role.at("/cosmo/confidence").asDouble()>=.75;
+        boolean supplement=cue.equals(visual) && (("notice".equals(cue) && "absent".equals(narrative))
+                || ("afterword".equals(cue) && !hint)
+                || ("credits".equals(cue) && "absent".equals(narrative) && !hint));
+        boolean quarantine=!edited && !page.path("truncated").asBoolean() && !page.path("degraded").asBoolean()
+                && (strongAd || supplement);
+        if(quarantine) {
+            safe=true;
+            mixed=false;
+            role.put("isolation",strongAd?"跨作品模板、宣传文字与广告分类一致":"附页标题与视觉分类一致");
+        }
+        boolean skip=manual?page.path("manualExclude").asBoolean():quarantine || safe && (ADS.contains(visual) || AUX.contains(visual));
         String category;
         if("characters".equals(cue) || "characters".equals(visual)) category="characters";
+        else if(quarantine) category=cue;
         else if(mixed) category="mixed";
         else if(safe) category=visual;
         else if("silent".equals(visual) || (story && ComicPages.dialogue(page).isBlank())) category="silent";
@@ -162,10 +185,10 @@ final class ComicPagePolicy {
         if("supplement".equals(action) || "characters".equals(category)) {
             role.put("metadataText",ComicAnalysis.limit(text(page).strip(),1200));
         }
-        role.put("policy","v4.2").put("clipExcluded",clip).put("baseline",baseline).put("excluded",skip)
+        role.put("policy","v4.4").put("clipExcluded",clip).put("baseline",baseline).put("excluded",skip)
                 .put("category",category).put("action",action).put("manual",manual).put("mixed",mixed)
                 .put("continuous",continuous).put("disagrees",differs).put("cue",cue)
-                .put("review",!manual && (mixed || differs || "unknown".equals(category) || candidate && !skip))
+                .put("review",page.path("unmatchedEdit").asBoolean() || !manual && (quarantine || mixed || differs || "unknown".equals(category) || candidate && !skip))
                 .put("signal",reason);
         page.set("v4",role);
     }

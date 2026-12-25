@@ -66,7 +66,7 @@ public class ImageAiClient {
         } catch (java.net.UnknownHostException e) {
             throw new IllegalStateException("内网节点不可达");
         }
-        if (!java.util.Set.of("info", "ocr", "comic/layout", "vision/describe", "vision/page-role", "vision/scene", "content/summarize", "content/page-stream", "content/runtime", "content/runtime/apply", "content/evaluate", "embedding/semantic").contains(route))
+        if (!java.util.Set.of("info", "ocr", "comic/layout", "vision/describe", "vision/page-role", "vision/scene", "content/summarize", "content/page-stream", "content/runtime", "content/runtime/apply", "content/evaluate", "content/verify-claims", "embedding/semantic").contains(route))
             throw new IllegalArgumentException("未知正文任务");
         var request = new HttpEntity<>(body, headers());
         for (int attempt=0; ; attempt++) {

@@ -24,7 +24,7 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak,profile,v4,v43;
+        boolean weak,profile,v4,v43,v44;
         int echoes;
         final Map<String,Integer> layers=new TreeMap<>(), repaired=new TreeMap<>(), issues=new TreeMap<>();
         int classified,templates,fallbacks;
@@ -89,14 +89,16 @@ public class ComicNarrative {
             extra+="优先采用对白与旁白，框外参考和存疑文字不得单独作为事实。仅写每段新增事件，不重复描述同一画面。";
         }
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
         var cached=db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
                 String.class,gid,key);
         if(!cached.isEmpty()) return json.readTree(cached.get(0));
-        var result=stats.v43
+        var result=stats.v44
+                ? evidence.timeline(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
+                : stats.v43
                 ? evidence.narrative(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : profile
                 ? evidence.profile(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
@@ -191,6 +193,7 @@ public class ComicNarrative {
         var completed=new ArrayList<Integer>();
         var originals=new ArrayList<JsonNode>();
         var continuity=new ComicContinuity();
+        var ledger=stats.v44?new ComicLedger(json,evidence,pages,model,pulse):null;
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
         Map<Integer,List<Part>> windows=new TreeMap<>();
         var selected=ComicAnalysis.sample(stats.size,stats.selected);
@@ -215,6 +218,7 @@ public class ComicNarrative {
                 chapter=excerpt(run,batch,true,bad);
                 stats.fallbacks++;
             }
+            var input=ledger==null?reduce(chapter):ledger.chapter((ObjectNode)chapter,batch);
             if(stats.v4) originals.add(chapter);
             stats.generated(chapter);
             stats.events+=chapter.path("events").size();
@@ -224,7 +228,7 @@ public class ComicNarrative {
                     chapter.toString());
             completed.add(window.getKey()+1);
             if(stats.profile) continuity.collect(chapter);
-            layer.add(reduce(chapter));
+            layer.add(input);
         }
         if(layer.isEmpty()) throw new IllegalArgumentException("缺少可信事件");
         // A redelivered activity can have earlier rows. Only verified windows enter this run's profile.
@@ -262,6 +266,7 @@ public class ComicNarrative {
             story=reviewDraft(originals,model,ComicProgress.reason(failure));
             if(story==null) throw failure;
         }
+        if(ledger!=null) ledger.finish((ObjectNode)story);
         var sample=stats.profile ? auditPages(pages,story,continuity.reviewPages()) : auditPages(pages,story);
         JsonNode audit=null;
         if(timeline && !sample.isEmpty()) {
@@ -282,7 +287,8 @@ public class ComicNarrative {
                     .put("filteredItems",stats.filteredItems).put("qualityRetries",stats.rewrites);
             purity.set("excludedPages",json.valueToTree(stats.excluded));
             purity.set("filteredPages",json.valueToTree(stats.filteredPages));
-            quality.put("qualityVersion",stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
+            if(ledger!=null) ledger.report(quality);
+            quality.put("qualityVersion",stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
             if(stats.v4) {
                 quality.set("ocrLayers",json.valueToTree(stats.layers));
                 purity.put("echoes",stats.echoes);
