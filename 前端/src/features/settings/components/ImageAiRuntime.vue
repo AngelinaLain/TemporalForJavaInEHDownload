@@ -3,7 +3,7 @@
     <template #header>
       <div class="headline">
         <div><h3>内网 Image AI</h3><p>控制漫画页面分类、视觉特征和本地推理服务。</p></div>
-        <el-button :disabled="saving || loading" @click="refresh">刷新状态</el-button>
+        <el-button :disabled="busy || saving || loading" @click="refresh">刷新状态</el-button>
       </div>
     </template>
     <el-alert v-if="error" :title="error" type="warning" :closable="false" />
@@ -14,7 +14,7 @@
         <span v-if="node.memory.gpu_utilization_percent!=null">GPU 负载 {{ node.memory.gpu_utilization_percent }}%</span>
         <span v-if="node.memory.gpu_memory_used_mb!=null">GPU 内存 {{ gib(node.memory.gpu_memory_used_mb) }} / {{ gib(node.memory.gpu_memory_total_mb) }} GiB</span>
       </div>
-      <el-form label-position="top" :disabled="saving">
+      <el-form label-position="top" :disabled="busy || saving">
         <section>
           <div class="subhead"><b>CoSMo · V4 页面分类</b>
             <el-tag v-if="!node.pageStream.weightsReady" type="warning">缺少权重</el-tag>
@@ -67,12 +67,25 @@
         </section>
         <section v-if="node.story">
           <div class="subhead">
-            <b>剧情摘要与画面描述 · Qwen3-VL</b>
+            <b>{{ node.story.split?'漫画理解 V4.6 · 模型分工':'剧情摘要与画面描述 · Qwen3-VL' }}</b>
             <el-tag :type="node.story.loaded?'success':'info'">
               {{ activeStory ? '已载入 · '+modelTitle(activeStory.model)+' · '+storyDevice(activeStory.device) : '按需加载' }}
             </el-tag>
           </div>
           <el-alert v-if="!storyChoices.length" type="warning" :closable="false" title="无法读取本地多模态模型，请检查 llama 服务后刷新。" />
+          <template v-else-if="node.story.split">
+            <div class="grid">
+              <el-form-item v-for="(title,key) in roles" :key="key" :label="title">
+                <el-select v-model="form.models[key]" filterable>
+                  <el-option value="" :label="key==='verify'?'跟随剧情模型':'部署默认 · '+node.models[key].default" />
+                  <el-option v-for="m in storyChoices.filter(x=>key!=='vlm'||x.vision)" :key="m.id"
+                    :value="m.id" :label="modelTitle(m.model)+' · '+storyDevice(m.device)+(m.device==='gpu' && m.gpuLayers && +m.gpuLayers<99?' · '+m.gpuLayers+' 层':'')" />
+                </el-select>
+                <small>已应用　{{ node.story.roles[key] }}</small>
+              </el-form-item>
+            </div>
+            <p>画面取证、剧情生成、事实核验按阶段切换。共享内存节点每次只驻留一个模型，首次加载可能较慢。</p>
+          </template>
           <template v-else>
             <div class="grid">
               <el-form-item label="多模态模型">
@@ -110,22 +123,27 @@
         </section>
       </el-form>
       <div class="actions">
-        <el-button :disabled="saving" @click="form=clone(node.defaults)">填入部署默认值</el-button>
-        <el-button :disabled="!dirty || saving" @click="form=clone(node.config)">撤销修改</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!dirty || !form.cosmo.batchSize || !form.cosmo.idleSeconds" @click="save">应用到内网节点</el-button>
+        <el-button :disabled="busy || saving" @click="form=clone(node.defaults)">填入部署默认值</el-button>
+        <el-button :disabled="busy || !dirty || saving" @click="form=clone(node.config)">撤销修改</el-button>
+        <el-button type="primary" :loading="saving" :disabled="busy || !dirty || !form.cosmo.batchSize || !form.cosmo.idleSeconds" @click="save">应用到内网节点</el-button>
       </div>
+      <ComicModelLab v-if="node.story?.split" :node="node" :disabled="dirty || saving"
+        @busy="busy=$event" @installed="refresh" />
     </template>
   </el-card>
 </template>
 
 <script setup>
+import ComicModelLab from './ComicModelLab.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { readImageRuntime, saveImageRuntime } from '../api'
 
-const names={llm:'剧情摘要 · LLM',vlm:'画面描述 · VLM',semantic:'检索向量'}
+const roles={vlm:'画面描述 · 视觉模型',llm:'剧情与元数据 · 文本模型',verify:'事实与语义复核 · 核验模型'}
+const busy=ref(false)
+const names={verify:'核验模型',llm:'剧情摘要 · LLM',vlm:'画面描述 · VLM',semantic:'检索向量'}
 const node=ref(null), form=ref(null), loading=ref(false), saving=ref(false), error=ref('')
-const otherModels=computed(()=>node.value?.story?{semantic:names.semantic}:names)
+const otherModels=computed(()=>node.value?.story?{semantic:names.semantic}:Object.fromEntries(Object.entries(names).filter(([k])=>node.value?.models[k])))
 const storyChoices=computed(()=>node.value?.story?.choices || [])
 const storyModels=computed(()=>[...new Set(storyChoices.value.map(item=>item.model))])
 const selectedStory=computed(()=>storyChoices.value.find(item=>item.id===(form.value?.models.llm || node.value?.models.llm.default)))

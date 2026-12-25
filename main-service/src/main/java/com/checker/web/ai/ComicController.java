@@ -21,6 +21,7 @@ public class ComicController {
     private final ComicQueue queue;
     private final ComicPages pages;
     private final ComicProfiles profiles;
+    private final ComicComparison comparison;
 
     @GetMapping("/{gid}/runs/{run}/metadata")
     public Result<?> profile(@PathVariable("gid") long gid,@PathVariable("run") String run) {
@@ -133,6 +134,43 @@ public class ComicController {
             JOIN eh_galleries g ON g.gid=c.gid WHERE (?=0 OR c.gid=?)
             ORDER BY c.updated_at DESC,c.gid LIMIT 21 OFFSET ?
             """,gid,gid,Math.max(0,page)*20L));
+    }
+
+    private boolean analysisBusy() {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM eh_comic_content WHERE status IN ('STARTING','RUNNING','QUEUED'))
+                """,Boolean.class));
+    }
+
+    @PostMapping("/runtime/models/upload")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> uploadModel(@RequestBody JsonNode request) {
+        if(!request.isObject() || !Set.of("begin","chunk","finish","cancel").contains(request.path("op").asText())
+                || !request.path("name").asText("").matches("[A-Za-z0-9][A-Za-z0-9._-]{0,85}\\.gguf")
+                || !request.path("sha256").asText("").matches("[a-f0-9]{64}")
+                || request.path("size").asLong()<1024 || request.path("size").asLong()>32L*1024*1024*1024
+                || request.path("data").asText("").length()>4194304)
+            return Result.error(400,"GGUF 文件名、大小、摘要或分片参数无效");
+        if("finish".equals(request.path("op").asText()) && analysisBusy())
+            return Result.error(409,"有分析任务，请等队列空闲后续传完成安装");
+        try { return Result.success(evidence.uploadModel(request)); }
+        catch(RestClientResponseException ex) {
+            return switch(ex.getStatusCode().value()) {
+                case 409 -> Result.error(409,"节点忙、同名模型已存在或分片位置变化，请刷新后检查");
+                case 422 -> Result.error(422,"GGUF 格式、文件大小或 SHA-256 校验失败");
+                case 507 -> Result.error(507,"节点存储空间不足");
+                default -> Result.error(503,"模型上传暂不可用，请重新选择同一文件续传");
+            };
+        } catch(RestClientException unavailable) { return Result.error(503,"节点不可用，请稍后续传"); }
+    }
+
+    @PostMapping("/runtime/compare")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> compare(@RequestBody ComicComparison.Request request) {
+        if(analysisBusy()) return Result.error(409,"请在漫画分析队列空闲时对照评测");
+        try { return Result.success(comparison.run(request)); }
+        catch(IllegalArgumentException invalid) { return Result.error(422,invalid.getMessage()); }
+        catch(RestClientException down) { return Result.error(503,"评测不可用，请检查所选模型、内存和节点状态"); }
     }
 
     @GetMapping("/runtime")

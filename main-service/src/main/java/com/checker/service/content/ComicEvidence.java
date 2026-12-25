@@ -127,6 +127,18 @@ public class ComicEvidence {
         return request(parts,last,version,prompt,heartbeat,window,true,"v4.5");
     }
 
+    JsonNode split(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean window) {
+        return request(parts,last,version,prompt,heartbeat,window,true,"v4.6");
+    }
+
+    public JsonNode uploadModel(JsonNode request) {
+        return http.postForObject(BASE+"/models/upload",request,JsonNode.class);
+    }
+
+    JsonNode compare(String model,List<Part> sample) {
+        return http.postForObject(BASE+"/compare",Map.of("model",model,"segments",sample),JsonNode.class);
+    }
+
     JsonNode checkClaims(List<?> items) {
         return http.postForObject(BASE+"/verify-claims",Map.of("items",items),JsonNode.class);
     }

@@ -76,7 +76,7 @@ public class ComicProfiles {
         doc.set("pageCount",json.valueToTree(gallery.get("page_count")));
         doc.set("duplicateOfGid",json.valueToTree(gallery.get("duplicate_of_gid")));
         var models=doc.putObject("models");
-        for(String kind:List.of("llm","vlm","cpu")) {
+        for(String kind:List.of("llm","vlm","verify","cpu")) {
             var version=caps.path(kind).path("version");
             if(version.isTextual()) models.put(kind,version.asText());
         }

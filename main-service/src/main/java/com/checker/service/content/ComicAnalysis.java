@@ -133,7 +133,9 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
-            stats.v45=v4 && "v4.5".equals(caps.path("narrativeVersion").asText())
+            stats.v46=v4 && "v4.6".equals(caps.path("narrativeVersion").asText())
+                    && "claims-1".equals(caps.path("claimVersion").asText());
+            stats.v45=stats.v46 || v4 && "v4.5".equals(caps.path("narrativeVersion").asText())
                     && "claims-1".equals(caps.path("claimVersion").asText());
             stats.v44=stats.v45 || v4 && "v4.4".equals(caps.path("narrativeVersion").asText())
                     && "claims-1".equals(caps.path("claimVersion").asText());

@@ -165,7 +165,7 @@ const workerReady=computed(()=>caps.value.cpu?.available && caps.value.cpu.stack
 const profileReady=computed(()=>caps.value.profileVersion==='comic-v3.1' && caps.value.qualityVersion==='narrative-3' && !!caps.value.auditVersion)
 const ready=computed(()=>caps.value.llm?.available && (algorithm.value<3 || profileReady.value) && (algorithm.value>=2 ? workerReady.value : caps.value.ocr?.available || caps.value.vlm?.available))
 const state=k=>({QUEUED:'排队',STARTING:'启动中',RUNNING:'处理中',DRAFT:'待审核',ACCEPTED:'已采纳',REVOKED:'已撤回',FAILED:'失败',REVIEW:'待确认',OFF:'未同步',PENDING:'待同步',DONE:'已同步',LOCKED:'已锁定',CONFLICT:'内容冲突'})[k] || k
-const stages={PREPARE:'准备中',PAGES:'页面取证',TEMPLATES:'跨作品模板比对',ROLES:'页面分类对照',EVIDENCE:'保存原页证据',CLEAN:'净化与画面识别',CHAPTERS:'分段剧情',MERGE:'合并分段',FINAL:'整本简介',AUDIT:'语义核对',FEATURES:'结构化特征',VECTORS:'语义向量',SAVE:'保存草稿'}
+const stages={PREPARE:'准备中',PAGES:'页面取证',TEMPLATES:'跨作品模板比对',ROLES:'页面分类对照',EVIDENCE:'保存原页证据',CLEAN:'净化与画面识别',CHAPTERS:'分段剧情',VERIFY:'逐条核验',MERGE:'合并分段',FINAL:'整本简介',AUDIT:'语义核对',FEATURES:'结构化特征',VECTORS:'语义向量',SAVE:'保存草稿'}
 function progress(row){
   const pages=row.total ? '页面 '+row.processed+' / '+row.total : ''
   const stage=stages[row.stage]

@@ -104,6 +104,20 @@ public class ComicContentController {
         return imageAi.comic("content/runtime/apply",body);
     }
 
+    @PostMapping("/models/upload")
+    public JsonNode uploadModel(@RequestBody JsonNode request) {
+        if(!request.isObject() || request.path("data").asText("").length()>4194304)
+            throw new IllegalArgumentException("模型分片过大");
+        return imageAi.comic("content/models/upload",request);
+    }
+
+    @PostMapping("/compare")
+    public JsonNode compare(@RequestBody JsonNode request) {
+        if(!request.path("segments").isArray() || request.toString().length()>20000)
+            throw new IllegalArgumentException("对照样本无效");
+        return imageAi.comic("content/compare",request);
+    }
+
     @PostMapping("/verify-claims")
     public JsonNode verifyClaims(@RequestBody JsonNode request) {
         var items=request.path("items");
