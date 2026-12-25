@@ -27,7 +27,8 @@ final class ComicLedger {
     private final Runnable pulse;
     private int unavailable, suppressed;
     private ComicClues clues;
-    private boolean roles;
+    private boolean roles,layers;
+    void enableLayers() { roles=true; layers=true; }
     private final Map<Identity,String> aliases=new LinkedHashMap<>();
 
     void enableRoles() { roles=true; }
@@ -122,7 +123,9 @@ final class ComicLedger {
     private void propose(int n,String kind,String text,List<ObjectNode> pending) {
         String value=ComicFeatures.clean(text);
         if(value.isBlank() || ComicPurity.supplemental(value) || ComicPurity.placeholder(value)
-                || clues!=null && "location".equals(kind) && !ComicClues.location(value)) {
+                || clues!=null && "location".equals(kind) && !ComicClues.location(value)
+                || layers && "location".equals(kind) && (!ComicAssessment.place(value) ||
+                     !words.getOrDefault(n,"").contains(value))) {
             suppressed++;
             return;
         }
@@ -155,9 +158,9 @@ final class ComicLedger {
                         evidenceFor(n,item.path("claim").asText())));
             }
             JsonNode answer;
-            try { answer=roles?ai.checkRoles(input):ai.checkClaims(input); }
+            try { answer=layers?ai.checkLayers(input):roles?ai.checkRoles(input):ai.checkClaims(input); }
             catch(RestClientException failed) { unavailable+=input.size(); continue; }
-            if(answer==null || !(roles?"roles-2":"claims-1").equals(answer.path("version").asText())
+            if(answer==null || !(layers?"roles-3":roles?"roles-2":"claims-1").equals(answer.path("version").asText())
                     || !model.equals(answer.path("modelVersion").asText()) || !answer.path("checks").isArray()
                     || answer.path("checks").size()!=batch.size()) { unavailable+=input.size(); continue; }
             for(int j=0;j<batch.size();j++) {
@@ -166,7 +169,7 @@ final class ComicLedger {
                 String quote=row.path("quote").asText(""), verdict=row.path("verdict").asText("");
                 if(row.path("id").asInt()!=j+1 || row.path("page").asInt()!=request.page) continue;
                 if(roles) {
-                    for(String key:List.of("roles","reason","source","weight","reversed"))
+                    for(String key:List.of("roles","reason","source","weight","reversed","invalidReason","originalVerdict"))
                         if(row.has(key)) batch.get(j).set(key,row.get(key));
                     if("uncertain".equals(verdict) && !quote.isBlank() && norm(request.evidence).contains(norm(quote)))
                         batch.get(j).put("quote",quote);
@@ -174,9 +177,20 @@ final class ComicLedger {
                 if(!Set.of("supported","contradicted").contains(verdict) || norm(quote).length()<2
                         || !norm(request.evidence).contains(norm(quote)) || ComicPurity.supplemental(quote)) continue;
                 if(clues!=null && "location".equals(request.kind) && !norm(quote).contains(norm(request.claim))) continue;
+                if(layers && "supported".equals(verdict) && futureMismatch(request.claim,quote)) {
+                    batch.get(j).put("verdict","uncertain").put("quote",quote)
+                            .put("invalidReason","tense").put("reason","计划或未来状态不能证明事情已经发生");
+                    continue;
+                }
                 batch.get(j).put("verdict",verdict).put("quote",quote);
             }
         }
+    }
+
+    static boolean futureMismatch(String claim,String quote) {
+        String future=".*(?:将会|即将|你会|将要|打算|准备要|希望|计划|将成为|会成为|以后|明天).*";
+        return quote.matches(future) && !claim.matches(future)
+                && claim.matches(".*(?:已|成为了|变成了|完成了|最终|后来|结果|成功|如今是|现在是).*");
     }
 
     private boolean supported(int n,String kind,String text) {
@@ -321,8 +335,9 @@ final class ComicLedger {
                 if(visual) timeline.get(timeline.size()-1).put("visualOnly",true);
                 lines.add("第"+n+"页 "+(visual?"画面动作，仅作参考 ":"事件 ")+e.path("action").asText());
             }
-            if(roles && found && !words.get(n).isBlank()) lines.add("第"+n+"页 原文 "+limit(words.get(n),120));
-            if(!found && (clues==null || !words.get(n).isBlank()) && !pages.get(n).isBlank()) lines.add("第"+n+"页 待核材料 "+limit(clues==null?pages.get(n):words.get(n),145));
+            if(layers && !words.get(n).isBlank()) lines.add("第"+n+"页 原文 "+limit(words.get(n),165));
+            else if(roles && found && !words.get(n).isBlank()) lines.add("第"+n+"页 原文 "+limit(words.get(n),120));
+            if(!layers && !found && (clues==null || !words.get(n).isBlank()) && !pages.get(n).isBlank()) lines.add("第"+n+"页 待核材料 "+limit(clues==null?pages.get(n):words.get(n),145));
         }
         cast.forEach((id,refs)->{ if(!Collections.disjoint(nums,refs)) names.add(id.name); });
         String text=lines.toString();

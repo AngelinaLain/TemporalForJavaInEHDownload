@@ -1,7 +1,8 @@
 <template>
   <section>
-    <h4>批量模型评测 · V4.7</h4>
+    <h4>批量模型评测 · V4.8</h4>
     <p>每行填写画廊 GID 和起始页，用空格分隔，最多 12 组。每组截取 5 页范围内已有的正文证据，跳过排除页。后台逐项执行，优先处理整本分析。离开页面后评测继续，草稿和索引保持不变。</p>
+    <p>可在行尾添加人工标准答案。例如 <code>12345 2 | 3 小林+车站 | 6 列车+出发</code> 表示两件关键事件。每件用竖线分隔，同页同一句需命中全部关键词并有依据。标注仅用于计分。</p>
     <div class="line">
       <el-input v-model.trim="label" maxlength="80" placeholder="批次名" style="width:200px"/>
       <el-select v-model="models" multiple :multiple-limit="3" placeholder="选择 2 至 3 个模型" style="flex:1;min-width:235px">
@@ -13,7 +14,7 @@
       <el-button type="primary" :disabled="blocked || !source.trim()" @click="submit(false)">保存测试集并评测</el-button>
       <el-button :disabled="blocked || !batch" @click="submit(true)">复用下方固定证据评测</el-button>
     </div>
-    <small>复用会忽略上方页码，使用历史证据、所选模型和当前核验配置新建批次。自动分仅供参考，自评上限 69，人物方向颠倒上限 29，缺少核验时不评分。</small>
+    <small>复用会沿用历史证据和标注。每个候选与当前核验预设都会复核成稿，重复预设只运行一次。交叉核验耗时较长。自动分仅供参考，自评上限 69，人物方向颠倒上限 29，缺少核验时不评分。</small>
     <div class="line">
       <el-select v-model="id" placeholder="历史批次" style="flex:1;min-width:220px" @change="choose">
         <el-option v-for="b in history" :key="b.id" :value="b.id" :label="b.label+' · '+(b.total-b.pending)+'/'+b.total+' · '+String(b.created).slice(0,16)"/>
@@ -25,7 +26,7 @@
     <p v-if="error" class="error">{{ error }}</p>
     <template v-if="batch">
       <div class="line">
-        <b>核验模型　{{ current?.judge }}</b>
+        <b>主核验预设　{{ current?.judge }}</b>
         <el-button :disabled="!pending" @click="cancel">取消未执行项</el-button>
         <el-button @click="download">导出 JSON</el-button>
       </div>
@@ -39,7 +40,7 @@
         </details>
         <div class="results">
           <article v-for="t in batch.trials.filter(t=>t.sample===i)" :key="t.id">
-            <b>{{ t.model }}</b>
+            <b>{{ t.model }}</b> {{ t.result?.version }}
             <p>{{ states[t.result?.status || t.state] || t.state }}　{{ t.error }}</p>
             <template v-if="t.result">
               <small>{{ t.result.modelVersion }} · 生成 {{ seconds(t.result.generationMs) }} 秒 · 含核验 {{ seconds(t.result.totalMs) }} 秒</small>
@@ -49,13 +50,16 @@
                 <el-tag v-if="t.result.possibleRefusal" type="warning">疑似回避</el-tag>
                 <el-tag v-for="issue in t.result.issues" :key="issue" type="danger">{{ issues[issue] || issue }}</el-tag>
               </div>
+              <small v-if="t.result.metrics?.singlePass">兼容接口仅做单次生成，不参与批量评分。</small>
+              <ComicAssessment :quality="t.result.quality" :story="t.result.story" :references="sample.references"/>
               <template v-if="t.result.story">
                 <small>事实 {{ verdict[t.result.audit?.facts] || '未核验' }} · 人物 {{ verdict[t.result.audit?.cast] || '未核验' }} · 详述与剧情相似度 {{ t.result.metrics.repeatPercent }}%</small>
-                <p>{{ t.result.audit?.reason }}</p>
+                <p v-if="t.result.audit?.valid===false">核验意见已隔离，请查看原始记录。</p>
+                <p v-else>{{ t.result.audit?.reason }}</p>
                 <h5>简介</h5>{{ t.result.story.summary }}
                 <h5>详述</h5>{{ t.result.story.detailedSummary }}
                 <h5>剧情</h5>{{ t.result.story.plot }}
-                <p>人物与主题　{{ [...t.result.story.characters,...t.result.story.themes].join('、') }}</p>
+                <p>人物与主题　{{ [...(t.result.story.characters||[]),...(t.result.story.themes||[])].join('、') }}</p>
                 <p>引用页　{{ t.result.story.evidencePages.join('、') }}</p>
               </template>
               <details><summary>模型原始输出及核验详情</summary><pre>{{ JSON.stringify(t.result,null,2) }}</pre></details>
@@ -72,6 +76,7 @@
 </template>
 
 <script setup>
+import ComicAssessment from '../../content/ComicAssessment.vue'
 import {computed, onMounted, onUnmounted, reactive, ref} from 'vue'
 import {listBatches, readBatch, createBatch, stopBatch, rateTrial} from '../api'
 
@@ -83,7 +88,7 @@ const current=computed(()=>history.value.find(b=>b.id===id.value))
 const pending=computed(()=>batch.value?.trials.some(t=>['QUEUED','RUNNING'].includes(t.state)))
 const blocked=computed(()=>props.disabled || sending.value || !label.value || models.value.length<2)
 const states={RUNNING:'正在生成或核验',CANCELLED:'已取消',QUEUED:'等待执行',FAILED:'失败',ok:'已生成',invalid_json:'格式异常',validation:'内容校验失败',length:'输出截断',refusal:'明确拒答',content_filter:'内容过滤',timeout:'推理超时',unavailable:'模型不可用'}
-const issues={roleReversal:'人物方向相反',ungroundedCast:'人物缺乏依据',invalidPlace:'地点类别错误',placeholder:'人物占位符',fieldCopy:'字段重复',inconsistentAudit:'核验结论矛盾'}
+const issues={quarantined:'核验已隔离',disagreement:'核验有分歧',roleReversal:'人物方向相反',ungroundedCast:'人物缺乏依据',invalidPlace:'地点类别错误',placeholder:'人物占位符',fieldCopy:'字段重复',inconsistentAudit:'核验结论矛盾'}
 const verdict={supported:'支持',contradicted:'冲突',uncertain:'存疑',absent:'未涉及'}
 const seconds=v=>Number.isFinite(v)?(v/1000).toFixed(1):'—'
 function mean(list){
@@ -121,9 +126,16 @@ function move(step){ offset.value+=step;id.value='';choose() }
 async function submit(reuse){
   const targets=[]
   if(!reuse) for(const line of source.value.trim().split(/\r?\n/)){
-    const match=line.trim().match(/^([1-9]\d{0,17})[\s,，]+([1-9]\d{0,5})$/)
+    const [head,...annotations]=line.split('|').map(x=>x.trim())
+    const match=head.match(/^([1-9]\d{0,17})[\s,，]+([1-9]\d{0,5})$/)
     if(!match){error.value='请每行输入一组正整数 GID 和起始页';return}
-    targets.push({gid:match[1],page:Number(match[2])})
+    const references=[]
+    for(const annotation of annotations){
+      const parts=annotation.match(/^([1-9]\d{0,5})\s+(.+)$/)
+      if(!parts){error.value='标注格式为「页码 关键词+关键词」，用竖线分隔事件';return}
+      references.push({page:Number(parts[1]),terms:parts[2].split('+').map(s=>s.trim())})
+    }
+    targets.push({gid:match[1],page:Number(match[2]),references})
   }
   error.value='';sending.value=true
   try {
@@ -145,7 +157,7 @@ async function cancel(){
 function download(){
   const url=URL.createObjectURL(new Blob([JSON.stringify({...current.value,...batch.value},null,2)],{type:'application/json'}))
   const a=document.createElement('a')
-  a.href=url;a.download='V47-'+id.value+'.json';a.click()
+  a.href=url;a.download='comic-evaluation-'+id.value+'.json';a.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 onMounted(()=>{refresh(true);timer=setInterval(()=>{if(pending.value) refresh()},8000)})

@@ -24,7 +24,14 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak,profile,v4,v43,v44,v45,v46,v47;
+        boolean weak,profile,v4,v43,v44,v45,v46,v47,v48;
+        String candidate,candidateVersion;
+        List<String> reviewers=List.of();
+        List<ComicBenchmarks.Reference> references=List.of();
+        final Set<String> supportedTerms=new LinkedHashSet<>();
+        final List<JsonNode> attempts=new ArrayList<>(),audits=new ArrayList<>();
+        long generationMs;
+        boolean benchmark() { return candidate!=null; }
         final Map<Integer,JsonNode> visual=new TreeMap<>();
         final Map<Integer,String> ocr=new TreeMap<>();
         int echoes;
@@ -91,14 +98,16 @@ public class ComicNarrative {
             extra+="优先采用对白与旁白，框外参考和存疑文字不得单独作为事实。仅写每段新增事件，不重复描述同一画面。";
         }
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(stats.v47?"narrative-v4.7":stats.v46?"narrative-v4.6":stats.v45?"narrative-v4.5":stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(stats.v48?"narrative-v4.8":stats.v47?"narrative-v4.7":stats.v46?"narrative-v4.6":stats.v45?"narrative-v4.5":stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
-        var cached=db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
+        List<String> cached=stats.benchmark()?List.of():db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
                 String.class,gid,key);
         if(!cached.isEmpty()) return json.readTree(cached.get(0));
-        var result=stats.v47
+        var result=stats.v48
+                ? evidence.request(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline,true,"v4.8",stats.candidate)
+                : stats.v47
                 ? evidence.semanticStory(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : stats.v46
                 ? evidence.split(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
@@ -111,10 +120,25 @@ public class ComicNarrative {
                 : profile
                 ? evidence.profile(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : evidence.call(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline);
+        if(stats.v48 && result instanceof ObjectNode row) {
+            if(stats.benchmark() && !stats.candidate.equals(row.path("modelVersion").asText().split(":",2)[0]))
+                throw new IllegalStateException("评测候选发生变化");
+            if(stats.benchmark()) {
+                if(stats.candidateVersion==null) stats.candidateVersion=row.path("modelVersion").asText();
+                if(!stats.candidateVersion.equals(row.path("modelVersion").asText()))
+                    throw new IllegalStateException("评测权重版本变化");
+            }
+            stats.generationMs+=row.path("inference_ms").asLong();
+            if(row.has("rawAttempts")) {
+                var raw=row.remove("rawAttempts");
+                if(stats.benchmark()) raw.forEach(stats.attempts::add);
+                if(last) row.set("rawAttempts",raw);
+            }
+        }
         if(profile) ComicPurity.cleanOutput(result);
-        if((profile || result.hasNonNull("modelVersion")) && !model.equals(result.path("modelVersion").asText()))
+        if(!stats.benchmark() && (profile || result.hasNonNull("modelVersion")) && !model.equals(result.path("modelVersion").asText()))
             throw new IllegalStateException("摘要模型版本已变化");
-        db.update("""
+        if(!stats.benchmark()) db.update("""
                 INSERT INTO eh_comic_stage_cache(gid,cache_key,result) VALUES(?,?,?)
                 ON DUPLICATE KEY UPDATE result=VALUES(result)
                 """,gid,key,result.toString());
@@ -203,14 +227,15 @@ public class ComicNarrative {
         var continuity=new ComicContinuity();
         String verifier=caps.path("verify").path("version").asText(model);
         var ledger=stats.v44?new ComicLedger(json,evidence,pages,verifier,pulse):null;
-        if(stats.v47) ledger.enableRoles();
+        if(stats.v48) ledger.enableLayers();
+        else if(stats.v47) ledger.enableRoles();
         if(stats.v45) ledger.enableTracking(stats.ocr,stats.visual);
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
         Map<Integer,List<Part>> windows=new TreeMap<>();
         var selected=ComicAnalysis.sample(stats.size,stats.selected);
         for(var page:pages) {
             int number=page.pages().get(0);
-            int position=stats.selected<stats.size ? Collections.binarySearch(selected,number) : number-1;
+            int position=stats.benchmark()?0:stats.selected<stats.size ? Collections.binarySearch(selected,number) : number-1;
             windows.computeIfAbsent(Math.max(0,position)/5,i->new ArrayList<>()).add(page);
         }
         // Finish the generation pass before verification so a shared GPU loads each model once per pass.
@@ -222,6 +247,7 @@ public class ComicNarrative {
             stats.chapters++;
             try { chapter=stage(gid,batch,false,timeline,model,stats,prompt,pulse); }
             catch(RestClientException | IllegalArgumentException bad) {
+                if(stats.benchmark()) throw bad;
                 if(!stats.v4) {
                     if(!(bad instanceof org.springframework.web.client.RestClientResponseException http)
                             || (http.getStatusCode().value()!=422 && (stats.profile || http.getStatusCode().value()!=502))) throw bad;
@@ -238,10 +264,19 @@ public class ComicNarrative {
             var chapter=window.getValue();
             if(stats.v46) ComicProgress.phase(pulse,"VERIFY",completed.size(),generated.size());
             var input=ledger==null?reduce(chapter):ledger.chapter((ObjectNode)chapter,batch);
+            if(stats.v48) for(var facet:chapter.path("facets")) {
+                String value=ComicFeatures.clean(facet.path("value").asText(""));
+                int page=facet.path("page").asInt();
+                if(!Set.of("character","setting","relationship").contains(facet.path("kind").asText())
+                        && value.length()>=2 && !ComicPurity.placeholder(value) && !ComicPurity.supplemental(value)
+                        && stats.ocr.getOrDefault(page,"").lines().anyMatch(line->!line.startsWith("存疑：")
+                        && !line.startsWith("框外参考：") && !ComicPurity.supplemental(line) && line.contains(value)))
+                    stats.supportedTerms.add(value);
+            }
             if(stats.v4) originals.add(chapter);
             stats.generated(chapter);
             stats.events+=chapter.path("events").size();
-            db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?) "+
+            if(!stats.benchmark()) db.update("INSERT INTO eh_comic_chapter(run_id,chapter_no,pages,story) VALUES(?,?,?,?) "+
                     "ON DUPLICATE KEY UPDATE pages=VALUES(pages),story=VALUES(story)",
                     run,window.getKey()+1,json.writeValueAsString(batch.stream().flatMap(p->p.pages().stream()).toList()),
                     chapter.toString());
@@ -254,7 +289,7 @@ public class ComicNarrative {
         var args=new ArrayList<Object>();
         args.add(run);
         args.addAll(completed);
-        db.update("DELETE FROM eh_comic_chapter WHERE run_id=? AND chapter_no NOT IN ("+
+        if(!stats.benchmark()) db.update("DELETE FROM eh_comic_chapter WHERE run_id=? AND chapter_no NOT IN ("+
                 String.join(",",Collections.nCopies(completed.size(),"?"))+")",args.toArray());
         while(layer.size()>6) {
             List<Part> next=new ArrayList<>();
@@ -279,17 +314,23 @@ public class ComicNarrative {
             story=stage(gid,continuity.withIndex(layer),true,false,model,stats,prompt,pulse);
         } catch(RestClientException | IllegalArgumentException failure) {
             // Do not disguise transport, authentication or configuration failures as successful generation.
-            if(!stats.v4 || !(failure instanceof IllegalArgumentException ||
+            if(stats.benchmark() || !stats.v4 || !(failure instanceof IllegalArgumentException ||
                     failure instanceof org.springframework.web.client.RestClientResponseException http
                             && http.getStatusCode().value()==422)) throw failure;
             story=reviewDraft(originals,model,ComicProgress.reason(failure));
             if(story==null) throw failure;
         }
+        if(stats.benchmark()) model=stats.candidateVersion;
+        ObjectNode original=stats.v48?story.deepCopy():null;
         if(ledger!=null) ledger.finish((ObjectNode)story);
-        if(stats.v46) ((ObjectNode)story).put("narrativeVersion",stats.v47?"v4.7":"v4.6").put("verificationModel",verifier);
+        if(stats.v48) ComicAssessment.clean((ObjectNode)story,original,pages,stats);
+        if(stats.v46) ((ObjectNode)story).put("narrativeVersion",stats.v48?"v4.8":stats.v47?"v4.7":"v4.6").put("verificationModel",verifier);
         var sample=stats.profile ? auditPages(pages,story,continuity.reviewPages()) : auditPages(pages,story);
         JsonNode audit=null;
-        if(timeline && !sample.isEmpty()) {
+        if(stats.v48 && !sample.isEmpty()) {
+            ComicProgress.phase(pulse,"AUDIT",0,1);
+            audit=ComicAssessment.review(evidence,story,sample,verifier,stats,pulse);
+        } else if(timeline && !sample.isEmpty()) {
             ComicProgress.phase(pulse,"AUDIT",0,1);
             try {
                 var draft=(ObjectNode)story.deepCopy();
@@ -310,7 +351,7 @@ public class ComicNarrative {
             purity.set("excludedPages",json.valueToTree(stats.excluded));
             purity.set("filteredPages",json.valueToTree(stats.filteredPages));
             if(ledger!=null) ledger.report(quality);
-            quality.put("qualityVersion",stats.v47?"v4.7":stats.v46?"v4.6":stats.v45?"v4.5":stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
+            quality.put("qualityVersion",stats.v48?"v4.8":stats.v47?"v4.7":stats.v46?"v4.6":stats.v45?"v4.5":stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
             if(stats.v4) {
                 quality.set("ocrLayers",json.valueToTree(stats.layers));
                 purity.put("echoes",stats.echoes);
@@ -322,7 +363,8 @@ public class ComicNarrative {
             if(stats.v45) {
                 quality.put("evidenceAnchors",ledger.anchors((ObjectNode)story));
                 ComicRevision.assess((ObjectNode)story,quality,pages.size());
-                if(stats.v47) ComicQuality.review((ObjectNode)story,quality,model,verifier);
+                if(stats.v48) ComicAssessment.assess((ObjectNode)story,original,quality,stats,pages,model);
+                else if(stats.v47) ComicQuality.review((ObjectNode)story,quality,model,verifier);
             }
         }
         return new Result(story,quality);
@@ -430,7 +472,7 @@ public class ComicNarrative {
                 warnings.add("整本生成未通过校验，当前草稿仅由分段证据整理，可能包含剧透。请逐段核对或重试。");
                 score-=25;
             }
-            if(s.classified<s.selected) warnings.add("部分页面缺少 CoSMo 分类，已沿用本地判断");
+            if(!s.benchmark() && s.classified<s.selected) warnings.add("部分页面缺少 CoSMo 分类，已沿用本地判断");
             if(!s.review.isEmpty()) warnings.add("存在跨作品重复页或分类分歧，请核对页面用途");
             if(s.fallbacks>0) { warnings.add("部分分段生成失败，已保留原页摘录，请复核"); score-=10; }
         }

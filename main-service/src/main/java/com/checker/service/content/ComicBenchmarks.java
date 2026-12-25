@@ -18,10 +18,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 @Slf4j
 public class ComicBenchmarks {
-    public record Target(long gid,int page) {}
+    public record Reference(int page,List<String> terms) {}
+    public record Target(long gid,int page,List<Reference> references) {
+        public Target(long gid,int page) { this(gid,page,List.of()); }
+    }
     public record Plan(String label,List<Target> targets,List<String> models,String reuse) {}
     public record Review(int rating,String note) {}
-    record Frozen(long gid,int page,ComicComparison.Sample evidence) {}
+    record Frozen(long gid,int page,ComicComparison.Sample evidence,List<Reference> references,List<String> reviewers) {
+        Frozen(long gid,int page,ComicComparison.Sample evidence) { this(gid,page,evidence,List.of(),null); }
+    }
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final ComicComparison comparison;
@@ -71,6 +76,7 @@ public class ComicBenchmarks {
                 plan.models==null || plan.models.size()<2 || plan.models.size()>3 ||
                 new HashSet<>(plan.models).size()!=plan.models.size())
             throw new IllegalArgumentException("请填写批次名并选择两个或三个不同模型");
+        if(plan.models.stream().anyMatch(Objects::isNull)) throw new IllegalArgumentException("候选模型为空");
         var cases=new ArrayList<Frozen>();
         if(plan.reuse!=null && !plan.reuse.isBlank()) {
             for(var entry:samples(plan.reuse)) cases.add(json.convertValue(entry,Frozen.class));
@@ -78,16 +84,34 @@ public class ComicBenchmarks {
             if(plan.targets==null || plan.targets.isEmpty() || plan.targets.size()>12 ||
                     new HashSet<>(plan.targets).size()!=plan.targets.size())
                 throw new IllegalArgumentException("请提供 1 至 12 组不重复的画廊和起始页");
+            var unique=new HashSet<String>();
             for(var t:plan.targets) {
                 if(t==null) throw new IllegalArgumentException("缺少画廊编号");
                 var req=new ComicComparison.Request(t.gid,t.page,plan.models.get(0),null,null);
-                cases.add(new Frozen(t.gid,t.page,comparison.prepare(req)));
+                if(!unique.add(t.gid+"/"+t.page)) throw new IllegalArgumentException("画廊和起始页重复");
+                var sample=comparison.prepare(req);
+                var refs=t.references==null?List.<Reference>of():t.references;
+                if(refs.size()>12 || new HashSet<>(refs).size()!=refs.size())
+                    throw new IllegalArgumentException("每组最多标注 12 个不同事件");
+                for(var ref:refs) {
+                    if(ref==null || ref.terms==null || ref.terms.isEmpty() || ref.terms.size()>6
+                            || ref.terms.stream().anyMatch(x->x==null || x.length()>60 || x.isBlank()
+                            || !x.matches(".*[\\p{L}\\p{N}].*"))
+                            || sample.parts().stream().noneMatch(part->part.pages().contains(ref.page)))
+                        throw new IllegalArgumentException("标注须使用本组实际正文页，每个事件需 1 至 6 个有效关键词");
+                }
+                cases.add(new Frozen(t.gid,t.page,sample,refs,null));
             }
         }
         var caps=ai.capabilities();
         String judge=caps.at("/verify/version").asText("");
-        if(judge.isBlank() || !"sample-2".equals(caps.path("comparisonVersion").asText()))
-            throw new IllegalArgumentException("请确认 V4.7 评测和核验模型可用");
+        boolean full="sample-3".equals(caps.path("comparisonVersion").asText());
+        if(!full && cases.stream().anyMatch(f->f.references!=null && !f.references.isEmpty()))
+            throw new IllegalArgumentException("带标注评测需要 V4.8 节点");
+        if(full) cases.replaceAll(f->new Frozen(f.gid,f.page,f.evidence,
+                f.references==null?List.of():f.references,List.copyOf(plan.models)));
+        if(judge.isBlank() || !full && !"sample-2".equals(caps.path("comparisonVersion").asText()))
+            throw new IllegalArgumentException("请确认节点的模型评测和核验能力可用");
         var available=new HashSet<String>();
         for(var m:ai.runtime(null).at("/story/choices")) available.add(m.path("id").asText(""));
         if(!available.containsAll(plan.models)) throw new IllegalArgumentException("候选模型已变化，请刷新模型列表");
@@ -164,7 +188,7 @@ public class ComicBenchmarks {
     void next() {
         db.update("""
                 UPDATE eh_comic_trial SET state='FAILED',error='执行中断，请复用测试集重试',finished_at=NOW(3)
-                WHERE state='RUNNING' AND started_at<NOW()-INTERVAL 15 MINUTE
+                WHERE state='RUNNING' AND COALESCE(heartbeat_at,started_at)<NOW()-INTERVAL 15 MINUTE
                 """);
         if(exists("SELECT EXISTS(SELECT 1 FROM eh_comic_trial WHERE state='RUNNING')")) return;
         var rows=db.queryForList("""
@@ -184,8 +208,10 @@ public class ComicBenchmarks {
                     ((Number)row.get("sample_no")).intValue()),Frozen.class);
             var req=new ComicComparison.Request(frozen.gid,frozen.page,(String)row.get("model"),
                     frozen.evidence.fingerprint(),(String)row.get("judge"));
-            var result=comparison.execute(req,frozen.evidence);
-            if(!"v4.7".equals(result.path("version").asText())) throw new IllegalArgumentException("评测版本变化");
+            boolean full=frozen.reviewers!=null;
+            Runnable pulse=()->db.update("UPDATE eh_comic_trial SET heartbeat_at=NOW(3) WHERE id=? AND state='RUNNING'",id);
+            var result=full?comparison.pipeline(req,frozen,ai.capabilities(),pulse):comparison.execute(req,frozen.evidence);
+            if(!(full?"v4.8":"v4.7").equals(result.path("version").asText())) throw new IllegalArgumentException("评测版本变化");
             db.update("""
                     UPDATE eh_comic_trial SET state='DONE',result=?,finished_at=NOW(3)
                     WHERE id=? AND state='RUNNING'

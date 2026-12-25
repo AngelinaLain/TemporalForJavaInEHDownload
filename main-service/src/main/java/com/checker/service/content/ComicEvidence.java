@@ -143,6 +143,17 @@ public class ComicEvidence {
         return request(parts,last,version,prompt,heartbeat,window,true,"v4.7");
     }
 
+    JsonNode checkLayers(List<?> items) {
+        return http.postForObject(BASE+"/verify-claims",Map.of("items",items,"policy","roles-3"),JsonNode.class);
+    }
+
+    JsonNode auditLayers(JsonNode story,List<Part> pages,String reviewer,Runnable heartbeat) {
+        var body=new HashMap<String,Object>(Map.of("policy","audit-2","story",story,"segments",pages));
+        if(reviewer!=null) body.put("reviewer",reviewer);
+        heartbeat.run();
+        return ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/evaluate",body,JsonNode.class));
+    }
+
     JsonNode checkRoles(List<?> items) {
         return http.postForObject(BASE+"/verify-claims",Map.of("items",items,"policy","roles-2"),JsonNode.class);
     }
@@ -157,9 +168,15 @@ public class ComicEvidence {
 
     private JsonNode request(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,
                              boolean timeline,boolean profile,String narrative) {
+        return request(parts,last,version,prompt,heartbeat,timeline,profile,narrative,null);
+    }
+
+    JsonNode request(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,
+                     boolean timeline,boolean profile,String narrative,String candidate) {
         heartbeat.run();
         Map<String,Object> body=new HashMap<>(Map.of("segments",parts,"final",last,"promptVersion",version,
                 "prompt",prompt,"timeline",timeline));
+        if(candidate!=null) body.put("candidate",candidate);
         if(profile) body.put("profileVersion",ComicProfiles.VERSION);
         if(narrative!=null) body.put("narrativeVersion",narrative);
         var result=ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/summary",body,JsonNode.class));

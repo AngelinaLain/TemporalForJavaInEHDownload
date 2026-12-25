@@ -67,7 +67,7 @@
         </section>
         <section v-if="node.story">
           <div class="subhead">
-            <b>{{ node.story.split?'漫画理解 V4.7 · 模型分工':'剧情摘要与画面描述 · Qwen3-VL' }}</b>
+            <b>{{ node.story.split?'漫画理解 V4.8 · 模型分工':'剧情摘要与画面描述 · Qwen3-VL' }}</b>
             <el-tag :type="node.story.loaded?'success':'info'">
               {{ activeStory ? '已载入 · '+modelTitle(activeStory.model)+' · '+storyDevice(activeStory.device) : '按需加载' }}
             </el-tag>

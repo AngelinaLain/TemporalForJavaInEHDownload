@@ -13,18 +13,19 @@
       <span v-if="quality.claims.unavailable">其中核验不可用 {{ quality.claims.unavailable }}</span>
     </div>
     <div v-if="quality.independent" class="bar">
-      <b>独立规则检查 {{ quality.independent.score }} / 100</b>
+      <b>{{ quality.qualityVersion==='v4.8'?'综合证据评分':'独立规则检查' }} {{ quality.independent.score ?? '未评分' }}</b>
       <span>事件覆盖 {{ quality.independent.eventPages }} / {{ quality.independent.pages }} 页</span>
       <span>成稿有据 {{ quality.independent.backed }} / {{ quality.independent.sentences }} 句</span>
       <span>与原页文字或画面描述有重合 {{ quality.independent.anchors }} 句</span>
       <span>处理冲突 {{ quality.independent.conflicts }} 处 · 字段重复 {{ quality.independent.duplicates }} 处</span>
-      <template v-if="quality.qualityVersion==='v4.7'">
+      <template v-if="['v4.7','v4.8'].includes(quality.qualityVersion)">
         <span>方向颠倒 {{ quality.independent.reversed }} · 明确冲突 {{ quality.independent.contradictions }} · 证据不足 {{ quality.independent.insufficient }}</span>
-        <span>{{ quality.independent.selfReview?'同模型自评':'独立模型核验' }} · 画面依据 {{ quality.independent.visualClaims }} 条</span>
+        <span>{{ !quality.audit?'无有效核验':quality.independent.selfReview?'同模型自评':'独立模型核验' }} · 画面依据 {{ quality.independent.visualClaims }} 条</span>
         <span v-if="quality.independent.ceiling!=null">核验评分上限 {{ quality.independent.ceiling }}</span>
       </template>
-      <span>模型原评分 {{ quality.independent.modelScore ?? '不可用' }}</span>
+      <span v-if="quality.qualityVersion!=='v4.8'">模型原评分 {{ quality.independent.modelScore ?? '不可用' }}</span>
     </div>
+    <ComicAssessment :quality="quality" :story="parse(book?.draft)" />
     <el-alert v-if="quality.finalFallback" type="warning" :closable="false"
       :title="'整本生成未通过校验（'+quality.fallbackReason+'），请核对草稿及原页，可能包含剧透。'"/>
     <div class="bar" v-if="quality.failedPages?.length">部分取证失败
@@ -72,7 +73,7 @@
       </article>
     </details>
     <ul v-if="quality.warnings.length"><li v-for="item in quality.warnings" :key="item">{{ item }}</li></ul>
-    <small>本地模型二次核对了 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
+    <small>有效复核覆盖 {{ quality.checkedPages.length }} 页的摘录。分数用于安排复核顺序，不能代表准确率。仅评估生成时的草稿。</small>
   </section>
   <ComicProfilePanel v-if="chapters.length && Number(book.algorithm_version)>=3 && ['FAILED','REVIEW'].includes(book.status)"
                      :book="book" @locate="select" />
@@ -223,6 +224,7 @@
 </template>
 
 <script setup>
+import ComicAssessment from './ComicAssessment.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import api from '../../api'

@@ -19,12 +19,14 @@ final class ComicFeatures {
     private final ObjectMapper json;
     private final ObjectNode document;
     private final boolean strict;
+    private final JsonNode search;
 
     ComicFeatures(ObjectMapper json,JsonNode story) {
         this.json=json;
         document=json.createObjectNode();
+        search=story.path("searchMetadata");
         strict=story.has("factChecks");
-        for(String field:List.of("identities","timeline","factChecks","narrativeVersion","verificationModel","visualTracks","entityMentions","changes","repairs"))
+        for(String field:List.of("searchMetadata","excludedEntities","contentLabels","identities","timeline","factChecks","narrativeVersion","verificationModel","visualTracks","entityMentions","changes","repairs"))
             if(story.has(field)) document.set(field,story.get(field));
         for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",
@@ -67,6 +69,17 @@ final class ComicFeatures {
     }
 
     private void add(Signal signal,int page) {
+        if(search.isObject()) {
+            String group=switch(signal.kind) {
+                case "character" -> "characters";
+                case "setting" -> "locations";
+                case "relationship" -> "relationships";
+                default -> "terms";
+            };
+            if(!ComicAssessment.contains(search.path(group),signal.value) &&
+                    !(group.equals("relationships") && ComicAssessment.contains(search.path(group),
+                            signal.source+"与"+signal.target+"："+signal.value))) return;
+        }
         if(ComicPurity.supplemental(signal.value) || ComicPurity.supplemental(signal.source)
                 || ComicPurity.supplemental(signal.target) || ComicPurity.placeholder(signal.value)
                 || ComicPurity.placeholder(signal.source) || ComicPurity.placeholder(signal.target)) return;
