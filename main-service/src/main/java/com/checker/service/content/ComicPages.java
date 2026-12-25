@@ -52,6 +52,7 @@ public class ComicPages {
     }
 
     static String dialogue(JsonNode page) {
+        if(page.has("ocrLayers")) return ComicOcrLayers.lines(page);
         var lines=new ArrayList<String>();
         String previous="";
         for(var line:page.path("blocks")) {

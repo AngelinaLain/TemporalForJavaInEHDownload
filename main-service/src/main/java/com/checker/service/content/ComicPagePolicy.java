@@ -54,7 +54,7 @@ final class ComicPagePolicy {
         if(page.path("manualInclude").asBoolean()) return true;
         for(var b:page.path("blocks")) {
             String s=compact(b.path("text").asText(""));
-            if(b.path("accepted").asBoolean() && !s.isEmpty() && (b.path("manual").asBoolean()
+            if(!ComicOcrLayers.auxiliary(b) && b.path("accepted").asBoolean() && !s.isEmpty() && (b.path("manual").asBoolean()
                     || speech(b) && !promo(s) && !JOIN.matcher(s).find() && !STAFF.matcher(s).find())) return true;
         }
         int panels=0;
@@ -119,6 +119,7 @@ final class ComicPagePolicy {
         boolean continuous=role.path("prevStory").asBoolean() && role.path("nextStory").asBoolean();
         boolean candidate=needsReview(page,role);
         filterLocal(page,cue);
+        ComicOcrLayers.classify(page);
         boolean hint=storyHint(page);
         boolean caption=!"afterword".equals(cue) && plainNarration(page);
         boolean story=hint || caption || continuous || "characters".equals(cue) || STORY.contains(visual) || "present".equals(narrative);

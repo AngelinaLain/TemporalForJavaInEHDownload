@@ -132,6 +132,44 @@ class ComicV4Test {
         assertFalse(ComicPages.dialogue(p).contains("淘宝"));
     }
 
+    @Test void keepCountsAsEvidenceButNotAsCastOrDialogue() {
+        var p=page("one","two","我的","名字叫","小光","four","three","one","two","距离出发还有四天！！","ふう","不能确认");
+        for(int i:List.of(2,3,4)) ((ObjectNode)p.at("/blocks/"+i)).put("bubbleId","r3");
+        ((ObjectNode)p.at("/blocks/11")).put("review",true);
+        ComicPageRoles.decide(p,json.createObjectNode(),false);
+        assertEquals(6,p.at("/ocrLayers/rhythm").asInt());
+        assertEquals(1,p.at("/ocrLayers/sound").asInt());
+        String words=ComicPages.dialogue(p);
+        assertTrue(words.contains("对白：我的名字叫小光"));
+        assertTrue(words.contains("还有四天"));
+        assertTrue(words.contains("存疑：不能确认"));
+        assertFalse(words.contains("one") || words.contains("r3") || words.contains("ふう"));
+        assertTrue(p.at("/blocks/0/accepted").asBoolean());
+        assertFalse(p.at("/blocks/0").has("filterReason"));
+        ((ObjectNode)p.at("/blocks/0")).put("manual",true);
+        ComicOcrLayers.classify(p);
+        assertTrue(ComicPages.dialogue(p).contains("人工修订：one"));
+        var ordinary=page("one","two","three","Four days left!");
+        ComicOcrLayers.classify(ordinary);
+        assertTrue(ComicPages.dialogue(ordinary).contains("one"));
+    }
+
+    @Test void draftRequiresPageBackedMaterialAndNeverCopiesRawOcr() {
+        var service=new ComicNarrative(null,null,json);
+        var p=new ComicV3Test().window(3).put("fallback",true).put("summary","[-/r1] 不可信原文");
+        ((ObjectNode)p.at("/events/0")).put("page",42);
+        assertNull(service.reviewDraft(List.of(p),"local","422"));
+        var draft=service.reviewDraft(List.of(p,new ComicV3Test().window(6)),"local","422");
+        assertTrue(draft.get("fallback").asBoolean());
+        assertFalse(draft.toString().contains("不可信原文"));
+        assertEquals("[6]",draft.get("evidencePages").toString());
+        var stats=new ComicNarrative.Stats();
+        stats.v4=true;
+        var grade=service.grade(draft,null,List.of(),stats,1,0);
+        assertTrue(grade.get("requiresReview").asBoolean());
+        assertTrue(grade.get("finalFallback").asBoolean());
+    }
+
     @Test void rejectInvalidShadowBatch() {
         var result=json.createObjectNode().put("version","test").put("mode","shadow");
         var p=result.putArray("results").addObject().put("number",1).put("label","story").put("confidence",1);
@@ -211,6 +249,20 @@ class ComicV4Test {
         assertEquals("乘车出发",first.at("/events/0/action").asText());
         assertEquals(5,first.path("evidencePages").size());
         assertEquals(6,((List<?>)details.overview(gid,run).get("roles")).size());
+        var v43=new ComicNarrative.Stats();
+        v43.profile=v43.v4=v43.v43=true;
+        v43.size=v43.selected=6;
+        var chapter=new ComicV3Test().window(1);
+        chapter.putObject("qualityReport").putArray("repaired").add("summary");
+        when(ai.narrative(anyList(),eq(false),anyString(),anyString(),any(),eq(true)))
+                .thenReturn(chapter,new ComicV3Test().window(6));
+        when(ai.narrative(anyList(),eq(true),anyString(),anyString(),any(),eq(false)))
+                .thenThrow(new HttpClientErrorException(HttpStatus.UNPROCESSABLE_ENTITY));
+        var retry=new ComicNarrative(ai,db,json).generate(gid,run,roles.parts(gid,run),prompts.active(),caps,v43,Set.of(),()->{});
+        assertTrue(retry.quality().path("finalFallback").asBoolean());
+        assertEquals(1,retry.quality().at("/purity/repaired/summary").asInt());
+        assertEquals("v4.3",retry.quality().path("qualityVersion").asText());
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM eh_comic_stage_cache WHERE gid=? AND result->>'$.fallback'='true'",Integer.class,gid));
         db.update("UPDATE eh_comic_content SET status='REVIEW' WHERE gid=?",gid);
         assertEquals(1,details.correct(gid,new ComicPages.Correction(run,1,Map.of("@includePage","-1"))));
         assertTrue(details.prepare(gid,1,page("车站"),false,"rtl").path("manualExclude").asBoolean());

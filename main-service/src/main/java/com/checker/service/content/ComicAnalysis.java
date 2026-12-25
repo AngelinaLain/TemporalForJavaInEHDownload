@@ -133,6 +133,7 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
+            stats.v43=v4 && "v4.3".equals(caps.path("narrativeVersion").asText());
             if(!vision && !ocr && !worker) throw new IllegalStateException();
             var parts=new ArrayList<ComicEvidence.Part>();
             Set<String> sources=new TreeSet<>();
@@ -234,7 +235,7 @@ public class ComicAnalysis implements ComicContentActivity {
                             if(v3) img=ComicArchive.jpeg(zip,pages.get(n-1),detail);
                             String task=prompt.vision();
                             if(v3) task=limit(task,7900)+"。只描述正文，忽略水印、宣传、招募、店铺和网页信息。";
-                            var desc=page(gid,n,"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
+                            var desc=page(gid,n,stats.v43?"scene":"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
                             if(desc.has("events") && (!desc.path("events").isEmpty() || !desc.path("scene").asText("").isBlank())) {
                                 if(useLayout) {
                                     // Ignore request IDs, timings and MySQL JSON key order when caching the story.
@@ -272,7 +273,7 @@ public class ComicAnalysis implements ComicContentActivity {
             JsonNode story;
             String quality=null;
             if(useLayout) {
-                error="本地剧情生成未完成，请核对分段和页面证据后重试";
+                error=v4?"剧情生成未通过校验，请核对分段、引用及重复内容后重试":"本地剧情生成未完成，请核对分段和页面证据后重试";
                 var result=narrative.generate(gid,runId,parts,prompt,caps,stats,failures,pulse);
                 story=result.story();
                 if(v3) {
@@ -299,7 +300,7 @@ public class ComicAnalysis implements ComicContentActivity {
             String reason=ComicProgress.reason(failure);
             log.warn("漫画分析 gid={} run={} cause={} step={}",gid,runId,reason,error);
             db.update("UPDATE eh_comic_content SET status=?,last_error=?,duration_ms=? WHERE gid=? AND run_id=?",
-                    review?"REVIEW":"FAILED",review?"正文证据不足，请人工确认":error+"（"+reason+"）",System.currentTimeMillis()-start,gid,runId);
+                    review?"REVIEW":"FAILED",error+"（"+reason+"）",System.currentTimeMillis()-start,gid,runId);
             if(!review) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure(
                     error+" ("+reason+")","ComicGenerationFailed");
         }

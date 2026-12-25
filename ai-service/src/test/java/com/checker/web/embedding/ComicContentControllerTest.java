@@ -65,6 +65,11 @@ class ComicContentControllerTest {
                         .param("kind","role").param("pageNumber","2").param("language","zh").param("direction","rtl"))
                 .andExpect(status().isOk());
         verify(imageAi).comic(eq("vision/page-role"),any());
+        mvc.perform(multipart("/api/ai/embedding/content/page")
+                        .file(new MockMultipartFile("image","page.jpg","image/jpeg",new byte[]{1}))
+                        .param("kind","scene").param("pageNumber","2").param("language","zh").param("direction","rtl"))
+                .andExpect(status().isOk());
+        verify(imageAi).comic(eq("vision/scene"),any());
     }
 
     @Test

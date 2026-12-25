@@ -7,9 +7,26 @@
     </div>
     <div>原页证据 {{ quality.covered }} / {{ quality.selected }} 页，整本 {{ quality.totalPages }} 页 ·
       {{ quality.events }} 件事件 · {{ quality.blocks }} 个文字区域，存疑 {{ quality.uncertain }}，过滤 {{ quality.ignored }}，人工修订 {{ quality.manual }}</div>
+    <el-alert v-if="quality.finalFallback" type="warning" :closable="false"
+      :title="'整本生成未通过校验（'+quality.fallbackReason+'），已用分段证据整理待核草稿，可能包含剧透。'"/>
+    <div class="bar" v-if="quality.failedPages?.length">部分取证失败
+      <el-button v-for="n in quality.failedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
+    </div>
+    <details v-if="quality.ocrLayers">
+      <summary>OCR 语义分层 · 节拍 {{ quality.ocrLayers.rhythm || 0 }} 处，拟声 {{ quality.ocrLayers.sound || 0 }} 处</summary>
+      <div class="bar"><span v-for="(count,key) in quality.ocrLayers" :key="key">{{ semanticNames[key] || key }} {{ count }}</span></div>
+      <small>节拍与拟声仅在原页显示。框外和存疑文字供参考，人工修订优先。</small>
+    </details>
     <details v-if="quality.purity">
       <summary>内容净化 · 未纳入剧情 {{ quality.purity.excludedPages.length }} 页，过滤 {{ quality.purity.filteredBlocks }} 个文字区域</summary>
       <div>定位二维码 {{ quality.purity.qrBoxes }} 个 · 移除生成内容 {{ quality.purity.filteredItems }} 项 · 质量重写 {{ quality.purity.qualityRetries }} 次</div>
+      <div v-if="quality.purity.repaired" class="bar">
+        <span>去除重复整句 {{ quality.purity.echoes }} 处</span>
+        <span v-for="(count,field) in quality.purity.repaired" :key="field">
+          {{ fields[field] || field }}修复 {{ count }} 次
+          （重复 {{ quality.purity.issues?.[field+'/loop'] || 0 }}，清理后为空 {{ quality.purity.issues?.[field+'/empty'] || 0 }}）
+        </span>
+      </div>
       <div v-if="quality.purity.excludedPages.length">未纳入剧情
         <el-button v-for="n in quality.purity.excludedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
       </div>
@@ -71,7 +88,7 @@
     </el-collapse-item>
     <el-collapse-item v-if="chapters.length" title="分段剧情与事件证据（包含剧透）">
       <article v-for="{chapter_no,pages:nums,story} in chapters" :key="chapter_no">
-        <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong> <el-tag v-if="story.fallback" type="warning">分段生成失败 · 原页摘录</el-tag>　{{ story.summary }}
+        <strong>第 {{ nums[0] }}–{{ nums.at(-1) }} 页</strong> <el-tag v-if="story.fallback" type="warning">分段降级 · {{ story.fallbackReason }} · 原页摘录</el-tag>　{{ story.summary }}
         <div v-for="start in story.storyStarts" :key="'start'+start.page">
           <el-button link type="primary" @click="select(start.page)">第 {{ start.page }} 页</el-button> 分篇线索 · {{ start.cue }}
         </div>
@@ -160,11 +177,12 @@
           <article v-for="b in detail.blocks" :key="b.id" :ref="el=>lines[b.id]=el" :class="{active:b.id===focus}" @focusin="focus=b.id" @click="focus=b.id">
             <div>#{{ b.order }} · {{ b.orientation==='vertical'?'竖排':b.orientation==='horizontal'?'横排':'方向未知' }}
               · {{ b.kind==='sfx'?'拟声词':(b.bubbleId || '框外') }} · {{ b.engine || 'OCR' }} · {{ b.scoreKind==='heuristic'?'文本估分':'综合分' }} {{ Math.round(100*b.score) }}
-              <el-tag size="small" v-if="b.manual">人工</el-tag>
+              <el-tag size="small" v-if="b.semanticLayer">{{ semanticNames[b.semanticLayer] || b.semanticLayer }}</el-tag>
+              <el-tag size="small" v-else-if="b.manual">人工</el-tag>
               <el-tag size="small" v-else-if="!b.accepted || b.review" type="warning">{{ b.accepted?'存疑':'已过滤' }}</el-tag>
             </div>
-            <div v-if="b.filterReason" class="bar">
-              <small>{{ b.filterReason }}</small>
+            <div v-if="b.filterReason || ['rhythm','sound'].includes(b.semanticLayer)" class="bar">
+              <small>{{ b.filterReason || "只保留在原页，未送入剧情" }}</small>
               <el-checkbox v-if="editable" v-model="restored[b.id]">恢复正文</el-checkbox>
             </div>
             <el-input type="textarea" autosize v-model="edits[b.id]" :readonly="!editable" maxlength="1000"/>
@@ -206,6 +224,8 @@ const manualValue=d=>d?.manualExclude?'-1':d?.manualInclude?'1':'0'
 const restored=ref({}), includePage=ref(false)
 const edits=ref({}), saving=ref(false), loading=ref(false), focus=ref(''), viewer=ref(null), url=ref('')
 const lines={}, labels={panel:'分镜',bubble:'气泡',text:'文字',order:'顺序'}
+const semanticNames={dialogue:'对白',narration:'旁白',unplaced:'框外参考',uncertain:'存疑',manual:'人工修订',filtered:'已过滤',rhythm:'节拍',sound:'拟声'}
+const fields={summary:'简介或分段',detailedSummary:'详细剧情',plot:'情节',background:'背景',mainConflict:'主要冲突',endingType:'结局',contentType:'类型',language:'语言'}
 const verdict={supported:'有依据',contradicted:'有冲突',uncertain:'不确定',absent:'未涉及'}
 const layers=ref({panel:true,bubble:true,text:true,order:true})
 const index=computed(()=>pages.value.indexOf(current.value))
