@@ -24,7 +24,7 @@ final class ComicFeatures {
         this.json=json;
         document=json.createObjectNode();
         strict=story.has("factChecks");
-        for(String field:List.of("identities","timeline","factChecks","narrativeVersion","visualTracks","entityMentions","changes","repairs"))
+        for(String field:List.of("identities","timeline","factChecks","narrativeVersion","verificationModel","visualTracks","entityMentions","changes","repairs"))
             if(story.has(field)) document.set(field,story.get(field));
         for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",
@@ -35,7 +35,7 @@ final class ComicFeatures {
             var verified=new LinkedHashSet<String>();
             for(var entry:story.path("factChecks"))
                 if(Set.of("statement","event").contains(entry.path("kind").asText())
-                        && "supported".equals(entry.path("verdict").asText()))
+                        && "supported".equals(entry.path("verdict").asText()) && entry.path("weight").asDouble(1)>=1)
                     verified.add(entry.path("claim").asText());
             put("plot",String.join("\n",verified));
         } else put("plot",join(story,"detailedSummary","plot","background","mainConflict"));
@@ -82,7 +82,7 @@ final class ComicFeatures {
             if(chapter.hasNonNull(key)) c.set(key,chapter.get(key));
         var input=new StringJoiner("\n");
         if(!strict && !chapter.has("factChecks")) input.add(chapter.path("summary").asText());
-        for(var event:chapter.path("events")) input.add(event.path("action").asText());
+        for(var event:chapter.path("events")) if(!event.path("visualOnly").asBoolean()) input.add(event.path("action").asText());
         put("chapter-"+number,input.toString());
         for(var f:chapter.path("facets")) {
             int page=f.path("page").asInt();

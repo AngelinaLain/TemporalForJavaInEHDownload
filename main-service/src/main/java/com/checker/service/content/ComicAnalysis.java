@@ -133,7 +133,9 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
-            stats.v46=v4 && "v4.6".equals(caps.path("narrativeVersion").asText())
+            stats.v47=v4 && "v4.7".equals(caps.path("narrativeVersion").asText())
+                    && "roles-2".equals(caps.path("roleCheckVersion").asText());
+            stats.v46=stats.v47 || v4 && "v4.6".equals(caps.path("narrativeVersion").asText())
                     && "claims-1".equals(caps.path("claimVersion").asText());
             stats.v45=stats.v46 || v4 && "v4.5".equals(caps.path("narrativeVersion").asText())
                     && "claims-1".equals(caps.path("claimVersion").asText());
@@ -243,6 +245,7 @@ public class ComicAnalysis implements ComicContentActivity {
                             String task=prompt.vision();
                             if(v3) task=limit(task,7900)+"。只描述正文，忽略水印、宣传、招募、店铺和网页信息。";
                             boolean tracking=stats.v45 && "crop-1".equals(caps.path("trackingVersion").asText());
+                            if(stats.v47 && tracking) task=limit(task,7740)+"。外观特征版本 "+limit(caps.path("cropEncoder").asText("gray-1"),200);
                             var desc=page(gid,n,tracking?"tracks":stats.v43?"scene":"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
                             if(tracking) {
                                 stats.visual.put(n,desc);

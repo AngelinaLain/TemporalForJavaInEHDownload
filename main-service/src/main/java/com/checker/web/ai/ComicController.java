@@ -21,7 +21,7 @@ public class ComicController {
     private final ComicQueue queue;
     private final ComicPages pages;
     private final ComicProfiles profiles;
-    private final ComicComparison comparison;
+    private final ComicBenchmarks benchmarks;
 
     @GetMapping("/{gid}/runs/{run}/metadata")
     public Result<?> profile(@PathVariable("gid") long gid,@PathVariable("run") String run) {
@@ -137,6 +137,7 @@ public class ComicController {
     }
 
     private boolean analysisBusy() {
+        if(benchmarks.busy()) return true;
         return Boolean.TRUE.equals(db.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM eh_comic_content WHERE status IN ('STARTING','RUNNING','QUEUED'))
                 """,Boolean.class));
@@ -168,9 +169,43 @@ public class ComicController {
     @PreAuthorize("hasRole('ADMIN')")
     public Result<?> compare(@RequestBody ComicComparison.Request request) {
         if(analysisBusy()) return Result.error(409,"请在漫画分析队列空闲时对照评测");
-        try { return Result.success(comparison.run(request)); }
+        try { return Result.success(benchmarks.single(request)); }
         catch(IllegalArgumentException invalid) { return Result.error(422,invalid.getMessage()); }
         catch(RestClientException down) { return Result.error(503,"评测不可用，请检查所选模型、内存和节点状态"); }
+    }
+
+    @PostMapping("/runtime/benchmarks")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> benchmark(@RequestBody ComicBenchmarks.Plan plan) {
+        try { return Result.success(benchmarks.create(plan)); }
+        catch(IllegalArgumentException invalid) { return Result.error(422,invalid.getMessage()); }
+        catch(RestClientException unavailable) { return Result.error(503,"无法确认节点配置"); }
+    }
+
+    @GetMapping("/runtime/benchmarks")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> benchmarks(@RequestParam(value="offset",defaultValue="0") int offset) {
+        return Result.success(benchmarks.list(offset));
+    }
+
+    @GetMapping("/runtime/benchmarks/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> results(@PathVariable("id") String id) {
+        try { return Result.success(benchmarks.detail(id)); }
+        catch(IllegalArgumentException invalid) { return Result.error(404,invalid.getMessage()); }
+    }
+
+    @PostMapping("/runtime/benchmarks/{id}/cancel")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> cancelBatch(@PathVariable("id") String id) {
+        return Result.success(benchmarks.cancel(id));
+    }
+
+    @PostMapping("/runtime/benchmarks/{id}/review/{trial}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<?> reviewTrial(@PathVariable("id") String id,@PathVariable("trial") long trial,
+                                 @RequestBody ComicBenchmarks.Review review) {
+        return benchmarks.review(id,trial,review)?Result.success(true):Result.error(422,"请为已完成的结果评 1 至 5 星，备注限 1000 字");
     }
 
     @GetMapping("/runtime")
@@ -183,6 +218,7 @@ public class ComicController {
     @PostMapping("/runtime")
     @PreAuthorize("hasRole('ADMIN')")
     public Result<?> configure(@RequestBody JsonNode change) {
+        if(benchmarks.busy()) return Result.error(409,"请等待模型评测完成或取消未执行项");
         if(change==null || !change.path("config").isObject() || !change.path("revision").isTextual())
             return Result.error(400,"运行配置不完整");
         if(Boolean.TRUE.equals(db.queryForObject("""

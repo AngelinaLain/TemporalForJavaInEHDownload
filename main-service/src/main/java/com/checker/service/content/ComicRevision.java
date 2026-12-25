@@ -50,7 +50,7 @@ final class ComicRevision {
         for(var row:checks) if("statement".equals(row.path("kind").asText())
                 && "contradicted".equals(row.path("verdict").asText()))
             bad.put(key(row.path("claim").asText()),row.path("page").asInt());
-        var safe=events.stream().filter(e->!bad.containsKey(key(e.path("action").asText())))
+        var safe=events.stream().filter(e->!e.path("visualOnly").asBoolean()).filter(e->!bad.containsKey(key(e.path("action").asText())))
                 .sorted(Comparator.comparingInt(e->e.path("page").asInt())).toList();
         var kept=new ArrayList<String>();
         for(String field:FIELDS) {
@@ -119,7 +119,7 @@ final class ComicRevision {
         for(var row:story.path("factChecks")) {
             if(!Set.of("event","statement","relationship").contains(row.path("kind").asText())) continue;
             total++;
-            if("supported".equals(row.path("verdict").asText())) {
+            if("supported".equals(row.path("verdict").asText()) && row.path("weight").asDouble(1)>=1) {
                 ok++;
                 confirmed.add(key(row.path("claim").asText()));
                 if("event".equals(row.path("kind").asText())) covered.add(row.path("page").asInt());

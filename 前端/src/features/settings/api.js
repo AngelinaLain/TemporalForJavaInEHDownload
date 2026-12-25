@@ -14,3 +14,10 @@ export const readImageRuntime = () => api.get('/comic-content/runtime', { silent
 export const saveImageRuntime = payload => api.post('/comic-content/runtime', payload, { timeout: 720000 })
 export const uploadComicModel = data => api.post('/comic-content/runtime/models/upload', data, { timeout: 180000, silent:true })
 export const compareComicModel = data => api.post('/comic-content/runtime/compare', data, { timeout: 720000, silent:true })
+
+const batches='/comic-content/runtime/benchmarks'
+export const listBatches = offset => api.get(batches,{params:{offset},silent:true})
+export const readBatch = id => api.get(batches+'/'+id,{silent:true})
+export const createBatch = data => api.post(batches,data,{silent:true,timeout:60000})
+export const stopBatch = id => api.post(batches+'/'+id+'/cancel',{}, {silent:true})
+export const rateTrial = (id,trial,data) => api.post(batches+'/'+id+'/review/'+trial,data,{silent:true})

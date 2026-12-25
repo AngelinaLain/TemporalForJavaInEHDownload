@@ -33,16 +33,20 @@
               </el-tag>
             </template></el-table-column>
             <el-table-column label="断言" prop="claim" min-width="178"/>
+            <el-table-column label="方向与依据" min-width="175"><template #default="{row}">
+              <div v-if="row.roles">{{ [row.roles.subject,row.roles.predicate,row.roles.target].filter(Boolean).join(' → ') }}</div>
+              <b v-if="row.reversed">方向相反</b> {{ row.source }} {{ row.reason }}
+            </template></el-table-column>
             <el-table-column label="本页摘录" min-width="168"><template #default="{row}">{{ row.quote || '未找到可核实摘录' }}</template></el-table-column>
           </el-table>
         </el-collapse-item>
         <el-collapse-item v-if="doc.identities" :title="'人物与事件时间线 · '+doc.identities.length+' 人，'+doc.timeline.length+' 件事件'">
           <div class="heading" v-for="person in doc.identities" :key="person.storyStartPage+'-'+person.name">
-            <b>{{ person.name }}</b><small v-if="person.storyStartPage">第 {{ person.storyStartPage }} 页起</small>
+            <b>{{ person.name }}</b><span v-if="person.aliases?.length">称呼或别名　{{ person.aliases.join("、") }}</span><small v-if="person.storyStartPage">第 {{ person.storyStartPage }} 页起</small>
             <el-button v-for="n in person.evidencePages" :key="n" link type="primary" @click="$emit('locate',n)">第 {{ n }} 页</el-button>
           </div>
           <div v-for="(event,index) in doc.timeline" :key="index">
-            <el-button link type="primary" @click="$emit('locate',event.page)">第 {{ event.page }} 页</el-button> {{ event.action }}
+            <el-button link type="primary" @click="$emit('locate',event.page)">第 {{ event.page }} 页</el-button> {{ event.action }} <small v-if="event.visualOnly">仅画面线索</small>
           </div>
           <small v-if="!doc.timeline.length">没有通过逐条核验的事件，请检查原页证据。</small>
         </el-collapse-item>
@@ -55,7 +59,7 @@
           <div v-for="track in doc.visualTracks" :key="track.label" class="heading">
             <b>{{ track.label }}</b>
             <el-button v-for="o in track.observations" :key="o.page" link type="primary" @click="$emit('locate',o.page)">
-              第 {{ o.page }} 页 · {{ o.appearance }} {{ o.state }}
+              第 {{ o.page }} 页 · {{ o.appearance }} {{ o.state }} {{ o.feature }}
             </el-button>
           </div>
           <div v-for="(change,i) in doc.changes" :key="'change'+i" class="heading">
@@ -109,7 +113,7 @@ const root='/comic-content/'+props.book.gid+'/runs/'+props.book.run_id
 const doc=ref(null), failed=ref(false), loading=ref(true), working=ref(false)
 const onlyPending=ref(false)
 const pending=computed(()=>(doc.value?.factChecks||[]).filter(item=>item.verdict!=='supported'))
-const kinds={visual:'状态线索',alias:'别名',term:'术语',character:'人物',location:'地点',statement:'剧情',event:'事件',relationship:'关系'}
+const kinds={organization:'组织',visual:'状态线索',alias:'别名',term:'术语',character:'人物',location:'地点',statement:'剧情',event:'事件',relationship:'关系'}
 const verdicts={supported:'有依据',uncertain:'存疑',contradicted:'冲突'}
 const forms={collection:'短篇合集',single:'单一故事',uncertain:'篇章待核对'}
 const labels={summary:'无剧透简介',plot:'剧情',detailedSummary:'详细简介',theme:'主题',genre:'题材',setting:'场景',emotion:'情绪',trope:'情节类型',keyword:'关键词',

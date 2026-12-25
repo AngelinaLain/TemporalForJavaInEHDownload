@@ -13,60 +13,19 @@
       <el-progress v-if="uploading" :percentage="progress" />
       <small>{{ transfer }}</small>
     </template>
-    <h4>模型质量对照</h4>
-    <p>按起始页取连续 5 页内已保存的 V4 正文证据，跳过排除页。各模型使用相同材料、提示词和当前核验模型。只评测这段文本，不影响草稿和搜索索引。</p>
-    <div class="line">
-      <el-input v-model.trim="gid" aria-label="画廊编号" placeholder="画廊 GID" :disabled="blocked" style="width:165px"/>
-      <span>起始页</span><el-input-number v-model="page" :min="1" :max="100000" :precision="0" :disabled="blocked"/>
-      <el-select v-model="selected" multiple :multiple-limit="3" :disabled="blocked" placeholder="选择 2 至 3 个模型" style="flex:1;min-width:240px">
-        <el-option v-for="m in node.story.choices" :key="m.id" :value="m.id" :label="m.id"/>
-      </el-select>
-      <el-button type="primary" :disabled="blocked || !valid" @click="run">开始对照</el-button>
-      <el-button v-if="testing" @click="stop=true">本轮后停止</el-button>
-      <el-button v-if="rows.length" :disabled="blocked" @click="download">导出 JSON</el-button>
-    </div>
-    <p v-if="testing">{{ testing }}</p>
-    <el-alert v-if="error" type="warning" :title="error" :closable="false"/>
-    <template v-if="rows.length">
-      <p>画廊 {{ sample.gid }} · 第 {{ rows[0].pages.join('、') }} 页 · 核验模型 {{ rows[0].judge }} · 证据 {{ rows[0].fingerprint.slice(0,12) }}</p>
-      <p>参考分由事实、人物、遗漏、串篇与噪声、原页字词重合及复读情况计算。自评可能偏向自身，缺少核验或疑似拒答时不评分。请核对原文后再决定是否启用。</p>
-      <div class="results">
-        <article v-for="r in rows" :key="r.model">
-          <strong>{{ r.model }}</strong>
-          <div class="line">
-            <el-tag :type="r.metrics?.score==null?'warning':'info'">{{ r.possibleRefusal?'疑似回避':states[r.status] || r.status }}</el-tag>
-            <b>{{ r.metrics?.score==null?'未评分':r.metrics.score+' / 100' }}</b>
-            <el-tag v-if="r.metrics?.selfReview" type="warning">同模型自评</el-tag>
-          </div>
-          <div>生成 {{ (r.generationMs/1000).toFixed(1) }} 秒 · 含核验 {{ (r.totalMs/1000).toFixed(1) }} 秒</div>
-          <template v-if="r.story">
-            <div>字词重合 {{ r.metrics.anchors }}/{{ r.metrics.sentences }} 句 · 详述与剧情相似度 {{ r.metrics.repeatPercent }}%</div>
-            <p>事实 {{ verdict[r.audit?.facts] || '未核验' }} · 人物 {{ verdict[r.audit?.cast] || '未核验' }}
-              {{ r.audit?.omissions?' · 可能遗漏':'' }} {{ r.audit?.mixedStories?' · 可能串篇':'' }}</p>
-            <small>{{ r.audit?.reason }}</small>
-            <h5>简介</h5>{{ r.story.summary }}
-            <h5>详述</h5>{{ r.story.detailedSummary }}
-            <h5>剧情</h5>{{ r.story.plot || '—' }}
-            <h5>人物与主题</h5>{{ [...r.story.characters,...r.story.themes].join('、') || '—' }}
-            <p>引用页　{{ r.story.evidencePages.join('、') }}</p>
-          </template>
-        </article>
-      </div>
-    </template>
+    <p v-if="error" class="error">{{ error }}</p>
+    <ComicBenchmarks :node="node" :disabled="blocked" />
   </section>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { compareComicModel, uploadComicModel } from '../api'
+import ComicBenchmarks from './ComicBenchmarks.vue'
+import { uploadComicModel } from '../api'
 const props=defineProps({node:Object, disabled:Boolean})
 const emit=defineEmits(['busy','installed'])
-const states={ok:'已生成',invalid_json:'格式异常',validation:'未通过内容校验',length:'输出截断',refusal:'明确拒答',content_filter:'内容过滤',timeout:'推理超时',unavailable:'模型不可用'}
-const verdict={supported:'支持',contradicted:'冲突',uncertain:'存疑',absent:'未涉及'}
 const file=ref(), resume=ref(), transfer=ref(''), progress=ref(0), error=ref(''), uploading=ref(false), finishing=ref(false)
-const gid=ref(''), page=ref(1), selected=ref([]), testing=ref(''), rows=ref([]), sample=ref({})
-const blocked=computed(()=>props.disabled || uploading.value || !!testing.value)
-const valid=computed(()=>/^[1-9]\d{0,15}$/.test(gid.value) && page.value && selected.value.length>=2)
+const blocked=computed(()=>props.disabled || uploading.value)
 const stop=ref(false)
 function pick(e){ file.value=e.target.files[0]; transfer.value=''; error.value='' }
 async function discard(){
@@ -114,25 +73,6 @@ async function upload(){
     emit('installed')
   }catch(e){error.value=e.message;transfer.value='上传未确认，请检查模型列表或续传'}
   finally {uploading.value=false;finishing.value=false;emit('busy',false)}
-}
-async function run(){
-  emit('busy',true); stop.value=false; error.value=''; rows.value=[]
-  sample.value={gid:gid.value,page:page.value}
-  try {
-    for(const model of selected.value){
-      if(stop.value) break
-      testing.value='评测中 · '+model
-      const first=rows.value[0]
-      const res=await compareComicModel({...sample.value,model,fingerprint:first?.fingerprint,judge:first?.judge})
-      rows.value.push(res.data)
-    }
-  }catch(e){error.value=e.message}
-  finally{testing.value='';emit('busy',false)}
-}
-function download(){
-  const url=URL.createObjectURL(new Blob([JSON.stringify({...sample.value,results:rows.value},null,2)],{type:'application/json'}))
-  const a=document.createElement('a');a.href=url;a.download='V46-'+sample.value.gid+'-'+sample.value.page+'.json';a.click()
-  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 </script>
 

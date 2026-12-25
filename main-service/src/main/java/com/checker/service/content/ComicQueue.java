@@ -138,6 +138,8 @@ public class ComicQueue {
             db.update("UPDATE eh_comic_content SET status='FAILED',last_error='任务中断，请重试' WHERE run_id=? AND status IN ('STARTING','RUNNING')",run);
             return;
         }
+        if ("QUEUED".equals(row.get("status")) && Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM eh_comic_trial WHERE state='RUNNING')",Boolean.class))) return;
         if ("QUEUED".equals(row.get("status")) &&
                 db.update("UPDATE eh_comic_content SET status='STARTING' WHERE run_id=? AND status='QUEUED'",run)==0) return;
         var stub=workflows.newWorkflowStub(ComicContentWorkflow.class,WorkflowOptions.newBuilder()

@@ -139,6 +139,14 @@ public class ComicEvidence {
         return http.postForObject(BASE+"/compare",Map.of("model",model,"segments",sample),JsonNode.class);
     }
 
+    JsonNode semanticStory(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean window) {
+        return request(parts,last,version,prompt,heartbeat,window,true,"v4.7");
+    }
+
+    JsonNode checkRoles(List<?> items) {
+        return http.postForObject(BASE+"/verify-claims",Map.of("items",items,"policy","roles-2"),JsonNode.class);
+    }
+
     JsonNode checkClaims(List<?> items) {
         return http.postForObject(BASE+"/verify-claims",Map.of("items",items),JsonNode.class);
     }

@@ -19,7 +19,13 @@ public class ComicComparison {
     private final ComicEvidence ai;
     private final ObjectMapper json;
 
+    record Sample(String fingerprint,List<ComicEvidence.Part> parts) {}
+
     public ObjectNode run(Request request) {
+        return execute(request,prepare(request));
+    }
+
+    Sample prepare(Request request) {
         if(request.gid<=0 || request.page<1 || request.model==null ||
                 !request.model.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,94}--(cpu|gpu)"))
             throw new IllegalArgumentException("请输入有效画廊、起始页和模型");
@@ -39,6 +45,12 @@ public class ComicComparison {
         } catch(java.io.IOException | NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
         if(request.fingerprint!=null && !fingerprint.equals(request.fingerprint))
             throw new IllegalArgumentException("证据已变化，请重新开始整组评测");
+        return new Sample(fingerprint,sample);
+    }
+
+    ObjectNode execute(Request request,Sample frozen) {
+        var sample=frozen.parts();
+        var fingerprint=frozen.fingerprint();
         var response=ai.compare(request.model,sample);
         if(!(response instanceof ObjectNode result) || !request.model.equals(result.path("model").asText())
                 || !result.path("judge").isTextual()
@@ -78,6 +90,10 @@ public class ComicComparison {
         var metrics=result.putObject("metrics").put("sentences",sentences).put("anchors",matches)
                 .put("repeatPercent",Math.round(repeat*100)).put("citationCount",story.path("evidencePages").size())
                 .put("selfReview",result.path("modelVersion").equals(result.path("judge")));
+        if("v4.7".equals(result.path("version").asText())) {
+            ComicQuality.comparison(result,metrics,sample);
+            return;
+        }
         if(facts.isEmpty() || result.path("possibleRefusal").asBoolean()) return;
         int score=switch(facts) {case "supported" -> 30; case "uncertain" -> 10; default -> 0;};
         if(cast.equals("supported") || cast.equals("absent") && story.path("characters").isEmpty()

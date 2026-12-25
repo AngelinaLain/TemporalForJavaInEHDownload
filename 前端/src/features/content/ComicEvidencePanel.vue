@@ -18,6 +18,11 @@
       <span>成稿有据 {{ quality.independent.backed }} / {{ quality.independent.sentences }} 句</span>
       <span>与原页文字或画面描述有重合 {{ quality.independent.anchors }} 句</span>
       <span>处理冲突 {{ quality.independent.conflicts }} 处 · 字段重复 {{ quality.independent.duplicates }} 处</span>
+      <template v-if="quality.qualityVersion==='v4.7'">
+        <span>方向颠倒 {{ quality.independent.reversed }} · 明确冲突 {{ quality.independent.contradictions }} · 证据不足 {{ quality.independent.insufficient }}</span>
+        <span>{{ quality.independent.selfReview?'同模型自评':'独立模型核验' }} · 画面依据 {{ quality.independent.visualClaims }} 条</span>
+        <span v-if="quality.independent.ceiling!=null">核验评分上限 {{ quality.independent.ceiling }}</span>
+      </template>
       <span>模型原评分 {{ quality.independent.modelScore ?? '不可用' }}</span>
     </div>
     <el-alert v-if="quality.finalFallback" type="warning" :closable="false"
