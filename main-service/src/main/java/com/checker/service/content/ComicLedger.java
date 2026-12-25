@@ -26,6 +26,25 @@ final class ComicLedger {
     private final String model;
     private final Runnable pulse;
     private int unavailable, suppressed;
+    private ComicClues clues;
+    private final List<ObjectNode> relationships=new ArrayList<>();
+    private final Map<Integer,String> sceneActions=new HashMap<>();
+
+    void enableTracking(Map<Integer,String> ocr,Map<Integer,JsonNode> visual) {
+        for(int n:pages.keySet()) {
+            var clean=new StringJoiner("\n");
+            for(String line:ocr.getOrDefault(n,words.get(n)).split("\\R"))
+                if(!line.startsWith("存疑：") && !line.startsWith("框外参考：") && !ComicPurity.supplemental(line))
+                    clean.add(line);
+            words.put(n,clean.toString());
+            for(String line:pages.get(n).split("\\R")) {
+                if(line.startsWith("动作：")) sceneActions.putIfAbsent(n,line.substring(3));
+                if(line.startsWith("画面：") || line.startsWith("动作：")) clean.add(line);
+            }
+            pages.put(n,clean.toString().strip());
+        }
+        clues=new ComicClues(words,visual);
+    }
 
     ComicLedger(ObjectMapper json,ComicEvidence ai,List<Part> pages,String model,Runnable pulse) {
         this.json=json;
@@ -73,7 +92,10 @@ final class ComicLedger {
     private void identify(int n,String raw) {
         String name=ComicFeatures.clean(raw);
         if(!named(name) || !norm(words.getOrDefault(n,"")).contains(norm(name))) return;
+        if(clues!=null && (!ComicClues.person(name) || words.get(n).lines().noneMatch(line->
+                norm(line.replaceFirst("^(?:对白|旁白|人工修订)[:：]","")).contains(norm(name))))) return;
         String base=name.replaceFirst("(?:同学|同學|さん|ちゃん|先生|小姐)$","");
+        if(clues!=null) base=base.replaceFirst("(?:君|老师|大人|くん)$","");
         if(base.length()<2) base=name;
         var id=new Identity(boundaries.floor(n),base);
         cast.computeIfAbsent(id,k->new TreeSet<>()).add(n);
@@ -82,12 +104,27 @@ final class ComicLedger {
 
     private void propose(int n,String kind,String text,List<ObjectNode> pending) {
         String value=ComicFeatures.clean(text);
-        if(value.isBlank() || ComicPurity.supplemental(value) || ComicPurity.placeholder(value)) {
+        if(value.isBlank() || ComicPurity.supplemental(value) || ComicPurity.placeholder(value)
+                || clues!=null && "location".equals(kind) && !ComicClues.location(value)) {
             suppressed++;
             return;
         }
         var item=record(n,kind,value,"uncertain","");
         if(value.length()<=300 && !pages.getOrDefault(n,"").isBlank() && !pending.contains(item)) pending.add(item);
+    }
+
+    private String evidenceFor(int n,String claim) {
+        String text=pages.get(n);
+        if(clues==null || text.length()<=900) return limit(text,900);
+        // Reserve space for later dialogue and visible actions even on dense OCR pages.
+        var focus=new StringJoiner("\n");
+        var rest=new StringJoiner("\n");
+        for(String line:text.split("\\R")) {
+            if(line.contains(claim) || line.startsWith("动作：") || line.startsWith("画面：")
+                    || ComicRevision.similarity(line,claim)>0.20) focus.add(limit(line,260));
+            else rest.add(limit(line,200));
+        }
+        return limit(focus+"\n"+rest,900).strip();
     }
 
     private void verify(List<ObjectNode> pending) {
@@ -98,7 +135,7 @@ final class ComicLedger {
             for(var item:batch) {
                 int n=item.path("page").asInt();
                 input.add(new Claim(input.size()+1,n,item.path("kind").asText(),item.path("claim").asText(),
-                        limit(pages.get(n),900)));
+                        evidenceFor(n,item.path("claim").asText())));
             }
             JsonNode answer;
             try { answer=ai.checkClaims(input); }
@@ -113,6 +150,7 @@ final class ComicLedger {
                 if(row.path("id").asInt()!=j+1 || row.path("page").asInt()!=request.page
                         || !Set.of("supported","contradicted").contains(verdict) || norm(quote).length()<2
                         || !norm(request.evidence).contains(norm(quote)) || ComicPurity.supplemental(quote)) continue;
+                if(clues!=null && "location".equals(request.kind) && !norm(quote).contains(norm(request.claim))) continue;
                 batch.get(j).put("verdict",verdict).put("quote",quote);
             }
         }
@@ -136,6 +174,29 @@ final class ComicLedger {
             while(names.find()) identify(n,names.group(1));
             for(var name:chapter.path("characters")) identify(n,name.asText());
         }
+        if(clues!=null) {
+            chapter.put("summary",ComicClues.anonymous(chapter.path("summary").asText()));
+            var actions=chapter.withArray("events");
+            var covered=new HashSet<Integer>();
+            for(var event:actions) {
+                String raw=event.path("action").asText();
+                if(ComicPurity.placeholder(raw)) ((ObjectNode)event).put("action",ComicClues.anonymous(raw)).put("anonymous",true);
+                covered.add(event.path("page").asInt());
+            }
+            for(int n:nums) {
+                if(!covered.contains(n) && sceneActions.containsKey(n))
+                    actions.addObject().put("page",n).put("action",ComicClues.anonymous(sceneActions.get(n))).put("fromScene",true);
+                for(var m:clues.at(n)) switch(m.kind()) {
+                    case "character" -> identify(n,m.value());
+                    case "alias" -> {
+                        identify(n,m.value());
+                        identify(n,m.alias());
+                    }
+                    case "location" -> propose(n,"location",m.value(),pending);
+                    case "term" -> chapter.withArray("facets").addObject().put("page",n).put("kind","keyword").put("value",m.value());
+                }
+            }
+        }
         for(var event:chapter.path("events")) propose(event.path("page").asInt(),"event",event.path("action").asText(),pending);
         for(var facet:chapter.path("facets")) {
             int n=facet.path("page").asInt();
@@ -157,12 +218,32 @@ final class ComicLedger {
             var e=events.get(i);
             if(!supported(e.path("page").asInt(),"event",e.path("action").asText())) events.remove(i);
         }
+        if(clues!=null) {
+            var retry=new ArrayList<ObjectNode>();
+            for(int n:nums) {
+                if(!sceneActions.containsKey(n)) continue;
+                boolean covered=false;
+                for(var e:events) if(e.path("page").asInt()==n) covered=true;
+                String action=ComicClues.anonymous(sceneActions.get(n));
+                if(!covered && !checks.containsKey(n+"/event/"+norm(action))) propose(n,"event",action,retry);
+            }
+            verify(retry);
+            for(var e:retry) if("supported".equals(e.path("verdict").asText()))
+                events.addObject().put("page",e.path("page").asInt()).put("action",e.path("claim").asText()).put("fromScene",true);
+        }
         var links=chapter.withArray("links");
         for(int i=links.size()-1;i>=0;i--) {
             var l=links.get(i);
             int n=l.path("page").asInt();
             if(!supported(n,"relationship",relation(l)) || !hasName(n,l.path("source").asText())
                     || !hasName(n,l.path("target").asText())) links.remove(i);
+        }
+        if(clues!=null) {
+            for(var link:links) relationships.add(((ObjectNode)link).deepCopy());
+            var verified=new LinkedHashSet<String>();
+            for(var event:events) verified.add(event.path("action").asText().replaceAll("[。！？]+$",""));
+            if(!verified.isEmpty()) chapter.put("summary",String.join("。",verified)+"。");
+            else chapter.put("summary","本段暂无核实事件，请查看原页证据。");
         }
         var facets=chapter.withArray("facets");
         for(int i=facets.size()-1;i>=0;i--) {
@@ -190,13 +271,18 @@ final class ComicLedger {
             for(var start:chapter.path("storyStarts")) if(start.path("page").asInt()==n)
                 lines.add("第"+n+"页 独立标题 "+start.path("cue").asText());
             if(!hits.isEmpty()) lines.add("第"+n+"页 提及 "+String.join("、",hits));
+            if(clues!=null) for(var m:clues.at(n)) {
+                if("term".equals(m.kind())) lines.add("第"+n+"页 原文术语 "+m.value());
+                if("location".equals(m.kind()) && supported(n,"location",m.value()))
+                    lines.add("第"+n+"页 提及地点 "+m.value());
+            }
             boolean found=false;
             for(var e:events) if(e.path("page").asInt()==n) {
                 found=true;
                 timeline.add(((ObjectNode)e).deepCopy().put("storyStartPage",boundaries.floor(n)));
                 lines.add("第"+n+"页 事件 "+e.path("action").asText());
             }
-            if(!found && !pages.get(n).isBlank()) lines.add("第"+n+"页 待核材料 "+limit(pages.get(n),145));
+            if(!found && (clues==null || !words.get(n).isBlank()) && !pages.get(n).isBlank()) lines.add("第"+n+"页 待核材料 "+limit(clues==null?pages.get(n):words.get(n),145));
         }
         cast.forEach((id,refs)->{ if(!Collections.disjoint(nums,refs)) names.add(id.name); });
         String text=lines.toString();
@@ -228,6 +314,7 @@ final class ComicLedger {
         var pending=new ArrayList<ObjectNode>();
         for(String key:List.of("summary","detailedSummary","plot","background","mainConflict")) {
             String value=ComicPurity.narrativeText(story.path(key).asText(""));
+            if(clues!=null) value=ComicClues.anonymous(value);
             story.put(key,value);
             for(String s:value.split("(?<=[。！？!?\\n])")) {
                 if(s.isBlank()) continue;
@@ -242,6 +329,21 @@ final class ComicLedger {
             if(!supported(n,"location",value)) propose(n,"location",value,pending);
         }
         verify(pending);
+        if(clues!=null) {
+            clues.append(story,boundaries);
+            var previous=new HashMap<List<String>,ObjectNode>();
+            relationships.sort(Comparator.comparingInt(r->r.path("page").asInt()));
+            for(var r:relationships) {
+                int n=r.path("page").asInt();
+                String a=r.path("source").asText(), b=r.path("target").asText();
+                var old=previous.put(List.of(boundaries.floor(n).toString(),a,b),r);
+                if(old!=null && old.path("page").asInt()<n && !old.path("relation").equals(r.path("relation")))
+                    story.withArray("changes").addObject().put("kind","relationship").put("subject",a+"与"+b)
+                            .put("fromPage",old.path("page").asInt()).put("page",n)
+                            .put("before",old.path("relation").asText()).put("after",r.path("relation").asText());
+            }
+            ComicRevision.repair(story,checks.values(),timeline);
+        }
         var names=story.putArray("identities");
         var unique=new LinkedHashSet<String>();
         cast.forEach((id,refs)->{
@@ -267,13 +369,24 @@ final class ComicLedger {
         var cited=story.putArray("evidencePages");
         var all=new ArrayList<>(refs);
         for(int i:ComicAnalysis.sample(all.size(),12)) cited.add(all.get(i-1));
+        if(cited.isEmpty() && clues!=null) {
+            for(var r:checks.values()) {
+                int n=r.path("page").asInt();
+                if(n>0 && pages.containsKey(n) && !pages.get(n).isBlank()) refs.add(n);
+            }
+            var review=new ArrayList<>(refs);
+            for(int i:ComicAnalysis.sample(review.size(),12)) cited.add(review.get(i-1));
+            story.put("fallback",true).put("fallbackReason","没有已核实事实，页码只供人工检查");
+        }
         if(cited.isEmpty()) {
             // No authoritative citations: keep this draft out of the acceptance flow.
             throw new IllegalArgumentException("未获得可核实的原页引用");
         }
         if(boundaries.size()==1 && "collection".equals(story.path("storyForm").asText())) story.put("storyForm","uncertain");
-        story.put("narrativeVersion","v4.4");
+        story.put("narrativeVersion",clues==null?"v4.4":"v4.5");
     }
+
+    int anchors(ObjectNode story) { return ComicRevision.anchors(story,pages.values()); }
 
     void report(ObjectNode quality) {
         int supported=0,contradicted=0;

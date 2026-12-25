@@ -133,7 +133,9 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
-            stats.v44=v4 && "v4.4".equals(caps.path("narrativeVersion").asText())
+            stats.v45=v4 && "v4.5".equals(caps.path("narrativeVersion").asText())
+                    && "claims-1".equals(caps.path("claimVersion").asText());
+            stats.v44=stats.v45 || v4 && "v4.4".equals(caps.path("narrativeVersion").asText())
                     && "claims-1".equals(caps.path("claimVersion").asText());
             stats.v43=stats.v44 || v4 && "v4.3".equals(caps.path("narrativeVersion").asText());
             if(!vision && !ocr && !worker) throw new IllegalStateException();
@@ -238,7 +240,12 @@ public class ComicAnalysis implements ComicContentActivity {
                             if(v3) img=ComicArchive.jpeg(zip,pages.get(n-1),detail);
                             String task=prompt.vision();
                             if(v3) task=limit(task,7900)+"。只描述正文，忽略水印、宣传、招募、店铺和网页信息。";
-                            var desc=page(gid,n,stats.v43?"scene":"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
+                            boolean tracking=stats.v45 && "crop-1".equals(caps.path("trackingVersion").asText());
+                            var desc=page(gid,n,tracking?"tracks":stats.v43?"scene":"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
+                            if(tracking) {
+                                stats.visual.put(n,desc);
+                                for(String key:List.of("actors","mentions")) if(desc.has(key)) detail.set(key,desc.get(key));
+                            }
                             if(desc.has("events") && (!desc.path("events").isEmpty() || !desc.path("scene").asText("").isBlank())) {
                                 if(useLayout) {
                                     // Ignore request IDs, timings and MySQL JSON key order when caching the story.
@@ -253,6 +260,7 @@ public class ComicAnalysis implements ComicContentActivity {
                             }
                         }
                         if(useLayout) {
+                            if(stats.v45 && !nonStory) stats.ocr.put(n,words);
                             details.save(gid,runId,n,detail,scene);
                             if(v4) roles.save(gid,runId,n,detail,words,scene);
                             else if(!nonStory && (!scene.isEmpty() || !words.isEmpty())) parts.add(new ComicEvidence.Part(List.of(n),

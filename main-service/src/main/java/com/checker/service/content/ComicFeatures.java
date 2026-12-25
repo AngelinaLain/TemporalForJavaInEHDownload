@@ -24,7 +24,7 @@ final class ComicFeatures {
         this.json=json;
         document=json.createObjectNode();
         strict=story.has("factChecks");
-        for(String field:List.of("identities","timeline","factChecks","narrativeVersion"))
+        for(String field:List.of("identities","timeline","factChecks","narrativeVersion","visualTracks","entityMentions","changes","repairs"))
             if(story.has(field)) document.set(field,story.get(field));
         for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",

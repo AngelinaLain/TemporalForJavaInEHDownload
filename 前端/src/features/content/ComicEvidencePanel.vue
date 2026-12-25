@@ -12,8 +12,16 @@
       <span>有依据 {{ quality.claims.supported }} · 存疑 {{ quality.claims.uncertain }} · 冲突 {{ quality.claims.contradicted }} · 隔离 {{ quality.claims.suppressed }}</span>
       <span v-if="quality.claims.unavailable">其中核验不可用 {{ quality.claims.unavailable }}</span>
     </div>
+    <div v-if="quality.independent" class="bar">
+      <b>独立规则检查 {{ quality.independent.score }} / 100</b>
+      <span>事件覆盖 {{ quality.independent.eventPages }} / {{ quality.independent.pages }} 页</span>
+      <span>成稿有据 {{ quality.independent.backed }} / {{ quality.independent.sentences }} 句</span>
+      <span>与原页文字或画面描述有重合 {{ quality.independent.anchors }} 句</span>
+      <span>处理冲突 {{ quality.independent.conflicts }} 处 · 字段重复 {{ quality.independent.duplicates }} 处</span>
+      <span>模型原评分 {{ quality.independent.modelScore ?? '不可用' }}</span>
+    </div>
     <el-alert v-if="quality.finalFallback" type="warning" :closable="false"
-      :title="'整本生成未通过校验（'+quality.fallbackReason+'），已用分段证据整理待核草稿，可能包含剧透。'"/>
+      :title="'整本生成未通过校验（'+quality.fallbackReason+'），请核对草稿及原页，可能包含剧透。'"/>
     <div class="bar" v-if="quality.failedPages?.length">部分取证失败
       <el-button v-for="n in quality.failedPages" :key="n" link type="primary" @click="select(n)">第 {{ n }} 页</el-button>
     </div>

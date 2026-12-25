@@ -46,6 +46,34 @@
           </div>
           <small v-if="!doc.timeline.length">没有通过逐条核验的事件，请检查原页证据。</small>
         </el-collapse-item>
+        <el-collapse-item v-if="doc.entityMentions" :title="'原文实体与跨页线索 · '+doc.entityMentions.length+' 处提及，'+doc.visualTracks.length+' 条外观线索'">
+          <p>提及姓名不代表本人在场。跨页外观与状态只供比对，不能据此确定身份或因果。</p>
+          <div v-for="(m,i) in doc.entityMentions" :key="'mention'+i">
+            <el-button link type="primary" @click="$emit('locate',m.page)">第 {{ m.page }} 页</el-button>
+            {{ kinds[m.kind] }} · {{ m.value }} {{ m.alias }}
+          </div>
+          <div v-for="track in doc.visualTracks" :key="track.label" class="heading">
+            <b>{{ track.label }}</b>
+            <el-button v-for="o in track.observations" :key="o.page" link type="primary" @click="$emit('locate',o.page)">
+              第 {{ o.page }} 页 · {{ o.appearance }} {{ o.state }}
+            </el-button>
+          </div>
+          <div v-for="(change,i) in doc.changes" :key="'change'+i" class="heading">
+            <b>{{ kinds[change.kind] }} · {{ change.subject }}</b>
+            <el-button v-if="change.fromPage" link type="primary" @click="$emit('locate',change.fromPage)">
+              第 {{ change.fromPage }} 页 {{ change.before }}
+            </el-button> →
+            <el-button link type="primary" @click="$emit('locate',change.page)">第 {{ change.page }} 页 {{ change.after }}</el-button>
+          </div>
+        </el-collapse-item>
+        <el-collapse-item v-if="doc.repairs?.length" :title="'成稿修订记录 · '+doc.repairs.length+' 条'">
+          <div v-for="(fix,i) in doc.repairs" :key="i">
+            <b>{{ labels[fix.field] }} · {{ fix.reason==='conflict'?'原页冲突':'字段重复' }}</b>
+            <el-button v-if="fix.page" link type="primary" @click="$emit('locate',fix.page)">第 {{ fix.page }} 页</el-button>
+            <div><small>原文　{{ fix.original }}</small></div>
+            <p>{{ fix.unresolved?'缺少独立依据，已保留待复核':fix.replacement || '已移除' }}</p>
+          </div>
+        </el-collapse-item>
         <el-collapse-item title="详细剧情、主题及人物关系（包含剧透）">
           <p v-if="doc.incompleteFields?.length" class="notice">请检查句尾完整性 · {{ doc.incompleteFields.map(k=>labels[k]||k).join('、') }}</p>
           <p v-if="doc.detailedSummary" class="detail">{{ doc.detailedSummary }}</p>
@@ -81,7 +109,7 @@ const root='/comic-content/'+props.book.gid+'/runs/'+props.book.run_id
 const doc=ref(null), failed=ref(false), loading=ref(true), working=ref(false)
 const onlyPending=ref(false)
 const pending=computed(()=>(doc.value?.factChecks||[]).filter(item=>item.verdict!=='supported'))
-const kinds={character:'人物',location:'地点',statement:'剧情',event:'事件',relationship:'关系'}
+const kinds={visual:'状态线索',alias:'别名',term:'术语',character:'人物',location:'地点',statement:'剧情',event:'事件',relationship:'关系'}
 const verdicts={supported:'有依据',uncertain:'存疑',contradicted:'冲突'}
 const forms={collection:'短篇合集',single:'单一故事',uncertain:'篇章待核对'}
 const labels={summary:'无剧透简介',plot:'剧情',detailedSummary:'详细简介',theme:'主题',genre:'题材',setting:'场景',emotion:'情绪',trope:'情节类型',keyword:'关键词',

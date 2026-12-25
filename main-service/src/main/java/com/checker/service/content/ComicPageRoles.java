@@ -175,7 +175,7 @@ class ComicPageRoles {
                 """,(rs,i)->{
             String text=rs.getString(2),scene=rs.getString(3);
             return new ComicEvidence.Part(List.of(rs.getInt(1)),(text.isBlank()?"":"原文 "+ComicAnalysis.limit(text,900))
-                    +(scene==null?"":"\n画面 "+ComicAnalysis.limit(scene,550)));
+                    +(scene==null?"":"\n画面 "+ComicAnalysis.limit(scene,1800)));
         },gid,run);
     }
 }

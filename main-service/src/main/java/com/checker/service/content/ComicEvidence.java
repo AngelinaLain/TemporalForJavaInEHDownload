@@ -123,6 +123,10 @@ public class ComicEvidence {
         return request(parts,last,version,prompt,heartbeat,window,true,"v4.4");
     }
 
+    JsonNode tracked(List<Part> parts,boolean last,String version,String prompt,Runnable heartbeat,boolean window) {
+        return request(parts,last,version,prompt,heartbeat,window,true,"v4.5");
+    }
+
     JsonNode checkClaims(List<?> items) {
         return http.postForObject(BASE+"/verify-claims",Map.of("items",items),JsonNode.class);
     }

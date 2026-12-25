@@ -24,7 +24,9 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak,profile,v4,v43,v44;
+        boolean weak,profile,v4,v43,v44,v45;
+        final Map<Integer,JsonNode> visual=new TreeMap<>();
+        final Map<Integer,String> ocr=new TreeMap<>();
         int echoes;
         final Map<String,Integer> layers=new TreeMap<>(), repaired=new TreeMap<>(), issues=new TreeMap<>();
         int classified,templates,fallbacks;
@@ -89,14 +91,16 @@ public class ComicNarrative {
             extra+="优先采用对白与旁白，框外参考和存疑文字不得单独作为事实。仅写每段新增事件，不重复描述同一画面。";
         }
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(stats.v45?"narrative-v4.5":stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
         var cached=db.queryForList("SELECT result FROM eh_comic_stage_cache WHERE gid=? AND cache_key=?",
                 String.class,gid,key);
         if(!cached.isEmpty()) return json.readTree(cached.get(0));
-        var result=stats.v44
+        var result=stats.v45
+                ? evidence.tracked(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
+                : stats.v44
                 ? evidence.timeline(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : stats.v43
                 ? evidence.narrative(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
@@ -194,6 +198,7 @@ public class ComicNarrative {
         var originals=new ArrayList<JsonNode>();
         var continuity=new ComicContinuity();
         var ledger=stats.v44?new ComicLedger(json,evidence,pages,model,pulse):null;
+        if(stats.v45) ledger.enableTracking(stats.ocr,stats.visual);
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
         Map<Integer,List<Part>> windows=new TreeMap<>();
         var selected=ComicAnalysis.sample(stats.size,stats.selected);
@@ -272,7 +277,9 @@ public class ComicNarrative {
         if(timeline && !sample.isEmpty()) {
             ComicProgress.phase(pulse,"AUDIT",0,1);
             try {
-                var result=evidence.evaluate(story,sample,pulse);
+                var draft=(ObjectNode)story.deepCopy();
+                draft.remove(List.of("timeline","identities","factChecks","visualTracks","entityMentions","changes","repairs"));
+                var result=evidence.evaluate(draft,sample,pulse);
                 if(validAudit(result,sample,model)) audit=result;
             } catch(RestClientException unavailable) {
                 // Keep the editable draft. Missing verification must never be a passing grade.
@@ -288,7 +295,7 @@ public class ComicNarrative {
             purity.set("excludedPages",json.valueToTree(stats.excluded));
             purity.set("filteredPages",json.valueToTree(stats.filteredPages));
             if(ledger!=null) ledger.report(quality);
-            quality.put("qualityVersion",stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
+            quality.put("qualityVersion",stats.v45?"v4.5":stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
             if(stats.v4) {
                 quality.set("ocrLayers",json.valueToTree(stats.layers));
                 purity.put("echoes",stats.echoes);
@@ -297,6 +304,10 @@ public class ComicNarrative {
                 quality.set("failedPages",json.valueToTree(failures));
             }
             continuity.review(quality,story);
+            if(stats.v45) {
+                quality.put("evidenceAnchors",ledger.anchors((ObjectNode)story));
+                ComicRevision.assess((ObjectNode)story,quality,pages.size());
+            }
         }
         return new Result(story,quality);
     }

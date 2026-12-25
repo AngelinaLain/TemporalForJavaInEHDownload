@@ -70,6 +70,7 @@ public class ComicContentController {
             case "vision" -> "vision/describe";
             case "role" -> "vision/page-role";
             case "scene" -> "vision/scene";
+            case "tracks" -> "vision/tracks";
             default -> throw new IllegalArgumentException("不支持的页面类型");
         };
         var form = new LinkedMultiValueMap<String,Object>();
