@@ -1,6 +1,6 @@
 # main-pixiv
 
-Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and local activities on `pixiv-service-queue`; a separate Python `temporalio` worker must register `verify_pixiv_token`, `search_pixiv_novels`, `fetch_pixiv_series`, `lookup_pixiv_novel`, and `fetch_pixiv_novel` on `pixiv-crawl-queue` before requests can run.
+Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and local activities on `pixiv-service-queue`; a separate Python `temporalio` worker must register `verify_pixiv_token`, `search_pixiv_novels`, `fetch_pixiv_series`, `lookup_pixiv_novel`, `stage_pixiv_chapter`, and `fetch_pixiv_novel` on `pixiv-crawl-queue` before requests can run.
 
 ## Configuration
 
@@ -20,6 +20,17 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 - **我的书架** 按 Komga 书籍 ID 分页，缺少 ID 时按小说区分。包含条件在同一篇上匹配，排除或屏蔽条件覆盖整本书。旧的标签 JSON 保留，标签中心可设置别名、收藏、屏蔽和查找同篇相关标签。翻译使用 Pixiv 返回的译名和人工别名。屏蔽只影响本地书架，不修改 Komga 和订阅。
 - **历史作品** 可在单篇详情或展开后的章节点击“从 Pixiv 刷新标签与热度”。只读取元数据，不重新抓正文，不修改导入状态、归档文件、Komga 元数据或阅读位置。原站未返回标签时保留已有标签。缺少热度的旧书默认可见，设置最低收藏数后只保留具备该数据且满足条件的作品。
 - **移动端** 应配置手机可以访问的 `KOMGA_PUBLIC_URL`。链接在浏览器打开书籍，登录由 Komga 负责。查看进度时仅查询 `KOMGA_API_KEY` 所属账号，若客户端使用另一个账号，两者进度可能不同。
+
+## 大型系列导入
+
+先更新 Python Worker，再更新 Java 服务。两端需要相同的 Redis 实例、数据库和 `AI_CONFIG_MASTER_KEY`。升级前检查 Redis 可用空间，按并发系列的正文、标签与插图地址 JSON 总大小预留容量。导入期间请保留暂存键和主密钥。
+
+1. Java 获取精简目录，校验分页、总数和章节 ID。分册转换还会核对旧合并本包含的所有章节。
+2. 每 50 篇由一个子工作流依次抓取。Worker 将加密后的 JSON 写入 `pixiv:stage:v1:<父运行 ID>:<作品 ID>`，回执只含作品 ID。重复执行复用已验证的暂存。
+3. Java 归档活动读取正文，分册每批最多 75 本，合并模式按目录生成一本。全部通过 Komga 确认后，在一个事务中更新元数据、书籍、合集和订阅，再清理暂存和已核对的旧合并本。文件写入和 Komga 请求在事务外，失败时可能留下未登记的 EPUB，重试会复用同一路径。
+4. 未完成或清理失败的暂存从各章写入起保留 7 天。过期或内容不匹配会阻止提交，重新发起导入会使用新的运行 ID。合并模式仍需在归档进程中容纳整本正文。
+
+升级时若旧运行已保存章节，且尚未成功调度整套正文的打包活动，工作流可从本次运行的 `SaveNovel` 加密历史恢复。保留原运行并等待新 Worker 重放，避免重复抓取。已成功调度的旧活动继续按原历史重放。单篇导入接口不变。
 
 ## API
 
