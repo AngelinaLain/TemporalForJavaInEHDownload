@@ -37,7 +37,10 @@
               <div v-if="row.roles">{{ [row.roles.subject,row.roles.predicate,row.roles.target].filter(Boolean).join(' → ') }}</div>
               <b v-if="row.reversed">方向相反</b> {{ row.source }} {{ row.reason }}
             </template></el-table-column>
-            <el-table-column label="本页摘录" min-width="168"><template #default="{row}">{{ row.quote || '未找到可核实摘录' }}</template></el-table-column>
+            <el-table-column label="证据摘录" min-width="168"><template #default="{row}">
+              <div v-for="(q,i) in row.citations" :key="i"><el-button link type="primary" @click="$emit('locate',q.page)">第 {{ q.page }} 页</el-button> {{ q.quote }}</div>
+              <span v-if="!row.citations?.length">{{ row.quote || '未找到可核实摘录' }}</span>
+            </template></el-table-column>
           </el-table>
         </el-collapse-item>
         <el-collapse-item v-if="doc.identities" :title="'人物与事件时间线 · '+doc.identities.length+' 人，'+doc.timeline.length+' 件事件'">

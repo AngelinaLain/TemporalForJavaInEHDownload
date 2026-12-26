@@ -133,7 +133,8 @@ public class ComicAnalysis implements ComicContentActivity {
             var stats=new ComicNarrative.Stats();
             stats.profile=v3;
             stats.v4=v4;
-            stats.v48=v4 && "v4.8".equals(caps.path("narrativeVersion").asText())
+            stats.v49=v4 && ComicJoint.available(caps);
+            stats.v48=stats.v49 || v4 && "v4.8".equals(caps.path("narrativeVersion").asText())
                     && "roles-3".equals(caps.path("roleCheckVersion").asText())
                     && "audit-2".equals(caps.path("auditVersion").asText());
             stats.v47=stats.v48 || v4 && "v4.7".equals(caps.path("narrativeVersion").asText())
@@ -248,6 +249,7 @@ public class ComicAnalysis implements ComicContentActivity {
                             String task=prompt.vision();
                             if(v3) task=limit(task,7900)+"。只描述正文，忽略水印、宣传、招募、店铺和网页信息。";
                             boolean tracking=stats.v45 && "crop-1".equals(caps.path("trackingVersion").asText());
+                            if(stats.v49 && tracking) task=limit(task,7650)+"。仅描述动作与位置，禁止推测战斗、动机或人物关系。";
                             if(stats.v47 && tracking) task=limit(task,7740)+"。外观特征版本 "+limit(caps.path("cropEncoder").asText("gray-1"),200);
                             var desc=page(gid,n,tracking?"tracks":stats.v43?"scene":"vision",img,lang,reading,caps,limit(words,3000),prompt.version(),task,times,failures,pulse);
                             if(tracking) {

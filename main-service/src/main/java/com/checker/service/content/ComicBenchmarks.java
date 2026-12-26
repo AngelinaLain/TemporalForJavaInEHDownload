@@ -22,9 +22,16 @@ public class ComicBenchmarks {
     public record Target(long gid,int page,List<Reference> references) {
         public Target(long gid,int page) { this(gid,page,List.of()); }
     }
-    public record Plan(String label,List<Target> targets,List<String> models,String reuse) {}
+    public record Plan(String label,List<Target> targets,List<String> models,String reuse,String mode,String extraJudge) {
+        public Plan(String label,List<Target> targets,List<String> models,String reuse) {
+            this(label,targets,models,reuse,"full",null);
+        }
+    }
     public record Review(int rating,String note) {}
-    record Frozen(long gid,int page,ComicComparison.Sample evidence,List<Reference> references,List<String> reviewers) {
+    record Frozen(long gid,int page,ComicComparison.Sample evidence,List<Reference> references,List<String> reviewers,String mode) {
+        Frozen(long gid,int page,ComicComparison.Sample sample,List<Reference> refs,List<String> reviewers) {
+            this(gid,page,sample,refs,reviewers,null);
+        }
         Frozen(long gid,int page,ComicComparison.Sample evidence) { this(gid,page,evidence,List.of(),null); }
     }
     private final JdbcTemplate db;
@@ -105,18 +112,28 @@ public class ComicBenchmarks {
         }
         var caps=ai.capabilities();
         String judge=caps.at("/verify/version").asText("");
-        boolean full="sample-3".equals(caps.path("comparisonVersion").asText());
+        String mode=plan.mode==null?"full":plan.mode;
+        if(!Set.of("production","full").contains(mode)) throw new IllegalArgumentException("评测模式无效");
+        boolean joint=ComicJoint.available(caps) && "sample-4".equals(caps.path("comparisonVersion").asText());
+        var judges=new LinkedHashSet<String>();
+        if("full".equals(mode)) {
+            judges.addAll(plan.models);
+            if(plan.extraJudge!=null && !plan.extraJudge.isBlank()) judges.add(plan.extraJudge);
+        }
+        boolean full=joint || "sample-3".equals(caps.path("comparisonVersion").asText());
         if(!full && cases.stream().anyMatch(f->f.references!=null && !f.references.isEmpty()))
             throw new IllegalArgumentException("带标注评测需要 V4.8 节点");
+        if(!joint && (plan.extraJudge!=null && !plan.extraJudge.isBlank() || mode.equals("production")))
+            throw new IllegalArgumentException("独立核验预设和日常模式需要 V4.9 节点");
         if(full) cases.replaceAll(f->new Frozen(f.gid,f.page,f.evidence,
-                f.references==null?List.of():f.references,List.copyOf(plan.models)));
+                f.references==null?List.of():f.references,List.copyOf(judges),joint?mode:null));
         if(judge.isBlank() || !full && !"sample-2".equals(caps.path("comparisonVersion").asText()))
             throw new IllegalArgumentException("请确认节点的模型评测和核验能力可用");
         var available=new HashSet<String>();
         for(var m:ai.runtime(null).at("/story/choices")) available.add(m.path("id").asText(""));
-        if(!available.containsAll(plan.models)) throw new IllegalArgumentException("候选模型已变化，请刷新模型列表");
+        if(!available.containsAll(plan.models) || !available.containsAll(judges)) throw new IllegalArgumentException("候选模型已变化，请刷新模型列表");
         String id=insert(plan.label.strip(),judge,cases);
-        for(int i=0;i<cases.size();i++) for(String model:plan.models)
+        for(String model:plan.models) for(int i=0;i<cases.size();i++)
             db.update("INSERT INTO eh_comic_trial(batch_id,sample_no,model) VALUES(?,?,?)",id,i,model);
         return id;
     }
@@ -211,7 +228,7 @@ public class ComicBenchmarks {
             boolean full=frozen.reviewers!=null;
             Runnable pulse=()->db.update("UPDATE eh_comic_trial SET heartbeat_at=NOW(3) WHERE id=? AND state='RUNNING'",id);
             var result=full?comparison.pipeline(req,frozen,ai.capabilities(),pulse):comparison.execute(req,frozen.evidence);
-            if(!(full?"v4.8":"v4.7").equals(result.path("version").asText())) throw new IllegalArgumentException("评测版本变化");
+            if(!(frozen.mode!=null?"v4.9":full?"v4.8":"v4.7").equals(result.path("version").asText())) throw new IllegalArgumentException("评测版本变化");
             db.update("""
                     UPDATE eh_comic_trial SET state='DONE',result=?,finished_at=NOW(3)
                     WHERE id=? AND state='RUNNING'

@@ -143,6 +143,17 @@ public class ComicEvidence {
         return request(parts,last,version,prompt,heartbeat,window,true,"v4.7");
     }
 
+    JsonNode joint(List<?> items) {
+        return http.postForObject(BASE+"/verify-claims",Map.of("items",items,"policy","roles-4"),JsonNode.class);
+    }
+
+    JsonNode auditJoint(JsonNode story,List<Part> pages,String reviewer,Runnable heartbeat) {
+        var body=new HashMap<String,Object>(Map.of("policy","audit-3","story",story,"segments",pages));
+        if(reviewer!=null) body.put("reviewer",reviewer);
+        heartbeat.run();
+        return ComicProgress.retry(heartbeat,()->http.postForObject(BASE+"/evaluate",body,JsonNode.class));
+    }
+
     JsonNode checkLayers(List<?> items) {
         return http.postForObject(BASE+"/verify-claims",Map.of("items",items,"policy","roles-3"),JsonNode.class);
     }

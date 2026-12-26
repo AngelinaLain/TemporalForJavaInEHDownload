@@ -78,12 +78,14 @@ public class ComicComparison {
 
     ObjectNode pipeline(Request request,ComicBenchmarks.Frozen frozen,JsonNode caps,Runnable pulse) {
         if(!request.judge.equals(caps.at("/verify/version").asText()) ||
-                !"v4.8".equals(caps.path("narrativeVersion").asText()) ||
+                !ComicJoint.available(caps) && (!"v4.8".equals(caps.path("narrativeVersion").asText()) ||
                 !"audit-2".equals(caps.path("auditVersion").asText()) ||
-                !"roles-3".equals(caps.path("roleCheckVersion").asText()))
+                !"roles-3".equals(caps.path("roleCheckVersion").asText())))
             throw new IllegalArgumentException("核验配置已更改");
         var stats=new ComicNarrative.Stats();
         stats.v4=stats.profile=stats.v43=stats.v44=stats.v45=stats.v46=stats.v47=stats.v48=true;
+        stats.v49=ComicJoint.available(caps);
+        stats.assessmentMode=frozen.mode()==null?"full":frozen.mode();
         stats.candidate=request.model;
         stats.reviewers=frozen.reviewers();
         stats.references=frozen.references();
@@ -125,7 +127,7 @@ public class ComicComparison {
         story.remove("rawAttempts");
         var q=evaluation.quality();
         var result=json.createObjectNode().put("model",request.model).put("modelVersion",stats.candidateVersion)
-                .put("version","v4.8").put("judge",request.judge).put("fingerprint",frozen.evidence().fingerprint())
+                .put("version",stats.v49?"v4.9":"v4.8").put("assessmentMode",stats.assessmentMode).put("judge",request.judge).put("fingerprint",frozen.evidence().fingerprint())
                 .put("status","ok").put("generationMs",stats.generationMs).put("totalMs",System.currentTimeMillis()-start)
                 .put("possibleRefusal",story.path("possibleRefusal").asBoolean()).put("auditMissing",!q.hasNonNull("audit"));
         result.set("story",story);
@@ -171,7 +173,7 @@ public class ComicComparison {
         var metrics=result.putObject("metrics").put("sentences",sentences).put("anchors",matches)
                 .put("repeatPercent",Math.round(repeat*100)).put("citationCount",story.path("evidencePages").size())
                 .put("selfReview",result.path("modelVersion").equals(result.path("judge")));
-        if("v4.8".equals(result.path("version").asText())) {
+        if(Set.of("v4.8","v4.9").contains(result.path("version").asText())) {
             // Legacy direct API lacks the chapter ledger, so never synthesize a V4.8 score.
             metrics.put("singlePass",true);
             if(!audit.path("valid").asBoolean()) result.put("auditMissing",true);

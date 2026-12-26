@@ -24,7 +24,10 @@ public class ComicNarrative {
 
     static final class Stats {
         int size,selected,degraded,blocks,uncertain,ignored,truncated,manual,events,chapters,missingChapters;
-        boolean weak,profile,v4,v43,v44,v45,v46,v47,v48;
+        boolean weak,profile,v4,v43,v44,v45,v46,v47,v48,v49;
+        String assessmentMode="production";
+        int cacheHits,submitted,localChecks;
+        List<ComicBenchmarks.Reference> baseline=List.of();
         String candidate,candidateVersion;
         List<String> reviewers=List.of();
         List<ComicBenchmarks.Reference> references=List.of();
@@ -98,7 +101,7 @@ public class ComicNarrative {
             extra+="优先采用对白与旁白，框外参考和存疑文字不得单独作为事实。仅写每段新增事件，不重复描述同一画面。";
         }
         if(instruction.length()+extra.length()<=8000) instruction+=extra;
-        String material=json.writeValueAsString(List.of(stats.v48?"narrative-v4.8":stats.v47?"narrative-v4.7":stats.v46?"narrative-v4.6":stats.v45?"narrative-v4.5":stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
+        String material=json.writeValueAsString(List.of(stats.v49?"narrative-v4.9":stats.v48?"narrative-v4.8":stats.v47?"narrative-v4.7":stats.v46?"narrative-v4.6":stats.v45?"narrative-v4.5":stats.v44?"narrative-v4.4":stats.v43?"narrative-v4.3":stats.v4?"narrative-v4.3-legacy":profile?ComicProfiles.VERSION+"-narrative-3":"narrative-v2.2",last,timeline,model,
                 prompt.version(),instruction,parts));
         String key=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(material.getBytes(StandardCharsets.UTF_8)));
@@ -106,7 +109,7 @@ public class ComicNarrative {
                 String.class,gid,key);
         if(!cached.isEmpty()) return json.readTree(cached.get(0));
         var result=stats.v48
-                ? evidence.request(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline,true,"v4.8",stats.candidate)
+                ? evidence.request(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline,true,stats.v49?"v4.9":"v4.8",stats.candidate)
                 : stats.v47
                 ? evidence.semanticStory(parts,last,String.valueOf(prompt.version()),instruction,pulse,timeline)
                 : stats.v46
@@ -227,7 +230,10 @@ public class ComicNarrative {
         var continuity=new ComicContinuity();
         String verifier=caps.path("verify").path("version").asText(model);
         var ledger=stats.v44?new ComicLedger(json,evidence,pages,verifier,pulse):null;
-        if(stats.v48) ledger.enableLayers();
+        if(stats.v49) {
+            stats.baseline=ComicScore49.baseline(pages);
+            ledger.enableJoint(stats);
+        } else if(stats.v48) ledger.enableLayers();
         else if(stats.v47) ledger.enableRoles();
         if(stats.v45) ledger.enableTracking(stats.ocr,stats.visual);
         // Fixed boundaries keep later chapters cacheable after a local edit or blank page.
@@ -259,6 +265,7 @@ public class ComicNarrative {
             }
             generated.put(window.getKey(),chapter);
         }
+        if(stats.v49) ledger.registerBoundaries(generated.values());
         for(var window:generated.entrySet()) {
             var batch=windows.get(window.getKey());
             var chapter=window.getValue();
@@ -324,7 +331,7 @@ public class ComicNarrative {
         ObjectNode original=stats.v48?story.deepCopy():null;
         if(ledger!=null) ledger.finish((ObjectNode)story);
         if(stats.v48) ComicAssessment.clean((ObjectNode)story,original,pages,stats);
-        if(stats.v46) ((ObjectNode)story).put("narrativeVersion",stats.v48?"v4.8":stats.v47?"v4.7":"v4.6").put("verificationModel",verifier);
+        if(stats.v46) ((ObjectNode)story).put("narrativeVersion",stats.v49?"v4.9":stats.v48?"v4.8":stats.v47?"v4.7":"v4.6").put("verificationModel",verifier);
         var sample=stats.profile ? auditPages(pages,story,continuity.reviewPages()) : auditPages(pages,story);
         JsonNode audit=null;
         if(stats.v48 && !sample.isEmpty()) {
@@ -351,7 +358,7 @@ public class ComicNarrative {
             purity.set("excludedPages",json.valueToTree(stats.excluded));
             purity.set("filteredPages",json.valueToTree(stats.filteredPages));
             if(ledger!=null) ledger.report(quality);
-            quality.put("qualityVersion",stats.v48?"v4.8":stats.v47?"v4.7":stats.v46?"v4.6":stats.v45?"v4.5":stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
+            quality.put("qualityVersion",stats.v49?"v4.9":stats.v48?"v4.8":stats.v47?"v4.7":stats.v46?"v4.6":stats.v45?"v4.5":stats.v44?"v4.4":stats.v43?"v4.3":caps.path("qualityVersion").asText("legacy"));
             if(stats.v4) {
                 quality.set("ocrLayers",json.valueToTree(stats.layers));
                 purity.put("echoes",stats.echoes);
@@ -362,8 +369,9 @@ public class ComicNarrative {
             continuity.review(quality,story);
             if(stats.v45) {
                 quality.put("evidenceAnchors",ledger.anchors((ObjectNode)story));
-                ComicRevision.assess((ObjectNode)story,quality,pages.size());
-                if(stats.v48) ComicAssessment.assess((ObjectNode)story,original,quality,stats,pages,model);
+                if(!stats.v49) ComicRevision.assess((ObjectNode)story,quality,pages.size());
+                if(stats.v49) ComicScore49.assess((ObjectNode)story,original,quality,stats,pages,model);
+                else if(stats.v48) ComicAssessment.assess((ObjectNode)story,original,quality,stats,pages,model);
                 else if(stats.v47) ComicQuality.review((ObjectNode)story,quality,model,verifier);
             }
         }

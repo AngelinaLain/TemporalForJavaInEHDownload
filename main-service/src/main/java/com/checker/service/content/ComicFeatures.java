@@ -26,7 +26,7 @@ final class ComicFeatures {
         document=json.createObjectNode();
         search=story.path("searchMetadata");
         strict=story.has("factChecks");
-        for(String field:List.of("searchMetadata","excludedEntities","contentLabels","identities","timeline","factChecks","narrativeVersion","verificationModel","visualTracks","entityMentions","changes","repairs"))
+        for(String field:List.of("missingEvidence","searchMetadata","excludedEntities","contentLabels","identities","timeline","factChecks","narrativeVersion","verificationModel","visualTracks","entityMentions","changes","repairs"))
             if(story.has(field)) document.set(field,story.get(field));
         for(String field:List.of("storyForm","incompleteFields","summary","detailedSummary","plot","contentType","language","background",
                 "mainConflict","endingType","evidencePages","characters","relationships","locations",
@@ -36,7 +36,7 @@ final class ComicFeatures {
         if(strict) {
             var verified=new LinkedHashSet<String>();
             for(var entry:story.path("factChecks"))
-                if(Set.of("statement","event").contains(entry.path("kind").asText())
+                if(!entry.has("parts") && Set.of("statement","event").contains(entry.path("kind").asText())
                         && "supported".equals(entry.path("verdict").asText()) && entry.path("weight").asDouble(1)>=1)
                     verified.add(entry.path("claim").asText());
             put("plot",String.join("\n",verified));

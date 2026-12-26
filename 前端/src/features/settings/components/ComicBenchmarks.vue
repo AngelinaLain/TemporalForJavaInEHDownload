@@ -1,6 +1,6 @@
 <template>
   <section>
-    <h4>批量模型评测 · V4.8</h4>
+    <h4>批量模型评测 · V4.9</h4>
     <p>每行填写画廊 GID 和起始页，用空格分隔，最多 12 组。每组截取 5 页范围内已有的正文证据，跳过排除页。后台逐项执行，优先处理整本分析。离开页面后评测继续，草稿和索引保持不变。</p>
     <p>可在行尾添加人工标准答案。例如 <code>12345 2 | 3 小林+车站 | 6 列车+出发</code> 表示两件关键事件。每件用竖线分隔，同页同一句需命中全部关键词并有依据。标注仅用于计分。</p>
     <div class="line">
@@ -9,12 +9,21 @@
         <el-option v-for="m in node.story.choices" :key="m.id" :value="m.id" :label="m.id"/>
       </el-select>
     </div>
+    <div class="line">
+      <el-radio-group v-model="mode" aria-label="核验模式">
+        <el-radio-button value="full" label="full">完整交叉评测</el-radio-button>
+        <el-radio-button value="production" label="production">日常生产流程</el-radio-button>
+      </el-radio-group>
+      <el-select v-if="mode==='full'" v-model="extraJudge" clearable placeholder="可选独立核验模型" style="flex:1;min-width:220px">
+        <el-option v-for="m in node.story.choices" :key="m.id" :value="m.id" :label="m.id"/>
+      </el-select>
+    </div>
     <el-input v-model="source" type="textarea" :rows="3" placeholder="例如 1552874 16"/>
     <div class="line">
       <el-button type="primary" :disabled="blocked || !source.trim()" @click="submit(false)">保存测试集并评测</el-button>
       <el-button :disabled="blocked || !batch" @click="submit(true)">复用下方固定证据评测</el-button>
     </div>
-    <small>复用会沿用历史证据和标注。每个候选与当前核验预设都会复核成稿，重复预设只运行一次。交叉核验耗时较长。自动分仅供参考，自评上限 69，人物方向颠倒上限 29，缺少核验时不评分。</small>
+    <small>复用会沿用历史证据和标注。完整模式由主核验模型、各候选及可选核验模型投票，同一权重的 CPU 和 GPU 预设只计一票。日常模式只用主核验模型，完全匹配的旁白和人工修订可直接验证。评分请结合有效权重查看。</small>
     <div class="line">
       <el-select v-model="id" placeholder="历史批次" style="flex:1;min-width:220px" @change="choose">
         <el-option v-for="b in history" :key="b.id" :value="b.id" :label="b.label+' · '+(b.total-b.pending)+'/'+b.total+' · '+String(b.created).slice(0,16)"/>
@@ -31,7 +40,7 @@
         <el-button @click="download">导出 JSON</el-button>
       </div>
       <div v-for="a in stats" :key="a.model">
-        <b>{{ a.model }}</b>　有效生成 {{ a.valid }}/{{ a.total }} · 参考均分 {{ a.score }} · 平均耗时 {{ a.time }} 秒 · 人工平均 {{ a.rating }} 星（{{ a.votes }} 份）
+        <b>{{ a.model }}</b>　有效生成 {{ a.valid }}/{{ a.total }} · 参考均分 {{ a.score }}（{{ a.scored }} 份可评分） · 平均耗时 {{ a.time }} 秒 · 人工平均 {{ a.rating }} 星（{{ a.votes }} 份）
       </div>
       <div v-for="(sample,i) in batch.samples" :key="i" class="sample">
         <details>
@@ -81,6 +90,7 @@ import {computed, onMounted, onUnmounted, reactive, ref} from 'vue'
 import {listBatches, readBatch, createBatch, stopBatch, rateTrial} from '../api'
 
 const props=defineProps({node:Object,disabled:Boolean})
+const mode=ref('full'),extraJudge=ref('')
 const source=ref(''),label=ref('模型对照 '+new Date().toLocaleDateString()),models=ref([])
 const id=ref(''),history=ref([]),offset=ref(0),batch=ref(null),edits=reactive({})
 const error=ref(''),sending=ref(false)
@@ -100,7 +110,7 @@ const stats=computed(()=>{
   return Array.from(new Set(trials.map(t=>t.model)),model=>{
     const items=trials.filter(t=>t.model===model)
     const votes=items.map(t=>t.rating).filter(Boolean)
-    return {model,total:items.length,votes:votes.length,rating:mean(votes),
+    return {model,total:items.length,scored:items.filter(t=>Number.isFinite(t.result?.metrics?.score)).length,votes:votes.length,rating:mean(votes),
       valid:items.filter(t=>t.result?.story && !t.result.possibleRefusal).length,
       score:mean(items.map(t=>t.result?.metrics?.score)),time:mean(items.map(t=>t.result?.totalMs/1000))}
   })
@@ -139,7 +149,7 @@ async function submit(reuse){
   }
   error.value='';sending.value=true
   try {
-    const res=await createBatch({label:label.value,models:models.value,targets,reuse:reuse?id.value:null})
+    const res=await createBatch({mode:mode.value,extraJudge:mode.value==='full'?extraJudge.value:null,label:label.value,models:models.value,targets,reuse:reuse?id.value:null})
     offset.value=0;id.value=res.data;choose()
   } catch(e){error.value=e.message}
   finally {sending.value=false}

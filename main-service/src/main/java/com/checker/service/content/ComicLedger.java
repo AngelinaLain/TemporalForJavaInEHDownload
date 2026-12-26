@@ -28,6 +28,27 @@ final class ComicLedger {
     private int unavailable, suppressed;
     private ComicClues clues;
     private boolean roles,layers;
+    private ComicJoint joint;
+    void enableJoint(ComicNarrative.Stats stats) {
+        enableLayers();
+        joint=new ComicJoint(pages,boundaries,stats,ai,model,pulse);
+    }
+
+    void registerBoundaries(Collection<JsonNode> chapters) {
+        for(var chapter:chapters) for(var row:chapter.path("storyStarts")) {
+            int page=row.path("page").asInt();
+            if(pages.containsKey(page)) boundaries.add(page);
+        }
+    }
+
+    private Map<String,String> knownNames(int page) {
+        var names=new LinkedHashMap<String,String>();
+        aliases.forEach((id,base)->{
+            if(names.size()<10 && id.start==boundaries.floor(page) && id.name.length()>=2 &&
+                    base.length()>=2 && id.name.length()<=28 && base.length()<=28) names.put(id.name,base);
+        });
+        return names;
+    }
     void enableLayers() { roles=true; layers=true; }
     private final Map<Identity,String> aliases=new LinkedHashMap<>();
 
@@ -130,6 +151,7 @@ final class ComicLedger {
             return;
         }
         var item=record(n,kind,value,"uncertain","");
+        if(joint!=null && !pages.containsKey(n)) item.put("reason","未提供对应页材料");
         if(value.length()<=300 && !pages.getOrDefault(n,"").isBlank() && !pending.contains(item)) pending.add(item);
     }
 
@@ -148,6 +170,11 @@ final class ComicLedger {
     }
 
     private void verify(List<ObjectNode> pending) {
+        if(joint!=null) {
+            joint.verify(pending,this::knownNames);
+            unavailable=joint.failed;
+            return;
+        }
         for(int i=0;i<pending.size();i+=8) {
             pulse.run();
             var batch=pending.subList(i,Math.min(i+8,pending.size()));
@@ -237,6 +264,17 @@ final class ComicLedger {
                     case "term" -> chapter.withArray("facets").addObject().put("page",n).put("kind","keyword").put("value",m.value());
                 }
             }
+        }
+        if(joint!=null) {
+            var atoms=chapter.arrayNode();
+            for(var event:chapter.path("events")) {
+                for(String part:ComicJoint.split(event.path("action").asText())) {
+                    ObjectNode copy=event.deepCopy();
+                    copy.put("action",part);
+                    atoms.add(copy);
+                }
+            }
+            chapter.set("events",atoms);
         }
         for(var event:chapter.path("events")) propose(event.path("page").asInt(),"event",event.path("action").asText(),pending);
         for(var facet:chapter.path("facets")) {
@@ -353,6 +391,10 @@ final class ComicLedger {
 
     // Rank candidate pages by shared bigrams. A match only routes the assertion for independent verification.
     private int candidate(String text) {
+        if(joint!=null) {
+            var refs=ComicJoint.explicit(text);
+            if(!refs.isEmpty()) return refs.get(0);
+        }
         String value=norm(text);
         var grams=new HashSet<String>();
         for(int i=1;i<value.length();i++) grams.add(value.substring(i-1,i+1));
@@ -367,7 +409,10 @@ final class ComicLedger {
         return best;
     }
 
+    private record Compound(ObjectNode parent,List<ObjectNode> children) {}
+
     void finish(ObjectNode story) {
+        var compounds=new ArrayList<Compound>();
         var pending=new ArrayList<ObjectNode>();
         for(String key:List.of("summary","detailedSummary","plot","background","mainConflict")) {
             String value=ComicPurity.narrativeText(story.path(key).asText(""));
@@ -376,6 +421,17 @@ final class ComicLedger {
             for(String s:value.split("(?<=[。！？!?\\n])")) {
                 if(s.isBlank()) continue;
                 int n=candidate(s);
+                if(joint!=null && ComicJoint.split(s).size()>1) {
+                    var children=new ArrayList<ObjectNode>();
+                    for(String part:ComicJoint.split(s)) {
+                        int anchor=candidate(part);
+                        var child=record(anchor,"statement",ComicFeatures.clean(part),"uncertain","");
+                        children.add(child);
+                        propose(anchor,"statement",part,pending);
+                    }
+                    compounds.add(new Compound(record(n,"statement",s,"uncertain",""),children));
+                    continue;
+                }
                 if(ComicPurity.placeholder(s)) record(n,"statement",s,"uncertain","");
                 else propose(n,"statement",s,pending);
             }
@@ -386,6 +442,7 @@ final class ComicLedger {
             if(!supported(n,"location",value)) propose(n,"location",value,pending);
         }
         verify(pending);
+        for(var pair:compounds) ComicJoint.aggregate(pair.parent,pair.children);
         if(clues!=null) {
             clues.append(story,boundaries);
             var previous=new HashMap<List<String>,ObjectNode>();
@@ -400,6 +457,7 @@ final class ComicLedger {
                             .put("before",old.path("relation").asText()).put("after",r.path("relation").asText());
             }
             ComicRevision.repair(story,checks.values(),timeline);
+            if(joint!=null) ComicRevision.rebuild(story,checks.values());
         }
         var names=story.putArray("identities");
         var unique=new LinkedHashSet<String>();
@@ -426,6 +484,7 @@ final class ComicLedger {
             if("location".equals(kind)) places.add(value);
             if("relationship".equals(kind)) links.add(value);
             refs.add(n);
+            if(joint!=null) for(var ref:r.path("citations")) refs.add(ref.path("page").asInt());
         }
         story.set("locations",json.valueToTree(places));
         story.set("relationships",json.valueToTree(links));
@@ -453,11 +512,11 @@ final class ComicLedger {
 
     void report(ObjectNode quality) {
         int supported=0,contradicted=0;
-        for(var row:checks.values()) switch(row.path("verdict").asText()) {
+        for(var row:checks.values()) if(!row.has("parts")) switch(row.path("verdict").asText()) {
             case "supported" -> supported++;
             case "contradicted" -> contradicted++;
         }
-        int unknown=checks.size()-supported-contradicted;
+        int unknown=(int)checks.values().stream().filter(x->!x.has("parts")).count()-supported-contradicted;
         quality.putObject("claims").put("supported",supported).put("contradicted",contradicted)
                 .put("uncertain",unknown).put("unavailable",unavailable).put("suppressed",suppressed);
         var warnings=quality.withArray("warnings");

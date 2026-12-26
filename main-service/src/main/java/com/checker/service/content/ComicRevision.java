@@ -93,6 +93,41 @@ final class ComicRevision {
         }
     }
 
+    static void rebuild(ObjectNode story,Collection<ObjectNode> checks) {
+        var trusted=checks.stream().filter(row->"supported".equals(row.path("verdict").asText())
+                && Set.of("event","statement").contains(row.path("kind").asText()) && !row.has("parts")
+                && !row.has("invalidReason") && row.path("weight").asDouble(0)>=1
+                && !row.path("citations").isEmpty()).sorted(Comparator.comparingInt(r->r.path("page").asInt())).toList();
+        var used=new ArrayList<String>();
+        for(String k:List.of("detailedSummary","summary","plot")) {
+            String text=story.path(k).asText("");
+            if(!text.isBlank() && !duplicate(used,text)) { used.add(text); continue; }
+            var result=new ArrayList<String>();
+            var pages=new TreeSet<Integer>();
+            int max=k.equals("summary")?240:k.equals("plot")?400:1000;
+            for(var row:trusted) {
+                String value=sentence(row.path("claim").asText().strip());
+                if(value.length()<5 || duplicate(used,value) || duplicate(result,value)
+                        || String.join("",result).length()+value.length()>max) continue;
+                result.add(value);
+                for(var ref:row.path("citations")) pages.add(ref.path("page").asInt());
+                if(k.equals("summary") || result.size()>=4) break;
+            }
+            String replacement=String.join("",result);
+            if(!replacement.isBlank() && !duplicate(used,replacement)) {
+                story.put(k,replacement);
+                var log=story.withArray("repairs").addObject().put("field",k).put("reason","rebuild")
+                        .put("original",text).put("replacement",replacement);
+                var refs=log.putArray("evidencePages");
+                pages.forEach(refs::add);
+                used.add(replacement);
+            } else {
+                if(k.equals("plot")) story.put(k,"");
+                story.withArray("missingEvidence").add(k);
+            }
+        }
+    }
+
     private static boolean duplicate(List<String> kept,String value) {
         return key(value).length()>=6 && kept.stream().anyMatch(s->similarity(s,value)>=0.84);
     }

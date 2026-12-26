@@ -64,7 +64,8 @@ final class ComicAssessment {
                 if(contains(keep,value)) continue;
                 boolean alias=false;
                 if(kind.equals("characters")) for(var person:story.path("identities"))
-                    if(contains(person.path("aliases"),value)) alias=true;
+                    if(contains(person.path("aliases"),value) || stats.v49
+                            && ComicClues.baseName(value).equals(person.path("name").asText())) alias=true;
                 if(!alias) rejected.addObject().put("field",kind).put("value",value)
                         .put("reason",ComicPurity.placeholder(value)?"占位符":kind.equals("locations") && !place(value)
                                 ?"非具体地点":"缺少可核实的身份或关系依据");
@@ -89,8 +90,11 @@ final class ComicAssessment {
         var events=search.putArray("events");
         for(var row:story.path("factChecks")) if(supported(row) &&
                 Set.of("event","statement").contains(row.path("kind").asText()))
-            events.addObject().put("page",row.path("page").asInt()).put("value",row.path("claim").asText())
-                    .put("quote",row.path("quote").asText());
+            if(!row.has("parts")) {
+                var entry=events.addObject().put("page",row.path("page").asInt()).put("value",row.path("claim").asText())
+                        .put("quote",row.path("quote").asText());
+                if(row.has("citations")) entry.set("citations",row.get("citations"));
+            }
         if(stats.benchmark() && !story.path("endingType").asText("").isBlank()) {
             rejected.addObject().put("field","endingType").put("value",story.path("endingType").asText())
                     .put("reason","局部评测不判断整本结局");
@@ -113,17 +117,25 @@ final class ComicAssessment {
         judges.addAll(stats.reviewers);
         String author=story.path("modelVersion").asText();
         JsonNode chosen=null;
+        if(stats.v49) {
+            var order=new ArrayList<>(judges);
+            order.sort(Comparator.comparingInt(j->family(j).equals(family(author))?0:1));
+            var distinct=new LinkedHashMap<String,String>();
+            for(String j:order) distinct.putIfAbsent(family(j),j);
+            judges.clear();
+            judges.addAll(distinct.values());
+        }
         for(String judge:judges) {
             boolean primary=judge.equals(verifier.split(":",2)[0]);
             boolean self=family(judge).equals(family(author));
             ObjectNode item=payload.objectNode().put("modelVersion",judge).put("valid",false);
             try {
-                JsonNode result=ai.auditLayers(payload,sample,primary?null:judge,pulse);
+                JsonNode result=stats.v49?ai.auditJoint(payload,sample,primary?null:judge,pulse):ai.auditLayers(payload,sample,primary?null:judge,pulse);
                 if(result instanceof ObjectNode row) {
                     item=row.deepCopy();
                     String version=item.path("modelVersion").asText();
                     if(!judge.equals(version.split(":",2)[0]) || primary && !verifier.equals(version)
-                            || !"audit-2".equals(item.path("policy").asText())
+                            || !(stats.v49?"audit-3":"audit-2").equals(item.path("policy").asText())
                             || !ComicNarrative.validAudit(item,sample,version)) {
                         item.put("valid",false).withArray("invalidReasons").add("invalidResponse");
                     }
@@ -136,7 +148,7 @@ final class ComicAssessment {
             if(item.path("valid").asBoolean() && (chosen==null || !self && chosen.path("selfReview").asBoolean()))
                 chosen=item;
         }
-        return chosen;
+        return stats.v49?ComicScore49.fuse(stats.audits):chosen;
     }
 
     private static int ratio(int points,int n,int total) {
