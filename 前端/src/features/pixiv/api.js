@@ -1,6 +1,13 @@
 import api from '../../api'
 
 const root = '/pixiv'
+export const readProgress = id => api.get(root + '/shelf/' + id + '/progress', { silent: true })
+export const searchShelf = filters => api.post(root + '/shelf', filters)
+export const listTags = params => api.get(root + '/tags', { params })
+export const updateTag = tag => api.put(root + '/tags', tag)
+export const coverBlob = (url, signal) => api.get(root + '/cover', {
+  params: { url }, signal, responseType: 'blob', silent: true, preserveSession: true
+})
 const crawlTimeout = 30 * 60 * 1000
 
 export const listAccounts = () => api.get(`${root}/accounts`)
@@ -19,6 +26,7 @@ export const lookupNovel = id => api.get(`${root}/novels/lookup/novel/${id}`, { 
 export const lookupSeries = (id, lastOrder) => api.get(`${root}/novels/lookup/series/${id}`, {
   params: lastOrder == null ? undefined : { lastOrder }, timeout: crawlTimeout
 })
+export const refreshMetadata = id => api.post(root + '/novels/' + id + '/refresh-metadata', null, { timeout: crawlTimeout })
 export const listNovels = (limit = 100) => api.get(`${root}/novels`, { params: { limit } })
 export const listGallery = (page = 1, size = 50, filters = {}) => api.get(`${root}/novels/gallery`, { params: { page, size, ...filters } })
 export const importStatus = (novelIds, seriesIds) => api.post(`${root}/novels/import-status`, { novelIds, seriesIds })
