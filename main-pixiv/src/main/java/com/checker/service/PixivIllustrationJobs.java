@@ -1,0 +1,153 @@
+package com.checker.service;
+
+import jakarta.annotation.PreDestroy;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import jakarta.annotation.PostConstruct;
+import org.springframework.stereotype.Service;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.*;
+import java.util.concurrent.*;
+
+@Service
+public class PixivIllustrationJobs {
+    public record Request(String scope, boolean repair, List<String> keys, String previous) {}
+    public record Item(String key, String title, String status, int images, int missing, int chapters, String message) {}
+    public record Batch(String id, boolean repair, int total, int done, int issues, int fixed, int failed,
+                        int warnings, int matched, List<Item> items) {}
+
+    private final JdbcTemplate jdbc;
+    private final PixivIllustrationService service;
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "pixiv-illustrations");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public PixivIllustrationJobs(JdbcTemplate jdbc, PixivIllustrationService service) {
+        this.jdbc = jdbc;
+        this.service = service;
+    }
+
+    public String submit(Request request) {
+        String id = UUID.randomUUID().toString();
+        Map<String,Object> args = new HashMap<>();
+        args.put("batch", id);
+        args.put("repair", request.repair());
+        String filter = switch (Objects.toString(request.scope(), "")) {
+            case "ALL" -> "";
+            case "SELECTED" -> {
+                if (request.keys() == null || request.keys().isEmpty() || request.keys().size() > 200 ||
+                        request.keys().stream().anyMatch(k -> k == null || k.isBlank() || k.length() > 140))
+                    throw new IllegalArgumentException("请先选择书籍，单次最多 200 本");
+                args.put("keys", request.keys());
+                yield " AND n.book_key IN (:keys)";
+            }
+            case "ISSUES" -> {
+                if (!request.repair() || request.previous() == null) throw new IllegalArgumentException("请先检查插图");
+                args.put("previous", request.previous());
+                yield " AND n.book_key IN (SELECT book_key FROM pixiv_illustration_items WHERE batch_id=:previous AND status='MISSING')";
+            }
+            default -> throw new IllegalArgumentException("请选择检查范围");
+        };
+        return jdbc.execute((ConnectionCallback<String>) conn -> {
+            if (!lock(conn, "pixiv_illustration_submit")) throw new IllegalStateException("请稍后再试");
+            try {
+                if (pending()) throw new IllegalStateException("已有插图任务正在运行，请等待完成");
+                int inserted = new NamedParameterJdbcTemplate(jdbc).update("""
+                        INSERT INTO pixiv_illustration_items(batch_id,repair,book_key,title)
+                        SELECT :batch,:repair,n.book_key,IF(COUNT(*)>1,COALESCE(MAX(n.series_title),MIN(n.title)),MIN(n.title))
+                        FROM pixiv_novels n WHERE n.status='IMPORTED'
+                        """ + filter + " GROUP BY n.book_key ORDER BY MIN(n.novel_id)", args);
+                if (inserted == 0) throw new IllegalArgumentException("没有符合条件的已入库书籍");
+                return id;
+            } finally { unlock(conn, "pixiv_illustration_submit"); }
+        });
+    }
+
+    public Batch report(String batch, int page, boolean problems) {
+        if (page < 1) throw new IllegalArgumentException("页码无效");
+        if (batch == null || batch.isBlank()) {
+            var ids = jdbc.queryForList("SELECT batch_id FROM pixiv_illustration_items ORDER BY id DESC LIMIT 1", String.class);
+            if (ids.isEmpty()) return null;
+            batch = ids.get(0);
+        }
+        String where = " FROM pixiv_illustration_items WHERE batch_id=?";
+        var counts = jdbc.queryForMap("""
+                SELECT COUNT(*) total,MAX(repair+0) repair, SUM(status IN ('PENDING','RUNNING')) pending,
+                SUM(status='MISSING') issues,SUM(status='FIXED') fixed,SUM(status='ERROR') failed,
+                SUM(status='WARNING') warnings
+                """ + where, batch);
+        int total = number(counts, "total");
+        if (total == 0) throw new IllegalArgumentException("插图任务不存在");
+        int issues = number(counts,"issues"), failed = number(counts,"failed"), warnings = number(counts,"warnings");
+        if (problems) where += " AND status IN ('MISSING','ERROR','WARNING')";
+        var list = jdbc.query("SELECT *" + where + " ORDER BY id LIMIT 20 OFFSET ?", (r, n) ->
+                new Item(r.getString("book_key"), r.getString("title"), r.getString("status"), r.getInt("images"),
+                        r.getInt("missing"), r.getInt("chapters"), r.getString("message")), batch, (page - 1L) * 20);
+        return new Batch(batch, number(counts,"repair") != 0, total, total - number(counts,"pending"), issues,
+                number(counts,"fixed"), failed, warnings, problems ? issues + failed + warnings : total, list);
+    }
+
+    private static int number(Map<String,Object> map, String field) { return ((Number) map.get(field)).intValue(); }
+
+    private boolean pending() {
+        return !jdbc.queryForList("SELECT id FROM pixiv_illustration_items WHERE status IN ('PENDING','RUNNING') LIMIT 1",
+                Long.class).isEmpty();
+    }
+
+    @PostConstruct
+    void start() {
+        // Keep queue progress independent from the subscription scheduler's network waits.
+        executor.scheduleWithFixedDelay(() -> {
+            try { if (pending()) drain(); }
+            catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(getClass()).warn("插图检查队列等待重试", e);
+            }
+        }, 3, 3, TimeUnit.SECONDS);
+    }
+
+    // MySQL releases this session lock if the service stops. A replacement resumes unfinished books.
+    void drain() {
+        jdbc.execute((ConnectionCallback<Void>) conn -> {
+            if (!lock(conn, "pixiv_illustration_worker")) return null;
+            try {
+                while (!Thread.currentThread().isInterrupted() && conn.isValid(3)) {
+                    var rows = jdbc.queryForList("""
+                            SELECT id,book_key,repair+0 repair,status FROM pixiv_illustration_items
+                            WHERE status IN ('PENDING','RUNNING') ORDER BY id LIMIT 1
+                            """);
+                    if (rows.isEmpty()) break;
+                    var row = rows.get(0);
+                    Object id = row.get("id");
+                    jdbc.update("UPDATE pixiv_illustration_items SET status='RUNNING' WHERE id=?", id);
+                    var result = service.process((String) row.get("book_key"), number(row,"repair") != 0);
+                    if (Thread.currentThread().isInterrupted()) break;
+                    jdbc.update("""
+                            UPDATE pixiv_illustration_items SET status=?,images=?,missing=?,chapters=?,message=? WHERE id=?
+                            """, result.status(), result.images(), result.missing(), result.chapters(), result.message(), id);
+                }
+            } finally { unlock(conn, "pixiv_illustration_worker"); }
+            return null;
+        });
+    }
+
+    private static boolean lock(Connection conn, String name) throws SQLException {
+        try (var stmt = conn.prepareStatement("SELECT GET_LOCK(?,0)")) {
+            stmt.setString(1, name);
+            try (var rs = stmt.executeQuery()) { return rs.next() && rs.getInt(1) == 1; }
+        }
+    }
+
+    private static void unlock(Connection conn, String name) throws SQLException {
+        try (var stmt = conn.prepareStatement("SELECT RELEASE_LOCK(?)")) {
+            stmt.setString(1, name);
+            stmt.execute();
+        }
+    }
+
+    @PreDestroy public void stop() { executor.shutdownNow(); }
+}

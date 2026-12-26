@@ -15,6 +15,8 @@ import java.util.List;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity.*;
 import com.checker.service.PixivNovelLinks;
 import com.checker.service.PixivShelfService;
+import com.checker.service.PixivIllustrationJobs;
+import com.checker.service.PixivIllustrationService;
 import com.checker.service.PixivShelfService.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,6 +44,25 @@ class PixivImportMysqlTest {
             session.rollback(true);
             session.close();
         }
+    }
+
+    @Test void illustrationQueueDeduplicatesBooksAndTargetsOnlyMissing() {
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(
+                new org.springframework.jdbc.datasource.SingleConnectionDataSource(session.getConnection(), true));
+        jdbc.update("INSERT INTO pixiv_novels(novel_id,title,status,komga_book_id) VALUES " +
+                "(1,'first','IMPORTED','a'),(2,'second','IMPORTED','a'),(3,'third','IMPORTED','b'),(4,'fourth','FAILED','c')");
+        var jobs = new PixivIllustrationJobs(jdbc, org.mockito.Mockito.mock(PixivIllustrationService.class));
+        var check = new PixivIllustrationJobs.Request("ALL",false,null,null);
+        var id = jobs.submit(check);
+        assertEquals(2,jobs.report(id,1,false).total());
+        assertThrows(IllegalStateException.class, () -> jobs.submit(check));
+        jdbc.update("UPDATE pixiv_illustration_items SET status=IF(book_key='k:a','MISSING','OK') WHERE batch_id=?",id);
+        assertEquals(1,jobs.report(null,1,true).items().size());
+        var follow = jobs.submit(new PixivIllustrationJobs.Request("ISSUES",true,null,id));
+        var result = jobs.report(follow,1,false);
+        assertTrue(result.repair());
+        assertEquals(1,result.total());
+        assertEquals("k:a",result.items().get(0).key());
     }
 
     @Test void shelfUsesOneChapterForAllTagsAndPagesBooksBeforeExpanding() throws Exception {
