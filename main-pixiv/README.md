@@ -1,6 +1,6 @@
 # main-pixiv
 
-Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and local activities on `pixiv-service-queue`; a separate Python `temporalio` worker must register `verify_pixiv_token`, `search_pixiv_novels`, `fetch_pixiv_series`, and `fetch_pixiv_novel` on `pixiv-crawl-queue` before requests can run.
+Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and local activities on `pixiv-service-queue`; a separate Python `temporalio` worker must register `verify_pixiv_token`, `search_pixiv_novels`, `fetch_pixiv_series`, `lookup_pixiv_novel`, and `fetch_pixiv_novel` on `pixiv-crawl-queue` before requests can run.
 
 ## Configuration
 
@@ -12,7 +12,27 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 - Set `KOMGA_PUBLIC_URL` to the browser-accessible Komga base URL to show book links in the Pixiv pages; if omitted, the service uses `KOMGA_URL`.
 - `deploy/nacos/main-pixiv.yaml` is the optional Nacos Data ID template.
 
+## 小说发现、书架与标签中心
+
+本版本沿用 Komga 和原有的 EPUB 归档位置。发布前备份 Pixiv 表，确认使用 MySQL 8.0（V5 使用 JSON_TABLE、窗口函数和 utf8mb4_0900_as_ci）。在维护窗口内暂停写入和订阅轮询，等旧导入任务完成，先更新 Python Worker，再启动新版 main-pixiv 运行 Flyway V5，最后切换前端。不要让旧实例继续写入新库，以免标签索引与 JSON 不一致。V5 增加存储生成列并回填历史标签，大库应预留表重建时间和磁盘空间。
+
+- **小说发现** 可按综合关键词、正文或标签范围搜索。只填作者名时先选作者，指定 ID 后按作者作品列表顺序检索，关键词仅匹配标题与简介。只填多个标签时，全部满足以首个标签为检索词，任一满足使用 Pixiv 的 OR 表达式。Worker 根据当前页的原始标签、字数、收藏数和类型复筛，无法保证原站未返回的作品也被检索到。查空后交互界面最多连续检查三页，仍有游标时可继续翻页。订阅按最新优先且遵守配置的原站页数上限。常用检索只有点击保存后才写入当前浏览器，可在同一页面移除。
+- **我的书架** 按 Komga 书籍 ID 分页，缺少 ID 时按小说区分。包含条件在同一篇上匹配，排除或屏蔽条件覆盖整本书。旧的标签 JSON 保留，标签中心可设置别名、收藏、屏蔽和查找同篇相关标签。翻译使用 Pixiv 返回的译名和人工别名。屏蔽只影响本地书架，不修改 Komga 和订阅。
+- **历史作品** 可在单篇详情或展开后的章节点击“从 Pixiv 刷新标签与热度”。只读取元数据，不重新抓正文，不修改导入状态、归档文件、Komga 元数据或阅读位置。原站未返回标签时保留已有标签。缺少热度的旧书默认可见，设置最低收藏数后只保留具备该数据且满足条件的作品。
+- **移动端** 应配置手机可以访问的 `KOMGA_PUBLIC_URL`。链接在浏览器打开书籍，登录由 Komga 负责。查看进度时仅查询 `KOMGA_API_KEY` 所属账号，若客户端使用另一个账号，两者进度可能不同。
+
 ## API
+
+- `POST /api/pixiv/shelf` returns `{total,books:[{key,chapters}]}`. Each chapter has a `matched` flag. Example request:
+
+```json
+{"page":1,"size":20,"field":"all","keyword":"","tags":["日常","旅行"],"options":{"anyTag":false,"excludeTags":["悬疑"],"kind":"series","minLength":200},"showBlocked":false,"sort":"latest"}
+```
+
+- `GET /api/pixiv/tags` accepts `term`, `related`, `scope` (favorite or blocked), `page` and `size`. Send the tag object to `PUT /api/pixiv/tags` to edit alias, favorite and blocked.
+- `POST /api/pixiv/novels/{id}/refresh-metadata` refreshes one imported chapter. `GET /api/pixiv/shelf/{novelId}/progress` reads its Komga book position. `GET /api/pixiv/cover?url=...` fetches an authenticated preview from i.pximg.net.
+- `POST /api/pixiv/novels/search` accepts `searchTarget=users` with `authorName` for candidate lookup. Regular searches and subscriptions accept the same nested `options` object as shelf queries. Additional optional fields include `maxLength` and `minBookmarks`. Each worker response is one upstream page.
+
 
 All `/api/pixiv/**` routes require the existing administrator Bearer JWT. Account endpoints: `GET/POST /api/pixiv/accounts`, `PUT/DELETE /api/pixiv/accounts/{id}`, and `POST /api/pixiv/accounts/{id}/verify`. `GET /api/pixiv/novels/gallery` pages imported books and accepts `keyword` (title), `tag` (exact JSON tag), `author` (name substring or exact author ID), and `collectionId` (`-1` for uncategorized). Collection books expose tags, caption, author, Pixiv source URL, and Komga book URL. Account responses never include refresh tokens.
 
