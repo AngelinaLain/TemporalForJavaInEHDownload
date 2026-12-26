@@ -87,7 +87,29 @@ public interface PixivCrawlActivity {
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     record SearchRequest(String keyword, String searchTarget, String sort, int offset,
-                         List<String> tags, String authorId, String authorName, String refreshToken) { }
+                         List<String> tags, String authorId, String authorName, String refreshToken,
+                         SearchOptions options) {
+        public SearchRequest(String keyword, String searchTarget, String sort, int offset, List<String> tags,
+                             String authorId, String authorName, String refreshToken) {
+            this(keyword, searchTarget, sort, offset, tags, authorId, authorName, refreshToken, null);
+        }
+    }
+
+    /** Shared interactive and subscription filters. The nested JSON uses camelCase. */
+    record SearchOptions(boolean anyTag, List<String> excludeTags, Integer minLength, Integer maxLength,
+                         Integer minBookmarks, String kind) {
+        public SearchOptions checked() {
+            List<String> exclude = excludeTags == null ? List.of() : excludeTags.stream()
+                    .filter(t -> t != null && !t.isBlank()).map(String::trim).distinct().toList();
+            if (exclude.size() > 20 || exclude.stream().anyMatch(t -> t.length() > 128)
+                    || minLength != null && minLength < 0 || maxLength != null && maxLength < 0
+                    || minLength != null && maxLength != null && minLength > maxLength
+                    || minBookmarks != null && minBookmarks < 0
+                    || kind != null && !List.of("", "single", "series").contains(kind))
+                throw new IllegalArgumentException("请检查排除标签、篇幅范围、收藏数和作品类型");
+            return new SearchOptions(anyTag, exclude, minLength, maxLength, minBookmarks, kind);
+        }
+    }
     /**
      * 小说搜索结果。
      *
@@ -97,7 +119,13 @@ public interface PixivCrawlActivity {
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record SearchResult(boolean hasNext, int nextOffset, List<Novel> novels) { }
+    record SearchResult(boolean hasNext, int nextOffset, List<Novel> novels, List<Author> authors, Integer scanned) {
+        public SearchResult(boolean hasNext, int nextOffset, List<Novel> novels) {
+            this(hasNext, nextOffset, novels, null, null);
+        }
+    }
+
+    record Author(String id, String name, String account) { }
     /**
      * 系列拉取请求。
      *
@@ -130,7 +158,17 @@ public interface PixivCrawlActivity {
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Chapter(long novelId, Integer seriesOrder, String title) { }
+    record Chapter(long novelId, Integer seriesOrder, String title, List<String> tags,
+                   String authorId, String authorName, String caption, Details details, String coverUrl) {
+        public Chapter(long novelId, Integer seriesOrder, String title) {
+            this(novelId, seriesOrder, title, null, null, null, null, null, null);
+        }
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Details(Map<String, String> translations, Integer textLength, Integer bookmarkCount,
+                   Integer viewCount, String publishedAt, String seriesTitle, Boolean original, String language) { }
     /**
      * 小说详情。
      *
@@ -150,7 +188,13 @@ public interface PixivCrawlActivity {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Novel(long novelId, String title, String authorId, String authorName, List<String> tags,
                  String caption, Long seriesId, Integer seriesOrder, String content, String coverUrl,
-                 Map<String, String> embeddedImages) {
+                 Map<String, String> embeddedImages, Details details) {
+        public Novel(long novelId, String title, String authorId, String authorName, List<String> tags,
+                     String caption, Long seriesId, Integer seriesOrder, String content, String coverUrl,
+                     Map<String, String> embeddedImages) {
+            this(novelId, title, authorId, authorName, tags, caption, seriesId, seriesOrder,
+                    content, coverUrl, embeddedImages, null);
+        }
         /**
          * 构造不包含内嵌图片映射的小说详情。
          *

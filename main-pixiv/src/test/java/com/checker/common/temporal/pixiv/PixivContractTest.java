@@ -23,6 +23,26 @@ class PixivContractTest {
     }
 
     @Test
+    void seriesDetailsAndFilterOptionsSurviveTheWorkerContract() throws Exception {
+        var mapper = new ObjectMapper();
+        var chapter = mapper.readValue("""
+            {"novel_id":11,"series_order":3,"title":"A","author_name":"B","tags":["旅"],
+             "details":{"translations":{"旅":"旅行"},"bookmark_count":77,"text_length":320}}
+            """, PixivCrawlActivity.Chapter.class);
+        assertEquals("旅行", chapter.details().translations().get("旅"));
+        assertEquals(77, chapter.details().bookmarkCount());
+        assertEquals("B", chapter.authorName());
+        var options = new PixivCrawlActivity.SearchOptions(true, java.util.List.of(" a ", "a"), 1, 12, 3, "series");
+        var query = new PixivCrawlActivity.SearchRequest("cat","keyword","date_desc",0,
+                java.util.List.of(),"","","token",options.checked());
+        var node = mapper.readTree(mapper.writeValueAsString(query)).path("options");
+        assertTrue(node.path("anyTag").asBoolean());
+        assertEquals(1,node.path("excludeTags").size());
+        assertThrows(IllegalArgumentException.class, () ->
+                new PixivCrawlActivity.SearchOptions(false,null,12,3,null,null).checked());
+    }
+
+    @Test
     void tokensAreAuthenticatedAndUseRandomNonces() {
         PixivTokenCipher cipher = new PixivTokenCipher("a-test-master-key-which-is-long-enough");
         String first = cipher.encrypt("token-value");
