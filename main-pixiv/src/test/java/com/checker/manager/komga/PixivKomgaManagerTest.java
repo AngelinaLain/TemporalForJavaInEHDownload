@@ -15,6 +15,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PixivKomgaManagerTest {
     @Test
+    void readProgressIsScopedToTheConfiguredLibrary() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/books/abc", exchange -> reply(exchange, 200, """
+                {"id":"abc","libraryId":"lib","media":{"pagesCount":40},"readProgress":{"page":7,"completed":false}}
+                """));
+        server.start();
+        try {
+            var client = new PixivKomgaManager("http://127.0.0.1:" + server.getAddress().getPort(),
+                    "test-key", new ObjectMapper());
+            assertEquals(new PixivKomgaManager.ReadProgress(7, 40, false), client.readProgress("abc", "lib"));
+            assertThrows(java.io.IOException.class, () -> client.readProgress("abc", "other"));
+        } finally { server.stop(0); }
+    }
+
+    @Test
     void findsIndexedBookByPathWhenKomgaTextSearchMissesIt() throws Exception {
         AtomicInteger unfiltered = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

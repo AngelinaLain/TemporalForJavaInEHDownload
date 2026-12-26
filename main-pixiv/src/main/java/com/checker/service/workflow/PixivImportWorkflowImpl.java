@@ -96,7 +96,7 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                             throw incompleteSeries();
                         novel = new PixivCrawlActivity.Novel(novel.novelId(), novel.title(), novel.authorId(),
                                 novel.authorName(), novel.tags(), novel.caption(), seriesId,
-                                chapter.seriesOrder(), novel.content(), novel.coverUrl(), novel.embeddedImages());
+                                chapter.seriesOrder(), novel.content(), novel.coverUrl(), novel.embeddedImages(), novel.details());
                         novels.add(novel);
                         if (!guardedSplit) local.saveNovel(novel, seriesTitle);
                     }

@@ -266,6 +266,22 @@ public class PixivKomgaManager {
                 .patch(RequestBody.create(body, MediaType.get("application/json"))).build());
     }
 
+    public record ReadProgress(int page, int pages, boolean completed) { }
+
+    /** Only return the configured API user's reading position. */
+    public ReadProgress readProgress(String bookId, String libraryId) throws IOException {
+        if (libraryId.isBlank() || base.isBlank() || apiKey == null || apiKey.isBlank())
+            throw new IllegalStateException("请先配置 Komga 与 Pixiv 书库");
+        var url = HttpUrl.get(base + "/api/v1/books/").newBuilder().addPathSegment(bookId).build();
+        JsonNode book = mapper.readTree(execute(authorized(url.toString()).get().build()));
+        if (book == null || !libraryId.equals(book.path("libraryId").asText())
+                || !bookId.equals(book.path("id").asText()) || book.path("deleted").asBoolean())
+            throw new IOException("该书不在 Pixiv 书库");
+        JsonNode position = book.path("readProgress");
+        return new ReadProgress(position.path("page").asInt(), book.path("media").path("pagesCount").asInt(),
+                position.path("completed").asBoolean());
+    }
+
     /** Read a book's Komga series after confirming that it belongs to the Pixiv library. */
     public String seriesIdForBook(String bookId, String libraryId) throws IOException {
         JsonNode book = mapper.readTree(execute(authorized(base + "/api/v1/books/" + bookId).get().build()));

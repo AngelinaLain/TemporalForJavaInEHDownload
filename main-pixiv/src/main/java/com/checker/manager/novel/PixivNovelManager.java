@@ -9,6 +9,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -154,19 +155,64 @@ public class PixivNovelManager {
      * @param seriesTitle 所属系列标题，非系列作品为 {@code null}
      * @throws IllegalArgumentException 作品 ID 或标题非法、标签序列化失败时抛出
      */
+    @Transactional
     public void save(PixivCrawlActivity.Novel novel, String seriesTitle) {
         if (novel.novelId() <= 0 || novel.title() == null) throw new IllegalArgumentException("小说元数据非法");
-        String tags;
-        try { tags = json.writeValueAsString(novel.tags() == null ? List.of() : novel.tags()); }
+        String tags, details;
+        var data = novel.details();
+        var names = tagNames(novel);
+        try {
+            tags = json.writeValueAsString(names);
+            details = data == null ? null : json.writeValueAsString(data);
+        }
         catch (JsonProcessingException e) { throw new IllegalArgumentException("标签内容非法", e); }
-        jdbc.update("INSERT INTO pixiv_novels (novel_id,series_id,series_title,series_order,title,author_id,author_name,caption,tags,text_length,cover_url,status) " +
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,'FETCHING') ON DUPLICATE KEY UPDATE series_id=VALUES(series_id), " +
+        jdbc.update("INSERT INTO pixiv_novels (novel_id,series_id,series_title,series_order,title,author_id,author_name,caption,tags,details,text_length,cover_url,status) " +
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'FETCHING') ON DUPLICATE KEY UPDATE series_id=VALUES(series_id), " +
                         "series_title=VALUES(series_title), series_order=VALUES(series_order), title=VALUES(title), " +
                         "author_id=VALUES(author_id), author_name=VALUES(author_name), caption=VALUES(caption), " +
-                        "tags=VALUES(tags), text_length=VALUES(text_length), cover_url=VALUES(cover_url), status='FETCHING', last_error=NULL",
-                novel.novelId(), novel.seriesId(), seriesTitle, novel.seriesOrder(), novel.title(), novel.authorId(),
-                novel.authorName(), novel.caption(), tags, novel.content() == null ? 0 : novel.content().length(), novel.coverUrl());
+                        "tags=VALUES(tags), details=COALESCE(VALUES(details),details), text_length=VALUES(text_length), cover_url=VALUES(cover_url), status='FETCHING', last_error=NULL",
+                novel.novelId(), novel.seriesId(), seriesTitle == null && data != null ? data.seriesTitle() : seriesTitle,
+                novel.seriesOrder(), novel.title(), novel.authorId(),
+                novel.authorName(), novel.caption(), tags, details, novel.content() == null ? 0 : novel.content().length(), novel.coverUrl());
+        indexTags(novel, names);
         event(novel.novelId(), "FETCHING", "已获取正文与元数据");
+    }
+
+    /** Refresh the local index without touching the EPUB, collection, Komga ID or import workflow. */
+    @Transactional
+    public void refreshMetadata(PixivCrawlActivity.Novel novel) {
+        var names = tagNames(novel);
+        String tags, details;
+        try {
+            tags = names.isEmpty() ? null : json.writeValueAsString(names);
+            details = novel.details() == null ? null : json.writeValueAsString(novel.details());
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("作品元数据非法", e);
+        }
+        if (tags == null && details == null) throw new IllegalStateException("Pixiv 未返回可更新的数据");
+        int updated = jdbc.update("UPDATE pixiv_novels SET tags=COALESCE(?,tags),details=COALESCE(?,details), " +
+                        "cover_url=COALESCE(NULLIF(?,''),cover_url),updated_at=updated_at " +
+                        "WHERE novel_id=? AND status='IMPORTED'", tags, details, novel.coverUrl(), novel.novelId());
+        if (updated != 1) throw new IllegalStateException("作品导入状态已变化，请刷新后重试");
+        if (tags != null) indexTags(novel, names);
+    }
+
+    private List<String> tagNames(PixivCrawlActivity.Novel novel) {
+        return novel.tags() == null ? List.of() : novel.tags().stream()
+                .filter(t -> t != null && !t.isBlank()).map(String::trim).distinct().toList();
+    }
+
+    private void indexTags(PixivCrawlActivity.Novel novel, List<String> names) {
+        var data = novel.details();
+        jdbc.update("DELETE FROM pixiv_novel_tags WHERE novel_id=?", novel.novelId());
+        if (!names.isEmpty()) {
+            var rows = names.stream().sorted().map(name -> new Object[]{name,
+                    data == null || data.translations() == null ? null : data.translations().get(name)}).toList();
+            jdbc.batchUpdate("INSERT INTO pixiv_tags(name,translation) VALUES(?,?) ON DUPLICATE KEY UPDATE " +
+                    "translation=COALESCE(VALUES(translation),translation)", rows);
+            jdbc.batchUpdate("INSERT INTO pixiv_novel_tags(novel_id,name) VALUES(?,?) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+                    names.stream().map(t -> new Object[]{novel.novelId(), t}).toList());
+        }
     }
 
     /**

@@ -32,6 +32,9 @@ public class PixivNovel {
     private String authorName;
     private String caption;
     private String tags;
+    private String details;
+    @TableField(exist = false)
+    private Boolean matched;
     /** 正文长度（字符数）。 */
     private Integer textLength;
     /** 封面图片 URL。 */

@@ -11,6 +11,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.SearchOptions;
 import java.util.List;
 
 /**
@@ -92,7 +93,10 @@ public class PixivSubscriptionManager {
         if (!List.of("MERGED", "SPLIT").contains(seriesMode)) throw new IllegalArgumentException("系列导入模式非法");
         PixivSubscription value = id == null ? new PixivSubscription() : get(id);
         value.setName(request.name().trim()); value.setScope(scope); value.setKeyword(keyword);
-        try { value.setTags(json.writeValueAsString(tags)); }
+        try {
+            value.setTags(json.writeValueAsString(tags));
+            value.setSearchOptions(request.options() == null ? null : json.writeValueAsString(request.options().checked()));
+        }
         catch (JsonProcessingException e) { throw new IllegalArgumentException("标签内容非法", e); }
         value.setAuthorId(authorId); value.setAuthorName(authorName); value.setSearchTarget(target);
         value.setSeriesId("SERIES".equals(scope) ? request.seriesId() : null);
@@ -105,6 +109,12 @@ public class PixivSubscriptionManager {
         else mapper.updateById(value);
         return value;
     }
+    public SearchOptions options(PixivSubscription sub) {
+        if (sub.getSearchOptions() == null) return null;
+        try { return json.readValue(sub.getSearchOptions(), SearchOptions.class); }
+        catch (JsonProcessingException e) { throw new IllegalArgumentException("订阅筛选条件损坏", e); }
+    }
+
     /**
      * 反序列化订阅的标签列表。
      *

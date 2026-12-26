@@ -1,5 +1,6 @@
 package com.checker.model.dto;
 
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.SearchOptions;
 import java.util.List;
 
 /**
@@ -14,4 +15,10 @@ import java.util.List;
  * @param offset       分页偏移量，从 0 开始
  */
 public record PixivSearchFilterRequest(String keyword, List<String> tags, String authorId,
-                                       String authorName, String searchTarget, String sort, int offset) { }
+                                       String authorName, String searchTarget, String sort, int offset,
+        SearchOptions options) {
+    public PixivSearchFilterRequest(String keyword, List<String> tags, String authorId,
+                                       String authorName, String searchTarget, String sort, int offset) {
+        this(keyword, tags, authorId, authorName, searchTarget, sort, offset, null);
+    }
+}

@@ -30,9 +30,16 @@ public class PixivNovelController {
      * @param limit 返回条数上限
      * @return 作品列表
      */
-    @GetMapping public Result<List<PixivNovel>> list(@RequestParam(defaultValue = "50") int limit) {
+    @GetMapping
+    public Result<List<PixivNovel>> list(@RequestParam(defaultValue = "50") int limit) {
         return Result.success(service.list(limit));
     }
+    @PostMapping("/{id}/refresh-metadata")
+    public Result<Void> refresh(@PathVariable long id) {
+        service.refreshMetadata(id);
+        return Result.success();
+    }
+
     /**
      * 分页查询画廊作品，支持标题、标签、作者和合集过滤。
      *

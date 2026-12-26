@@ -12,6 +12,10 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import java.util.List;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.*;
+import com.checker.service.PixivNovelLinks;
+import com.checker.service.PixivShelfService;
+import com.checker.service.PixivShelfService.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -38,6 +42,58 @@ class PixivImportMysqlTest {
             session.rollback(true);
             session.close();
         }
+    }
+
+    @Test void shelfUsesOneChapterForAllTagsAndPagesBooksBeforeExpanding() throws Exception {
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(
+                new org.springframework.jdbc.datasource.SingleConnectionDataSource(session.getConnection(), true));
+        var library = new PixivNovelManager(jdbc, session.getMapper(PixivNovelMapper.class),
+                new com.fasterxml.jackson.databind.ObjectMapper(), session.getMapper(PixivSubscriptionItemMapper.class));
+        var shelf = new PixivShelfService(jdbc, new PixivNovelLinks("https://example.org", ""),
+                org.mockito.Mockito.mock(com.checker.manager.collection.PixivCollectionManager.class));
+        for (int i = 1; i <= 3; i++) {
+            var tags = i == 1 ? List.of("日常", "猫") : i == 2 ? List.of("旅行") : List.of("旅館");
+            library.save(new Novel(i, "title", "7", "author", tags, "caption", 51L, i, "body", null), "Series");
+            jdbc.update("UPDATE pixiv_novels SET status='IMPORTED',komga_book_id=? WHERE novel_id=?", i<3?"a":"b",i);
+        }
+        shelf.update(new PixivShelfService.Tag("猫",null,"cat",true,false,0));
+        assertEquals(1,shelf.tags("cat","","favorite",1,20).size());
+        assertEquals("日常",shelf.tags("","猫","",1,20).get(0).name());
+        var a = new SearchOptions(false,List.of(),null,null,null,"series");
+        var b = new SearchOptions(true,List.of(),null,null,null,"series");
+        var tags = List.of("cat","旅行");
+        assertEquals(0,shelf.find(new Query(1,1,"","","",null,tags,a,false,"")).total());
+        var book = shelf.find(new Query(1,1,"","","",null,tags,b,false,"")).books().get(0);
+        assertEquals(2,book.chapters().size());
+        assertEquals("https://example.org/book/a",book.chapters().get(0).getKomgaUrl());
+        var page = shelf.find(new Query(2,1,"Series","","",null,null,null,false,"bookmarks"));
+        assertEquals(2,page.total());
+        assertEquals(1,page.books().size());
+        shelf.update(new PixivShelfService.Tag("旅行",null,null,false,true,0));
+        assertEquals(0,shelf.find(new Query(1,1,"","","",null,List.of("cat"),a,false,"")).total());
+    }
+
+    @Test void refreshPreservesBookAndNonEmptyTagsAndReindexesTranslations() {
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(
+                new org.springframework.jdbc.datasource.SingleConnectionDataSource(session.getConnection(), true));
+        var library = new PixivNovelManager(jdbc, session.getMapper(PixivNovelMapper.class),
+                new com.fasterxml.jackson.databind.ObjectMapper(), session.getMapper(PixivSubscriptionItemMapper.class));
+        var shelf = new PixivShelfService(jdbc, new PixivNovelLinks("https://example.org", ""),
+                org.mockito.Mockito.mock(com.checker.manager.collection.PixivCollectionManager.class));
+        jdbc.update("INSERT INTO pixiv_novels(novel_id,title,status,komga_book_id,text_length) " +
+                "VALUES(8,'first','IMPORTED','book',90)");
+        var info = new Details(java.util.Map.of("猫","cat"),100,7,99,null,null,null,null);
+        for (List<String> labels : List.of(List.of("猫"),List.<String>of())) {
+            library.refreshMetadata(new Novel(8,"changed","1","name",labels,null,null,null,null,null,null,info));
+        }
+        var opts = new SearchOptions(false,List.of(),90,90,7,null);
+        var result = shelf.find(new Query(1,1,"","","",null,List.of("cat"),opts,false,"bookmarks"));
+        assertEquals(1,result.total());
+        var row = result.books().get(0).chapters().get(0);
+        assertEquals("first",row.getTitle());
+        assertEquals("book",row.getKomgaBookId());
+        assertTrue(row.getMatched());
+        assertTrue(row.getTags().contains("猫"));
     }
 
     @Test void searchQueueExcludesBaselineAndReclaimsFailuresOnlyOnce() throws Exception {

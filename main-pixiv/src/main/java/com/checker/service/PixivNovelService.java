@@ -82,6 +82,14 @@ public class PixivNovelService {
      */
     public PixivNovel get(long id) { return links.add(novels.get(id)); }
 
+    public void refreshMetadata(long id) {
+        PixivNovel row = novels.get(id);
+        if (row == null || !"IMPORTED".equals(row.getStatus())) throw new IllegalArgumentException("作品未入库");
+        var metadata = lookupNovel(id);
+        if (metadata == null || metadata.novelId() != id) throw new IllegalStateException("Pixiv 元数据不匹配");
+        novels.refreshMetadata(metadata);
+    }
+
     /** 查询当前搜索页中作品和系列的入库状态。 */
     public ImportStatus importStatus(List<Long> novelIds, List<Long> seriesIds) {
         if (novelIds == null || seriesIds == null || novelIds.size() > 200 || seriesIds.size() > 200
@@ -139,13 +147,14 @@ public class PixivNovelService {
             throw new IllegalArgumentException("搜索参数非法");
         String target = filter.searchTarget() == null ? "partial_match_for_tags" : filter.searchTarget();
         String sort = filter.sort() == null ? "date_desc" : filter.sort();
-        if (!List.of("partial_match_for_tags", "exact_match_for_tags", "text", "keyword").contains(target))
+        if (!List.of("partial_match_for_tags", "exact_match_for_tags", "text", "keyword", "users").contains(target))
             throw new IllegalArgumentException("搜索目标非法");
         if (!List.of("date_desc", "date_asc").contains(sort)) throw new IllegalArgumentException("排序方式非法");
+        if ("users".equals(target) && authorName.isBlank()) throw new IllegalArgumentException("请输入作者名");
         PixivLookupWorkflow workflow = workflows.newWorkflowStub(PixivLookupWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(PixivTasks.JAVA_QUEUE).build());
         return workflow.search(new PixivSearchFilterRequest(keyword, tags, authorId, authorName,
-                target, sort, filter.offset()));
+                target, sort, filter.offset(), filter.options() == null ? null : filter.options().checked()));
     }
     /**
      * 以默认 MERGED 模式导入作品或系列。

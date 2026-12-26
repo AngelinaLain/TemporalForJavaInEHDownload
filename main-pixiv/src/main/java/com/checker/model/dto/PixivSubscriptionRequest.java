@@ -1,5 +1,6 @@
 package com.checker.model.dto;
 
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.SearchOptions;
 import java.util.List;
 
 /**
@@ -28,4 +29,14 @@ import java.util.List;
 public record PixivSubscriptionRequest(String name, String scope, String keyword, List<String> tags,
         String authorId, String authorName, String searchTarget, Long seriesId, String seriesTitle,
         Integer intervalMinutes, Integer maxPages, Boolean enabled, Boolean autoImport,
-        String initialMode, String seriesImportMode, Long collectionId, List<Long> selectedNovelIds) { }
+        String initialMode, String seriesImportMode, Long collectionId, List<Long> selectedNovelIds,
+        SearchOptions options) {
+    public PixivSubscriptionRequest(String name, String scope, String keyword, List<String> tags,
+        String authorId, String authorName, String searchTarget, Long seriesId, String seriesTitle,
+        Integer intervalMinutes, Integer maxPages, Boolean enabled, Boolean autoImport,
+        String initialMode, String seriesImportMode, Long collectionId, List<Long> selectedNovelIds) {
+        this(name, scope, keyword, tags, authorId, authorName, searchTarget, seriesId, seriesTitle,
+                intervalMinutes, maxPages, enabled, autoImport, initialMode, seriesImportMode, collectionId,
+                selectedNovelIds, null);
+    }
+}

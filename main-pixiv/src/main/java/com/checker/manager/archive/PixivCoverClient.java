@@ -67,7 +67,8 @@ public class PixivCoverClient {
             throw new IOException("不支持的 Pixiv 封面域名");
         }
         Request request = new Request.Builder().url(url).header("Referer", "https://pixiv.net").get().build();
-        OkHttpClient client = proxyClients.create(Duration.ofSeconds(45));
+        OkHttpClient client = proxyClients.create(Duration.ofSeconds(45))
+                .newBuilder().followRedirects(false).build();
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) throw new IOException("封面下载返回 HTTP " + response.code());
             String type = response.header("Content-Type", "").split(";", 2)[0].trim().toLowerCase();

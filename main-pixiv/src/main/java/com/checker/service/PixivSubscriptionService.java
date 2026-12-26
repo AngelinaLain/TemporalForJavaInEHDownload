@@ -157,7 +157,9 @@ public class PixivSubscriptionService {
         for (int page = 0; page < subscription.getMaxPages(); page++) {
             PixivCrawlActivity.SearchResult result = novels.search(new PixivSearchFilterRequest(
                     subscription.getKeyword(), subscriptions.tags(subscription), subscription.getAuthorId(),
-                    subscription.getAuthorName(), subscription.getSearchTarget(), "date_desc", offset));
+                    subscription.getAuthorName(), subscription.getSearchTarget(), "date_desc", offset, subscriptions.options(subscription)));
+            if (result.authors() != null && !result.authors().isEmpty())
+                throw new IllegalArgumentException("作者名不唯一，请改用作者 ID");
             if (result.novels() == null) break;
             for (PixivCrawlActivity.Novel novel : result.novels()) {
                 if (novel.novelId() <= 0 || !seen.add(novel.novelId())) continue;

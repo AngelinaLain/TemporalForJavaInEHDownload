@@ -25,6 +25,8 @@ public class PixivSubscription {
     private String scope;
     private String keyword;
     private String tags;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String searchOptions;
     /** 作者 Pixiv 用户 ID。 */
     private String authorId;
     private String authorName;

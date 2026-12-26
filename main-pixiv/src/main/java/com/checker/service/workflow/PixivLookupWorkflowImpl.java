@@ -37,7 +37,7 @@ public class PixivLookupWorkflowImpl implements PixivLookupWorkflow {
             try {
                 return crawl.search(new PixivCrawlActivity.SearchRequest(filter.keyword(), filter.searchTarget(),
                         filter.sort(), filter.offset(), filter.tags(), filter.authorId(), filter.authorName(),
-                        account.refreshToken()));
+                        account.refreshToken(), filter.options()));
             } catch (ActivityFailure failure) {
                 String type = failure.getCause() instanceof ApplicationFailure app ? app.getType() : "";
                 if ("RateLimitException".equals(type)) local.rateLimited(account.accountId());
