@@ -161,6 +161,45 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([123], [item["novel_id"] for item in by_author["novels"]])
         self.assertEqual([123], [item["novel_id"] for item in by_name["novels"]])
 
+    def test_author_search_exposes_candidates_and_never_chooses_a_namesake(self):
+        users = Obj(user_previews=[Obj(user=Obj(id=i, name="Twin", account=str(i))) for i in [7, 9]])
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), patch.object(
+                worker, "call", return_value=users) as call:
+            for target in ["users", "keyword"]:
+                result = worker.search_pixiv_novels({"author_name": "Twin", "search_target": target,
+                                                     "refresh_token": "one"})
+                self.assertEqual(["7", "9"], [a["id"] for a in result["authors"]])
+                self.assertEqual([], result["novels"])
+            self.assertTrue(all(c.args[1] == "search_user" for c in call.call_args_list))
+
+    def test_advanced_filters_match_same_item_and_nonadvancing_cursor_stops(self):
+        row = Obj(id=101, title="test", tags=["A", Obj(name="猫", translated_name="cat"), "猫", None],
+                  text_length=10, total_bookmarks=7, total_view=99, series=Obj(id=55, title="series"))
+        page = Obj(novels=[row], next_url="https://example.test/?offset=30")
+        options = {"kind": "series", "minLength": 10, "maxLength": 10, "anyTag": True, "minBookmarks": 7}
+        query = {"offset": 30, "tags": ["b", "a"], "options": options, "refresh_token": "one"}
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), patch.object(
+                worker, "call", return_value=page) as call:
+            result = worker.search_pixiv_novels(query)
+            self.assertEqual("b OR a", call.call_args.args[2])
+            self.assertFalse(result["has_next"])
+            self.assertEqual(["A", "猫"], result["novels"][0]["tags"])
+            self.assertEqual({"猫": "cat"}, result["novels"][0]["details"]["translations"])
+            for change in [{"excludeTags": ["猫"]}, {"anyTag": False}, {"minLength": 11},
+                           {"maxLength": 9}, {"minBookmarks": 8}, {"kind": "single"}]:
+                self.assertFalse(worker.search_pixiv_novels(dict(query, options=options | change))["novels"])
+
+    def test_series_preserves_chapter_tags_without_per_chapter_requests(self):
+        page = Obj(novels=[Obj(id=1, title="one", tags=["A"], user=Obj(id=5, name="user")),
+                           Obj(id=2, title="two")])
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), patch.object(
+                worker, "call", return_value=page) as call:
+            chapters = worker.fetch_pixiv_series({"series_id": 77, "refresh_token": "one"})["chapters"]
+            call.assert_called_once()
+            self.assertEqual(["A"], chapters[0]["tags"])
+            self.assertEqual("user", chapters[0]["author_name"])
+            self.assertIsNone(chapters[1]["tags"])
+
     def test_403_is_ip_block_even_during_auth(self):
         failure = worker.classify(Exception("auth failed! check refresh_token. HTTP 403"))
         self.assertEqual("IpBlockedException", failure.type)

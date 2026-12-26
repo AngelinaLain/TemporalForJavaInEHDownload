@@ -150,13 +150,27 @@ def metadata(novel: Any, content: str | None = None, order: int | None = None) -
     user = field(novel, "user")
     series = field(novel, "series")
     images = field(novel, "image_urls")
-    tags = field(novel, "tags", []) or []
+    tags = {}
+    for entry in field(novel, "tags", []) or []:
+        name = entry if isinstance(entry, str) else field(entry, "name")
+        if isinstance(name, str) and name.strip():
+            tags[name.strip()] = field(entry, "translated_name") or tags.get(name.strip())
     return {
         "novel_id": integer(field(novel, "id")),
         "title": field(novel, "title", ""),
-        "author_id": str(field(user, "id", "")),
+        "author_id": str(field(user, "id") or ""),
         "author_name": field(user, "name", ""),
-        "tags": [str(field(tag, "name", tag)) for tag in tags],
+        "tags": list(tags),
+        "details": {
+            "translations": {key: val for key, val in tags.items() if isinstance(val, str) and val},
+            "text_length": integer(field(novel, "text_length")),
+            "bookmark_count": integer(field(novel, "total_bookmarks")),
+            "view_count": integer(field(novel, "total_view")),
+            "published_at": field(novel, "create_date"),
+            "series_title": field(series, "title"),
+            "original": field(novel, "is_original"),
+            "language": field(novel, "language"),
+        },
         "caption": field(novel, "caption", ""),
         "series_id": integer(field(series, "id")),
         "series_order": order if order is not None else integer(field(novel, "series_order")),
@@ -246,40 +260,60 @@ def search_pixiv_novels(request: dict[str, Any]) -> dict[str, Any]:
     author_id = str(request.get("author_id") or "").strip()
     author_name = str(request.get("author_name") or "").strip().casefold()
     offset = int(request.get("offset", 0))
-    if author_name and not author_id and not keyword and not tags:
-        users = call(api, "search_user", author_name, refresh_token=token)
-        candidates = [field(preview, "user") for preview in field(users, "user_previews", []) or []]
-        matches = [user for user in candidates if author_name in str(field(user, "name", "")).casefold()]
-        exact = next((user for user in matches if str(field(user, "name", "")).casefold() == author_name), None)
-        chosen = exact or (matches[0] if matches else None)
-        if chosen is None:
-            return {"has_next": False, "next_offset": 0, "novels": []}
-        author_id = str(field(chosen, "id"))
+    target = request.get("search_target") or "partial_match_for_tags"
+    options = request.get("options") or {}
+    any_tag = options.get("anyTag", False)
+    excluded = {t.casefold() for t in options.get("excludeTags") or []}
+    if target == "users" or (author_name and not author_id and not keyword and not tags):
+        users = call(api, "search_user", request["author_name"].strip(), refresh_token=token,
+                     offset=offset if target == "users" else 0)
+        authors = [{"id": str(field(user, "id")), "name": field(user, "name") or "",
+                    "account": field(user, "account") or ""}
+                   for preview in field(users, "user_previews", []) or []
+                   if (user := field(preview, "user")) and field(user, "id")]
+        exact = [a for a in authors if a["name"].casefold() == author_name]
+        if target == "users" or len(exact) != 1:
+            cursor = integer(next_query(field(users, "next_url")).get("offset"), 0)
+            return {"authors": authors, "novels": [], "scanned": len(authors),
+                    "has_next": cursor > offset, "next_offset": cursor}
+        author_id = exact[0]["id"]
+
     if author_id:
         result = call(api, "user_novels", author_id, refresh_token=token, offset=offset)
     else:
-        # Pixiv accepts one search expression. Apply the remaining tags as an AND filter below.
-        term = keyword or tags[0]
+        # An OR query must never seed from just the first tag.
+        term = keyword or (" OR ".join(tags) if any_tag else tags[0])
         result = call(api, "search_novel", term, refresh_token=token,
-                      search_target=request.get("search_target", "partial_match_for_tags"),
+                      search_target=target if keyword else "exact_match_for_tags",
                       sort=request.get("sort", "date_desc"), offset=offset)
-    next_page = next_query(field(result, "next_url"))
+    cursor = integer(next_query(field(result, "next_url")).get("offset"), 0)
     novels = []
-    for raw in field(result, "novels", []) or []:
+    raw_items = field(result, "novels", []) or []
+    for raw in raw_items:
         item = metadata(raw)
         actual_tags = {tag.casefold() for tag in item["tags"]}
-        if not all(tag.casefold() in actual_tags for tag in tags):
+        if tags and not (any if any_tag else all)(tag.casefold() in actual_tags for tag in tags):
             continue
-        if author_id and item["author_id"] != author_id:
+        if actual_tags & excluded or (author_id and item["author_id"] != author_id):
             continue
         if author_name and author_name not in item["author_name"].casefold():
             continue
+        # Legacy authors' subscriptions search the title and caption. No body downloads here.
         if author_id and keyword and keyword.casefold() not in (
                 item["title"] + " " + item["caption"]).casefold():
             continue
+        if options.get("kind") and options["kind"] != ("series" if item["series_id"] else "single"):
+            continue
+        length = item["details"]["text_length"]
+        bookmarks = item["details"]["bookmark_count"]
+        if options.get("minLength") is not None and (length is None or length < options["minLength"]):
+            continue
+        if options.get("maxLength") is not None and (length is None or length > options["maxLength"]):
+            continue
+        if options.get("minBookmarks") is not None and (bookmarks is None or bookmarks < options["minBookmarks"]):
+            continue
         novels.append(item)
-    return {"has_next": "offset" in next_page, "next_offset": integer(next_page.get("offset"), 0),
-            "novels": novels}
+    return {"has_next": cursor > offset, "next_offset": cursor, "novels": novels, "scanned": len(raw_items)}
 
 
 @activity.defn(name="fetch_pixiv_series")
@@ -296,8 +330,11 @@ def fetch_pixiv_series(request: dict[str, Any]) -> dict[str, Any]:
         order = integer(field(novel, "series_order"), integer(field(novel, "content_order")))
         if order is None:
             order = (integer(cursor, 0) or 0) + index + 1
-        chapters.append({"novel_id": int(field(novel, "id")), "series_order": order,
-                         "title": field(novel, "title", "")})
+        chapter = metadata(novel, order=order)
+        chapter["novel_id"] = int(field(novel, "id"))
+        if field(novel, "tags") is None:
+            chapter["tags"] = None  # Unavailable on this page; UI can request metadata on demand.
+        chapters.append(chapter)
     next_page = next_query(field(result, "next_url"))
     next_order = integer(next_page.get("last_order"))
     return {"series_id": series_id, "series_title": field(detail, "title", ""),
