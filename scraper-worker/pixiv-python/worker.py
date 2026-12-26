@@ -5,18 +5,21 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import json
 import logging
 import os
 import re
-import requests
-import redis
-import time
 import threading
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse, urlunparse
 
+import redis
+import requests
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pixivpy3 import AppPixivAPI
 from temporalio import activity
 from temporalio.client import Client
@@ -327,9 +330,13 @@ def fetch_pixiv_series(request: dict[str, Any]) -> dict[str, Any]:
     novels = field(result, "novels", []) or []
     chapters = []
     for index, novel in enumerate(novels):
+        # Import cursors need only the ID and position; discovery still gets full metadata.
         order = integer(field(novel, "series_order"), integer(field(novel, "content_order")))
         if order is None:
             order = (integer(cursor, 0) or 0) + index + 1
+        if request.get("index_only"):
+            chapters.append({"novel_id": int(field(novel, "id")), "series_order": order})
+            continue
         chapter = metadata(novel, order=order)
         chapter["novel_id"] = int(field(novel, "id"))
         if field(novel, "tags") is None:
@@ -365,6 +372,44 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# Per-run staging is shared by Python and Java, never by two successive imports of a series.
+# AES-GCM authenticates the key as well as the JSON. Expiry bounds failed/cancelled runs.
+STAGE_TTL = 7 * 24 * 3600
+stage_redis: redis.Redis | None = None
+stage_cipher: AESGCM | None = None
+
+
+@activity.defn(name="stage_pixiv_chapter")
+def stage_pixiv_chapter(request: dict[str, Any]) -> int:
+    if stage_redis is None or stage_cipher is None:
+        raise ApplicationError("Chapter store unavailable", type="ChapterStoreException")
+    run = str(uuid.UUID(request["parent_run_id"]))
+    novel_id = int(request["novel_id"])
+    key = f"pixiv:stage:v1:{run}:{novel_id}".encode()
+    try:
+        existing = stage_redis.get(key)
+        if existing:
+            saved = json.loads(stage_cipher.decrypt(existing[:12], existing[12:], key))
+            if saved["novel_id"] != novel_id or not saved["content"]:
+                raise ValueError("Invalid stage")
+            return novel_id
+    except Exception:
+        raise ApplicationError("Cannot read Pixiv chapter", type="ChapterStoreException") from None
+    novel = fetch_pixiv_novel(request)
+    raw = json.dumps(novel, ensure_ascii=False, separators=(",", ":")).encode()
+    nonce = os.urandom(12)
+    try:
+        data = nonce + stage_cipher.encrypt(nonce, raw, key)
+        # A duplicate execution cannot replace a completed chapter with a later revision.
+        if not stage_redis.set(key, data, ex=STAGE_TTL, nx=True):
+            existing = stage_redis.get(key)
+            if not existing or stage_cipher.decrypt(existing[:12], existing[12:], key) != raw:
+                raise ValueError("Conflicting stage")
+    except Exception:
+        raise ApplicationError("Cannot stage Pixiv chapter", type="ChapterStoreException") from None
+    return novel_id
+
+
 @activity.defn(name="lookup_pixiv_novel")
 def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     """Resolve an exact novel ID using metadata only; never fetch the body for a search screen."""
@@ -380,7 +425,7 @@ def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
 
 
 async def main() -> None:
-    global controls, clients
+    global controls, clients, stage_redis, stage_cipher
     address = f"{os.getenv('TEMPORAL_HOST', 'localhost')}:{os.getenv('TEMPORAL_PORT', '7233')}"
     master_key = os.getenv("AI_CONFIG_MASTER_KEY", "")
     client = await Client.connect(address, namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
@@ -389,6 +434,8 @@ async def main() -> None:
                                db=int(os.getenv("REDIS_DB", "0")), password=os.getenv("REDIS_PASSWORD") or None,
                                socket_connect_timeout=3, socket_timeout=3)
     controls = TrafficController(redis_client)
+    stage_redis = redis_client
+    stage_cipher = AESGCM(hashlib.sha256(master_key.encode()).digest())
     clients = PixivClientManager(settings=ProxySettings(redis_client, master_key,
             os.getenv("PIXIV_PROXY", ""), os.getenv("PIXIV_PROXY_USERNAME", ""),
             os.getenv("PIXIV_PROXY_PASSWORD", "")))
@@ -396,7 +443,7 @@ async def main() -> None:
     with ThreadPoolExecutor(max_workers=WORKER_CAPACITY) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,
-                                    fetch_pixiv_series, fetch_pixiv_novel, lookup_pixiv_novel],
+                                    fetch_pixiv_series, fetch_pixiv_novel, stage_pixiv_chapter, lookup_pixiv_novel],
                         activity_executor=executor,
                         max_concurrent_activities=WORKER_CAPACITY)
         await worker.run()

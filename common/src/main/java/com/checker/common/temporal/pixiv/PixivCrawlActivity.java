@@ -47,6 +47,13 @@ public interface PixivCrawlActivity {
      */
     @ActivityMethod(name = PixivTasks.FETCH_NOVEL)
     Novel fetchNovel(NovelRequest request);
+    /** Import-only. The result is a receipt, never a chapter body. */
+    @ActivityMethod(name = PixivTasks.STAGE_CHAPTER)
+    long stageChapter(StageRequest request);
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    record StageRequest(String parentRunId, long novelId, String refreshToken) { }
+
     /**
      * 按小说 ID 查询元数据，不读取正文。
      *
@@ -134,7 +141,11 @@ public interface PixivCrawlActivity {
      * @param refreshToken Pixiv 刷新令牌
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    record SeriesRequest(long seriesId, Integer lastOrder, String refreshToken) { }
+    record SeriesRequest(long seriesId, Integer lastOrder, String refreshToken, boolean indexOnly) {
+        public SeriesRequest(long seriesId, Integer lastOrder, String refreshToken) {
+            this(seriesId, lastOrder, refreshToken, false);
+        }
+    }
     /**
      * 系列拉取结果。
      *

@@ -1,6 +1,7 @@
+import json
 import unittest
 from types import SimpleNamespace as Obj
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from temporalio.api.common.v1 import Payload
 
 import worker
@@ -56,6 +57,28 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(0, worker.fetch_pixiv_series(request)["total_novels"])
             page.novel_series_detail.content_count = 2
             self.assertEqual(2, worker.fetch_pixiv_series(request)["total_novels"])
+            request["index_only"] = True
+            self.assertEqual([{"novel_id": 42, "series_order": 1}], worker.fetch_pixiv_series(request)["chapters"])
+
+    def test_stage_returns_only_id_and_binds_ciphertext_to_run_and_novel(self):
+        store = Mock()
+        store.get.return_value = None
+        cipher = worker.AESGCM(b"A" * 32)
+        run = "12345678-1234-5678-9abc-123456789012"
+        request = {"parent_run_id": run, "novel_id": 123, "refresh_token": "secret"}
+        novel = {"novel_id": 123, "content": "正文" * 400000}
+        with patch.object(worker, "stage_redis", store), patch.object(worker, "stage_cipher", cipher), \
+                patch.object(worker, "fetch_pixiv_novel", return_value=novel) as fetch:
+            self.assertEqual(123, worker.stage_pixiv_chapter(request))
+            key, data = store.set.call_args.args
+            self.assertEqual(f"pixiv:stage:v1:{run}:123".encode(), key)
+            self.assertEqual({"ex": 604800, "nx": True}, store.set.call_args.kwargs)
+            self.assertEqual(novel, json.loads(cipher.decrypt(data[:12], data[12:], key)))
+            store.get.return_value = data
+            self.assertEqual(123, worker.stage_pixiv_chapter(request))
+            fetch.assert_called_once()
+            with self.assertRaises(worker.ApplicationError):
+                worker.stage_pixiv_chapter(dict(request, novel_id=124))
 
     def test_clients_are_cached_per_token_and_proxy_is_only_on_api(self):
         FakeApi.instances.clear()

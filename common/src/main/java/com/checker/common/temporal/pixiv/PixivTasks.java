@@ -16,6 +16,7 @@ public final class PixivTasks {
     public static final String FETCH_SERIES = "fetch_pixiv_series";
     /** 拉取 Pixiv 小说正文的活动名称。 */
     public static final String FETCH_NOVEL = "fetch_pixiv_novel";
+    public static final String STAGE_CHAPTER = "stage_pixiv_chapter";
     /** 查询 Pixiv 小说元数据的活动名称。 */
     public static final String LOOKUP_NOVEL = "lookup_pixiv_novel";
     private PixivTasks() { }
