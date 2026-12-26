@@ -1,6 +1,8 @@
 import api from '../../api'
 
 const root = '/pixiv'
+export const illustrationReport = params => api.get(root + '/illustrations', { params, silent: true })
+export const startIllustrations = payload => api.post(root + '/illustrations', payload)
 export const readProgress = id => api.get(root + '/shelf/' + id + '/progress', { silent: true })
 export const searchShelf = filters => api.post(root + '/shelf', filters)
 export const listTags = params => api.get(root + '/tags', { params })

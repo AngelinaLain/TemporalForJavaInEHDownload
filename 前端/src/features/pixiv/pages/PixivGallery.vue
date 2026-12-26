@@ -12,6 +12,7 @@
         <el-button type="primary" @click="router.push('/pixiv-search')">小说发现</el-button>
       </template>
     </PageHeading>
+    <IllustrationDrawer ref="illustrations" />
     <form class="px-panel px-stack" @submit.prevent="search">
       <div class="px-bar">
         <el-select v-model="form.field" aria-label="范围"
@@ -90,6 +91,7 @@
             >全选本页</el-checkbox
           >
           <el-button v-if="ids.length" @click="assign(chosen)">管理分类（{{ ids.length }}）</el-button>
+          <el-button @click="illustrations.open(chosen)">插图检查{{ ids.length ? '（' + ids.length + '）' : '' }}</el-button>
           <el-button @click="load(page)">刷新</el-button>
         </div>
       </div>
@@ -140,6 +142,7 @@
                 book.open ? '收起' : book.merged ? '展开章节' : '作品详情'
               }}</el-button>
               <el-button @click="assign([book])">管理分类</el-button>
+              <el-button @click="illustrations.open([book])">检查与补图</el-button>
               <el-button v-if="book.tags.length" text @click="similar(book)">相似题材</el-button>
             </div>
             <div v-if="book.open" class="px-stack">
@@ -217,6 +220,8 @@ import NovelTags from '../components/NovelTags.vue'
 import TagInput from '../components/TagInput.vue'
 import NovelFilters from '../components/NovelFilters.vue'
 import NovelCover from '../components/NovelCover.vue'
+import IllustrationDrawer from '../components/IllustrationDrawer.vue'
+const illustrations = ref(null)
 import * as api from '../api'
 import { dateOnly, options, parsed, plain, shelfBook } from '../novels'
 const router = useRouter(),
