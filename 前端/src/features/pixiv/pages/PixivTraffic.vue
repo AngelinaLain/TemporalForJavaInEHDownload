@@ -66,6 +66,7 @@
 </template>
 
 <script setup>
+import '../pixiv.css'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import PageHeading from '../../../shared/components/PageHeading.vue'

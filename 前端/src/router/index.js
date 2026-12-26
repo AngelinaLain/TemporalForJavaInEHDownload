@@ -29,15 +29,16 @@ const routes = [
         path: 'pixiv-search',
         name: 'PixivSearch',
         component: () => import('../features/pixiv/pages/PixivSearch.vue'),
-        meta: { title: 'Pixiv 小说检索' }
+        meta: { title: '小说发现' }
       },
       {
         path: 'pixiv-library',
         name: 'PixivLibrary',
         component: () => import('../features/pixiv/pages/PixivLibrary.vue'),
-        meta: { title: 'Pixiv 小说入库' }
+        meta: { title: '导入任务' }
       },
-      { path: 'pixiv-gallery', name: 'PixivGallery', component: () => import('../features/pixiv/pages/PixivGallery.vue'), meta: { title: 'Pixiv 画廊列表' } },
+      { path: 'pixiv-tags', name: 'PixivTags', component: () => import('../features/pixiv/pages/PixivTags.vue'), meta: { title: '标签中心' } },
+      { path: 'pixiv-gallery', name: 'PixivGallery', component: () => import('../features/pixiv/pages/PixivGallery.vue'), meta: { title: '我的书架' } },
       { path: 'pixiv-collections', name: 'PixivCollections', component: () => import('../features/pixiv/pages/PixivCollections.vue'), meta: { title: 'Pixiv 小说合集' } },
       { path: 'pixiv-subscriptions', name: 'PixivSubscriptions', component: () => import('../features/pixiv/pages/PixivSubscriptions.vue'), meta: { title: 'Pixiv 小说订阅' } },
       {

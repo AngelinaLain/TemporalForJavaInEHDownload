@@ -71,10 +71,11 @@ const galleryNavigation = [
   item('/rss-subscriptions', 'RSS 订阅', Connection)
 ]
 const pixivNavigation = [
-  item('/pixiv-search', '小说检索', Search),
-  item('/pixiv-gallery', '画廊列表', List),
+  item('/pixiv-search', '小说发现', Search),
+  item('/pixiv-gallery', '我的书架', Reading),
+  item('/pixiv-tags', '标签中心', Share),
   item('/pixiv-collections', '小说合集', Collection),
-  item('/pixiv-library', '小说入库', Reading),
+  item('/pixiv-library', '导入任务', List),
   item('/pixiv-subscriptions', '小说订阅', Connection),
   item('/pixiv-accounts', '账号池', User)
 ]

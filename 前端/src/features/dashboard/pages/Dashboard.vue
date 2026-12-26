@@ -272,7 +272,7 @@ const rssChartEmpty = computed(() => rssLoaded.value && (rssMetric.value === 'tr
 const rssEmptyText = computed(() => rssMetric.value === 'trend' ? '暂无趋势数据' : '暂无 RSS 订阅数据')
 const novelMetrics = computed(() => [
   { label: '小说记录', count: novel.value.total, note: '全部记录', path: '/pixiv-library' },
-  { label: '已入库', count: novel.value.imported, note: '查看画廊列表', path: '/pixiv-gallery' },
+  { label: '已入库', count: novel.value.imported, note: '查看我的书架', path: '/pixiv-gallery' },
   { label: '入库中', count: novel.value.inProgress, note: '查看入库状态', path: '/pixiv-library' },
   { label: '入库失败', count: novel.value.failed, note: '查看失败详情', path: '/pixiv-library' }
 ])
