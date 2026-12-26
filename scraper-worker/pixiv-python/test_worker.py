@@ -88,6 +88,7 @@ class WorkerTest(unittest.TestCase):
         self.assertIs(first, manager.get("one")[0])
         self.assertIsNot(first, manager.get("two")[0])
         self.assertEqual(1, first.auth_count)
+        self.assertEqual((10, 45), first.kwargs["timeout"])
         self.assertEqual({"http": "http://10.10.10.32:7893", "https": "http://10.10.10.32:7893"},
                          first.kwargs["proxies"])
 
@@ -122,6 +123,16 @@ class WorkerTest(unittest.TestCase):
             result = worker.embedded_images(api, "one", 42, webview, body)
         self.assertEqual({"[uploadedimage:9]": "https://i.pximg.net/upload.jpg",
                           "[pixivimage:123-2]": "https://i.pximg.net/page1.jpg"}, result)
+
+    def test_repair_keeps_marker_order_without_returning_body(self):
+        url = "https://i.pximg.net/7.jpg"
+        view = {"id": "42", "text": "正文" * 500000 + "[uploadedimage:7]" * 2,
+                "images": {"7": {"urls": {"original": url}}}}
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), \
+                patch.object(worker, "call", return_value=view) as call:
+            data = worker.resolve_pixiv_illustrations({"novel_id": 42, "refresh_token": "secret"})
+            self.assertEqual([{"marker": "[uploadedimage:7]", "url": url}] * 2, data)
+            self.assertEqual("webview_novel", call.call_args.args[1])
 
     def test_app_webview_images_reach_novel_without_anonymous_ajax(self):
         class IllustratedApi(FakeApi):

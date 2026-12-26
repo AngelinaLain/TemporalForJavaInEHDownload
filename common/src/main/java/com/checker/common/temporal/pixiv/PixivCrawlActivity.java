@@ -47,6 +47,10 @@ public interface PixivCrawlActivity {
      */
     @ActivityMethod(name = PixivTasks.FETCH_NOVEL)
     Novel fetchNovel(NovelRequest request);
+    @ActivityMethod(name = "resolve_pixiv_illustrations")
+    List<Illustration> illustrations(NovelRequest request);
+    record Illustration(String marker, String url) { }
+
     /** Import-only. The result is a receipt, never a chapter body. */
     @ActivityMethod(name = PixivTasks.STAGE_CHAPTER)
     long stageChapter(StageRequest request);

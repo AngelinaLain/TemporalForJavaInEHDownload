@@ -113,7 +113,7 @@ class PixivClientManager:
         if cached and cached[1] > now:
             return cached[0], cached[2], cached[3]
         kwargs = {"proxies": {"http": self.proxy, "https": self.proxy}} if self.proxy else {}
-        api = self.api_factory(**kwargs)
+        api = self.api_factory(timeout=(10, 45), **kwargs)
         try:
             with request_slot():
                 result = api.auth(refresh_token=refresh_token)
@@ -256,6 +256,26 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
             logging.getLogger(__name__).warning("Pixiv novel %s has no URL for embedded image %s", novel_id, marker)
             continue
         result[marker] = url
+    return result
+
+
+@activity.defn(name="resolve_pixiv_illustrations")
+def resolve_pixiv_illustrations(request: dict[str, Any]) -> list[dict[str, str]]:
+    """Return only ordered source references, including repeated markers."""
+    novel_id = int(request["novel_id"])
+    token = request["refresh_token"]
+    api, _, _ = clients.get(token)
+    view = call(api, "webview_novel", novel_id, refresh_token=token)
+    text = field(view, "text")
+    if not isinstance(text, str) or integer(field(view, "id"), novel_id) != novel_id:
+        raise ApplicationError("Invalid novel", type="InvalidNovelMetadataException", non_retryable=True)
+    markers = [match.group() for match in IMAGE_MARKER.finditer(text)]
+    if len(markers) > 500:
+        raise ApplicationError("Too many illustration references", type="InvalidNovelMetadataException", non_retryable=True)
+    urls = embedded_images(api, token, novel_id, view, text)
+    result = [{"marker": marker, "url": urls.get(marker, "")} for marker in markers]
+    if len(json.dumps(result).encode()) > 512 * 1024:
+        raise ApplicationError("Illustration metadata too large", type="InvalidNovelMetadataException", non_retryable=True)
     return result
 
 
@@ -454,7 +474,8 @@ async def main() -> None:
     with ThreadPoolExecutor(max_workers=WORKER_CAPACITY) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,
-                                    fetch_pixiv_series, fetch_pixiv_novel, stage_pixiv_chapter, lookup_pixiv_novel],
+                                    fetch_pixiv_series, fetch_pixiv_novel, stage_pixiv_chapter, lookup_pixiv_novel,
+                                    resolve_pixiv_illustrations],
                         activity_executor=executor,
                         max_concurrent_activities=WORKER_CAPACITY)
         await worker.run()
