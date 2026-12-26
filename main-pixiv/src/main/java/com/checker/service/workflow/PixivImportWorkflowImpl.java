@@ -1,6 +1,10 @@
 package com.checker.service.workflow;
 
+import com.checker.manager.archive.PixivArchiveManager;
 import com.checker.service.activity.PixivLocalActivity;
+import com.checker.service.activity.PixivSeriesActivity;
+import com.checker.service.activity.PixivSeriesActivity.Batch;
+import com.checker.service.activity.PixivSeriesActivity.Ref;
 import com.checker.common.temporal.pixiv.PixivCrawlActivity;
 import com.checker.common.temporal.pixiv.PixivTasks;
 import io.temporal.activity.ActivityOptions;
@@ -15,7 +19,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
 
 /**
  * Pixiv 作品导入工作流实现，负责抓取正文、落库、打包并导入 Komga。
@@ -23,17 +26,7 @@ import java.util.function.Function;
  * <p>仅在两次爬取活动之间切换账号，单个活动内不重试同一 token。</p>
  */
 @WorkflowImpl(taskQueues = PixivTasks.JAVA_QUEUE)
-public class PixivImportWorkflowImpl implements PixivImportWorkflow {
-    /** 爬取 Pixiv 的活动存根。 */
-    private final PixivCrawlActivity crawl = Workflow.newActivityStub(PixivCrawlActivity.class,
-            ActivityOptions.newBuilder().setTaskQueue(PixivTasks.CRAWL_QUEUE)
-                    .setStartToCloseTimeout(Duration.ofMinutes(30))
-                    // Account change is a workflow decision; do not retry the same token in an activity.
-                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(1).build()).build());
-    /** 读写作品元数据的本地活动存根。 */
-    private final PixivLocalActivity local = Workflow.newActivityStub(PixivLocalActivity.class,
-            ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofMinutes(5))
-                    .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
+public class PixivImportWorkflowImpl extends PixivImportSteps implements PixivImportWorkflow {
     /** 打包与归档的本地活动存根，耗时较长。 */
     private final PixivLocalActivity archive = Workflow.newActivityStub(PixivLocalActivity.class,
             ActivityOptions.newBuilder().setStartToCloseTimeout(Duration.ofMinutes(30))
@@ -55,6 +48,8 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
         if (novelId <= 0) throw ApplicationFailure.newNonRetryableFailure("作品 ID 非法", "InvalidRequest");
         boolean split = "SPLIT".equals(seriesImportMode);
         if (split && seriesId == null) throw ApplicationFailure.newNonRetryableFailure("SPLIT 模式必须指定系列", "InvalidRequest");
+        if (seriesId != null && Workflow.getVersion("pixiv-staged-series-v1", Workflow.DEFAULT_VERSION, 1) == 1)
+            return stagedSeries(novelId, seriesId, collectionId, split);
         boolean guardedSplit = split && Workflow.getVersion("pixiv-split-coverage", Workflow.DEFAULT_VERSION, 1) == 1;
         List<String> legacyPaths = split && !guardedSplit ? local.mergedSeriesPaths(seriesId) : List.of();
         boolean recording = !guardedSplit;
@@ -119,6 +114,17 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
             }
             if (novels.isEmpty()) throw new IllegalStateException("未找到任何章节");
             for (PixivCrawlActivity.Novel novel : novels) local.saveNovel(novel, seriesTitle);
+            // A legacy run blocked while scheduling Packaging has no recorded command here yet.
+            // Runs that already scheduled it must replay the original command sequence.
+            if (seriesId != null && Workflow.getVersion("pixiv-archive-ref-bridge-v1", Workflow.DEFAULT_VERSION, 1) == 1) {
+                List<Ref> refs = novels.stream().map(n -> new Ref(n.novelId(), n.seriesOrder())).toList();
+                String path = seriesActivity().archiveChapters(new Batch(seriesId, seriesTitle, collectionId, split, true, refs));
+                allChaptersImported = true;
+                List<String> paths = guardedSplit
+                        ? previous.stream().map(PixivLocalActivity.MergedChapter::path).distinct().toList() : legacyPaths;
+                for (String old : paths) archive.removeMergedSeries(seriesId, old);
+                return path;
+            }
             if (split) {
                 local.packaging(novels);
                 List<com.checker.manager.archive.PixivArchiveManager.Result> results =
@@ -126,8 +132,8 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
                 if (results == null || results.size() != novels.size() || (guardedSplit &&
                         (results.stream().anyMatch(r -> r == null || r.bookId() == null || r.bookId().isBlank()
                                 || r.path() == null || r.path().isBlank())
-                        || results.stream().map(r -> r.bookId()).distinct().count() != novels.size()
-                        || results.stream().map(r -> r.path()).distinct().count() != novels.size())))
+                        || results.stream().map(PixivArchiveManager.Result::bookId).distinct().count() != novels.size()
+                        || results.stream().map(PixivArchiveManager.Result::path).distinct().count() != novels.size())))
                     throw ApplicationFailure.newNonRetryableFailure("Komga 拆分结果不完整", "IncompleteSplit");
                 String firstPath = null;
                 for (int index = 0; index < novels.size(); index++) {
@@ -170,45 +176,74 @@ public class PixivImportWorkflowImpl implements PixivImportWorkflow {
         }
     }
 
-    private static ApplicationFailure incompleteSeries() {
-        return ApplicationFailure.newNonRetryableFailure("系列章节不完整，保留旧合并本", "IncompleteSeries");
+    private static PixivSeriesActivity seriesActivity() {
+        return Workflow.newActivityStub(PixivSeriesActivity.class, ActivityOptions.newBuilder()
+                .setStartToCloseTimeout(Duration.ofHours(3))
+                .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
     }
 
-    /**
-     * 在账号池内选择账号执行请求，并按异常类型回写账号状态。
-     *
-     * @param request 以 refresh token 为参数的请求函数
-     * @param <T>     请求返回值类型
-     * @return 请求结果
-     */
-    private <T> T withAccount(Function<String, T> request) {
-        for (int attempt = 0; attempt < 20; attempt++) {
-            PixivLocalActivity.Selection account;
-            try {
-                account = local.selectAccount();
-            } catch (ActivityFailure unavailable) {
-                if (!(unavailable.getCause() instanceof ApplicationFailure failure) ||
-                        !failure.getType().endsWith("NoAvailablePixivAccountException")) throw unavailable;
-                Workflow.sleep(Duration.ofMinutes(5));
-                continue;
-            }
-            try {
-                return request.apply(account.refreshToken());
-            } catch (ActivityFailure failure) {
-                String type = failure.getCause() instanceof ApplicationFailure app ? app.getType() : "";
-                switch (type) {
-                    case "RateLimitException" -> local.rateLimited(account.accountId());
-                    case "TokenExpiredException" -> local.expired(account.accountId());
-                    case "IpBlockedException" -> {
-                        PixivIpAlert.notifyBlocked("导入");
-                        throw failure;
-                    }
-                    default -> throw failure;
+    private String stagedSeries(long novelId, long seriesId, Long collectionId, boolean split) {
+        var series = seriesActivity();
+        List<Ref> refs = new ArrayList<>();
+        List<String> previous;
+        String path;
+        boolean tracking = false;
+        try {
+            int limit = local.maxSeriesChapters();
+            Set<Long> ids = new HashSet<>();
+            int total = 0;
+            Integer order = null;
+            String title;
+            while (true) {
+                Integer cursor = order;
+                var page = withAccount(token -> crawl.fetchSeries(
+                        new PixivCrawlActivity.SeriesRequest(seriesId, cursor, token, true)));
+                if (page == null || page.seriesId() != seriesId || page.chapters() == null || page.chapters().isEmpty()
+                        || (total > 0 && page.totalNovels() > 0 && total != page.totalNovels())) throw incompleteSeries();
+                title = page.seriesTitle();
+                if (page.totalNovels() > 0) total = page.totalNovels();
+                for (var chapter : page.chapters()) {
+                    if (chapter.novelId() <= 0 || !ids.add(chapter.novelId())) throw incompleteSeries();
+                    if (ids.size() > limit || total > limit)
+                        throw ApplicationFailure.newNonRetryableFailure("系列章节数超出上限", "SeriesTooLarge");
+                    refs.add(new Ref(chapter.novelId(), chapter.seriesOrder()));
                 }
-                Workflow.sleep(Duration.ofSeconds(Math.min(300, 5L << Math.min(attempt, 6))));
+                if (!page.hasNext()) break;
+                order = page.nextLastOrder();
+                if (order == null || order <= (cursor == null ? 0 : cursor)) throw incompleteSeries();
             }
+            if (title == null || title.isBlank() || (total > 0 && refs.size() != total)) throw incompleteSeries();
+            refs.sort(Comparator.comparing(Ref::order, Comparator.nullsLast(Comparator.naturalOrder())));
+            previous = split ? series.checkSplitCoverage(seriesId, total, refs) : List.of();
+
+            if (ids.contains(novelId)) {
+                tracking = true;
+                series.seriesProgress(novelId, seriesId, title, false);
+            }
+
+            // Keep token selection, backoff and per-chapter receipts out of the parent's history.
+            String run = Workflow.getInfo().getRunId();
+            for (int from = 0; from < refs.size(); from += 50) {
+                var idsToStage = refs.subList(from, Math.min(from + 50, refs.size())).stream().map(Ref::novelId).toList();
+                Workflow.newChildWorkflowStub(PixivStageWorkflow.class).stage(run, idsToStage);
+            }
+            path = series.archiveChapters(new Batch(seriesId, title, collectionId, split, false, refs));
+        } catch (RuntimeException e) {
+            local.failedSeries(seriesId);
+            if (tracking) series.seriesProgress(novelId, seriesId, null, true);
+            throw e;
         }
-        throw ApplicationFailure.newNonRetryableFailure("重试后仍无可用 Pixiv 账号", "AccountsExhausted");
+        try {
+            series.discardChapters(refs);
+        } catch (ActivityFailure ignored) {
+            Workflow.getLogger(PixivImportWorkflowImpl.class).warn("系列 {} 暂存清理失败，等待自动过期", seriesId);
+        }
+        for (String old : previous) archive.removeMergedSeries(seriesId, old);
+        return path;
+    }
+
+    private static ApplicationFailure incompleteSeries() {
+        return ApplicationFailure.newNonRetryableFailure("系列章节不完整，保留旧合并本", "IncompleteSeries");
     }
 
 }
