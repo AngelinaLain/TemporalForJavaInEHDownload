@@ -32,6 +32,16 @@ Java 17 / Spring Boot 3.2.4 service on port 8003. It registers workflows and loc
 
 升级时若旧运行已保存章节，且尚未成功调度整套正文的打包活动，工作流可从本次运行的 `SaveNovel` 加密历史恢复。保留原运行并等待新 Worker 重放，避免重复抓取。已成功调度的旧活动继续按原历史重放。单篇导入接口不变。
 
+## 插图检查与补图
+
+在「我的书架」点击单本的「检查与补图」，或勾选多本后点击「插图检查」。不勾选时默认检查全库，包含已屏蔽的书籍。检查结果可按异常筛选，补图可针对单本、选中书籍或本次检查的全部缺图书籍。批次按书架书籍去重，合并本的章节按系列顺序匹配。关闭页面后可重新打开查看最近任务。
+
+- 检查只读取挂载目录内由本项目生成的 EPUB，核对正文占位、图片引用、文件 CRC、图片解码和 OPF 声明。统计按正文引用次数计算，同一本有多个副本时展示各项最大值。没有任何标记的章节不与原站逐字对照。
+- 修复仅对异常章节请求 Pixiv，经过现有账号池及代理。缺失标记按 ID 匹配，损坏的历史图片按相同数量与位置匹配。无法可靠匹配或下载时保留原件。书籍有合集副本时也会检查数据库关联的同一 Komga 书目路径。
+- 替换前先校验内容，原件备份为同目录下的 `.pixiv-<SHA256>.bak`，保留供手工恢复。每个文件独立原子替换，多副本在替换中断时可重新运行。Komga 重新索引后校验文件哈希，必要时按 API 账号未变化的阅读定位恢复进度。重新分页可能改变显示页码。
+- 仅支持已配置 `PIXIV_ARCHIVE_MOUNT_PATH` 的挂载模式，要求可写、支持原子移动并留有备份空间。纯远端 SMB / SFTP 导入不受影响。先发布 Python Worker，再发布 Java 服务和前端。Flyway V6 新增独立任务表，后台串行处理，重启后继续未完成书籍。
+- 管理 API 为 `POST /api/pixiv/illustrations` 和 `GET /api/pixiv/illustrations`。提交时指定 `scope` 为 `ALL`、`SELECTED`（提供书架 `keys`）或 `ISSUES`（提供 `previous` 批次），`repair` 默认为 false。查询可指定 `id`、`page` 和 `problems`。
+
 ## API
 
 - `POST /api/pixiv/shelf` returns `{total,books:[{key,chapters}]}`. Each chapter has a `matched` flag. Example request:
