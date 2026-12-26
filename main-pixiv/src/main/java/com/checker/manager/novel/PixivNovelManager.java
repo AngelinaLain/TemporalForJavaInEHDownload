@@ -148,6 +148,19 @@ public class PixivNovelManager {
         event(novelId, "FETCHING", "开始抓取小说");
     }
 
+    /** Track a manual series request without replacing an existing readable copy. */
+    public void seriesProgress(long novelId, long seriesId, String title, boolean failed) {
+        if (failed) {
+            jdbc.update("UPDATE pixiv_novels SET status='FAILED',last_error='系列导入失败' " +
+                    "WHERE novel_id=? AND series_id=? AND archive_path IS NULL AND status='FETCHING'", novelId, seriesId);
+        } else {
+            jdbc.update("INSERT INTO pixiv_novels (novel_id,series_id,series_title,title,status) VALUES (?,?,?,?,'FETCHING') " +
+                    "ON DUPLICATE KEY UPDATE status=IF(archive_path IS NULL,'FETCHING',status), " +
+                    "series_id=IF(archive_path IS NULL,VALUES(series_id),series_id), " +
+                    "last_error=IF(archive_path IS NULL,NULL,last_error)", novelId, seriesId, title, "Pixiv #" + novelId);
+        }
+    }
+
     /**
      * 保存抓取到的小说元数据，标签序列化为 JSON 后写入。
      *
@@ -157,6 +170,12 @@ public class PixivNovelManager {
      */
     @Transactional
     public void save(PixivCrawlActivity.Novel novel, String seriesTitle) {
+        saveMetadata(novel, seriesTitle, novel.content() == null ? 0 : novel.content().length());
+    }
+
+    /** Split imports release bodies after packaging each batch, before committing the entire series. */
+    @Transactional
+    public void saveMetadata(PixivCrawlActivity.Novel novel, String seriesTitle, int textLength) {
         if (novel.novelId() <= 0 || novel.title() == null) throw new IllegalArgumentException("小说元数据非法");
         String tags, details;
         var data = novel.details();
@@ -173,7 +192,7 @@ public class PixivNovelManager {
                         "tags=VALUES(tags), details=COALESCE(VALUES(details),details), text_length=VALUES(text_length), cover_url=VALUES(cover_url), status='FETCHING', last_error=NULL",
                 novel.novelId(), novel.seriesId(), seriesTitle == null && data != null ? data.seriesTitle() : seriesTitle,
                 novel.seriesOrder(), novel.title(), novel.authorId(),
-                novel.authorName(), novel.caption(), tags, details, novel.content() == null ? 0 : novel.content().length(), novel.coverUrl());
+                novel.authorName(), novel.caption(), tags, details, textLength, novel.coverUrl());
         indexTags(novel, names);
         event(novel.novelId(), "FETCHING", "已获取正文与元数据");
     }

@@ -42,6 +42,19 @@ public class PixivTokenCipher {
         }
     }
 
+    /** Bind the Python worker's encrypted JSON to this run and chapter. */
+    public byte[] decryptChapter(byte[] data, String redisKey) {
+        if (data == null || data.length < 28) throw new IllegalStateException("系列暂存章节缺失或已过期");
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, data, 0, 12));
+            cipher.updateAAD(redisKey.getBytes(StandardCharsets.UTF_8));
+            return cipher.doFinal(data, 12, data.length - 12);
+        } catch (Exception e) {
+            throw new IllegalStateException("系列暂存章节校验失败", e);
+        }
+    }
+
     /**
      * 加密 refresh token，输出 nonce 与密文拼接后的 Base64 字符串。
      *
