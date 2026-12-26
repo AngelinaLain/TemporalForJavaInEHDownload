@@ -192,9 +192,21 @@ def first_image_url(*candidates: Any) -> str | None:
 
 def uploaded_image_url(images: Any, image_id: str) -> str | None:
     item = field(images, image_id)
+    if item is None or str(field(item, "novelImageId", image_id)) != image_id:
+        return None
     urls = field(item, "urls")
-    return first_image_url(field(urls, "original"), field(urls, "large"),
-                           field(urls, "medium"), field(item, "url"))
+    return first_image_url(field(urls, "original"), field(urls, "1200x1200"),
+                           field(urls, "large"), field(urls, "480mw"), field(urls, "medium"),
+                           field(urls, "240mw"), field(item, "url"))
+
+
+def novel_image_url(novel: Any, image_id: str) -> str | None:
+    # App webview/v2 uses images. Older clients and the AJAX endpoint use different fields.
+    for name in ("images", "text_embedded_images", "textEmbeddedImages"):
+        url = uploaded_image_url(field(novel, name), image_id)
+        if url:
+            return url
+    return None
 
 
 def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: str) -> dict[str, str]:
@@ -203,13 +215,12 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
     if len(markers) > 100:
         raise ApplicationError("Too many embedded images", type="InvalidNovelMetadataException", non_retryable=True)
     result: dict[str, str] = {}
-    uploaded = field(webview, "text_embedded_images", field(webview, "textEmbeddedImages"))
     ajax_uploaded = None
     ajax_fetched = False
     for kind, image_id, page in markers:
         marker = f"[{kind}:{image_id}{'-' + page if page else ''}]"
         if kind == "uploadedimage":
-            url = uploaded_image_url(uploaded, image_id)
+            url = novel_image_url(webview, image_id)
             if not url:
                 if not ajax_fetched:
                     proxy = clients.proxy
@@ -222,9 +233,9 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
                             response.raise_for_status()
                     except Exception as error:
                         raise classify(error) from None
-                    ajax_uploaded = field(field(response.json(), "body"), "textEmbeddedImages")
+                    ajax_uploaded = field(response.json(), "body")
                     ajax_fetched = True
-                url = uploaded_image_url(ajax_uploaded, image_id)
+                url = novel_image_url(ajax_uploaded, image_id)
         else:
             detail = call(api, "illust_detail", image_id, refresh_token=token)
             illustration = field(detail, "illust", detail)

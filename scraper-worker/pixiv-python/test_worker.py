@@ -123,6 +123,30 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual({"[uploadedimage:9]": "https://i.pximg.net/upload.jpg",
                           "[pixivimage:123-2]": "https://i.pximg.net/page1.jpg"}, result)
 
+    def test_app_webview_images_reach_novel_without_anonymous_ajax(self):
+        class IllustratedApi(FakeApi):
+            def webview_novel(self, novel_id):
+                return {"text": "A [uploadedimage:7] B [uploadedimage:8] [uploadedimage:7]",
+                        "images": {
+                            "7": {"novelImageId": "7", "urls": {"original": "https://i.pximg.net/a.jpg",
+                                                              "1200x1200": "https://i.pximg.net/s.jpg"}},
+                            "8": {"novelImageId": 8, "urls": {"1200x1200": "https://i.pximg.net/b.png"}},
+                        }}
+
+        with patch.object(worker, "clients", worker.PixivClientManager(api_factory=IllustratedApi)), \
+                patch.object(worker.requests, "get") as get:
+            result = worker.fetch_pixiv_novel({"novel_id": 42, "refresh_token": "one"})
+        self.assertEqual({"[uploadedimage:7]": "https://i.pximg.net/a.jpg",
+                          "[uploadedimage:8]": "https://i.pximg.net/b.png"}, result["embedded_images"])
+        get.assert_not_called()
+
+    def test_incomplete_or_mismatched_app_image_uses_legacy_map_by_id(self):
+        novel = {"images": {"7": {"novelImageId": "8", "urls": {"original": "https://i.pximg.net/wrong.jpg"}}},
+                 "text_embedded_images": None,
+                 "textEmbeddedImages": {"7": {"urls": {"480mw": "https://i.pximg.net/7.jpg"}}}}
+        self.assertEqual("https://i.pximg.net/7.jpg", worker.novel_image_url(novel, "7"))
+        self.assertIsNone(worker.novel_image_url(novel, "9"))
+
     def test_uploaded_image_metadata_falls_back_to_pixiv_novel_endpoint(self):
         payload = {"body": {"textEmbeddedImages": {"9": {"urls": {"original": "https://i.pximg.net/upload.jpg"}}}}}
         response = Obj(raise_for_status=lambda: None, json=lambda: payload)
