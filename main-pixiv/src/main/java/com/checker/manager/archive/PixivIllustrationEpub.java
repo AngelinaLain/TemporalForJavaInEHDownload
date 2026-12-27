@@ -15,34 +15,51 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.LongFunction;
-import java.util.regex.Pattern;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.IllustrationLayout;
+import static com.checker.manager.archive.PixivSourceAlignment.TOKEN;
 import java.util.zip.*;
 
 /** Only the EPUB 2 structure produced by PixivEpubPackager is eligible for rewriting. */
 @Component
 public class PixivIllustrationEpub {
     private static final String OPF = "OEBPS/content.opf";
-    private static final Pattern TOKEN = Pattern.compile("(?:Pixiv 图片暂不可用：)?(\\[(?:uploadedimage|pixivimage):\\d+(?:-\\d+)?\\])");
     private static final int MB = 1024 * 1024;
+    public static final class SourceMismatch extends Exception {
+        public final int expected, local;
+        SourceMismatch(int chapter, int expected, int local) {
+            super("第 " + chapter + " 章正文或插图位置不一致（原站 " + expected + " 处，本地 " + local + " 处），已保留原文件");
+            this.expected = expected;
+            this.local = local;
+        }
+    }
     public record Report(int images, int missing, int chapters) {}
     private record Slot(Node node, String marker, String href, int start, int end) {}
     private record Asset(String href, String type) {}
 
     public Report inspect(Path file, List<Long> novels) throws Exception {
-        return process(file, novels, null, null, null);
+        return inspect(file, novels, null);
+    }
+
+    public Report inspect(Path file, List<Long> novels, LongFunction<IllustrationLayout> layout) throws Exception {
+        return process(file, novels, null, null, null, layout);
     }
 
     public Report repair(Path file, List<Long> novels, Path output, LongFunction<List<Illustration>> source,
                          PixivEpubPackager.ImageLoader loader) throws Exception {
-        Report before = process(file, novels, output, source, loader);
-        Report after = inspect(output, novels);
+        return repair(file, novels, output, source, loader, null);
+    }
+
+    public Report repair(Path file, List<Long> novels, Path output, LongFunction<List<Illustration>> source,
+                         PixivEpubPackager.ImageLoader loader, LongFunction<IllustrationLayout> layout) throws Exception {
+        Report before = process(file, novels, output, source, loader, layout);
+        Report after = inspect(output, novels, layout);
         if (before.images() != after.images() || after.missing() != 0)
             throw new IOException("修复后的插图校验失败");
         return before;
     }
 
     private Report process(Path file, List<Long> novels, Path output, LongFunction<List<Illustration>> source,
-                           PixivEpubPackager.ImageLoader loader) throws Exception {
+                           PixivEpubPackager.ImageLoader loader, LongFunction<IllustrationLayout> layout) throws Exception {
         boolean write = output != null;
         try (ZipFile zip = new ZipFile(file.toFile());
              ZipOutputStream out = write ? new ZipOutputStream(Files.newOutputStream(output)) : null) {
@@ -83,6 +100,12 @@ public class PixivIllustrationEpub {
                 Document doc = xml(bytes(zip, page));
                 Node body = doc.getElementsByTagNameNS("*", "body").item(0);
                 if (body == null) throw new IOException("章节正文缺失");
+                if (layout != null) {
+                    try { PixivSourceAlignment.align(body, layout.apply(novels.get(i))); }
+                    catch (PixivSourceAlignment.Changed changed) {
+                        throw new SourceMismatch(i + 1, changed.sourceCount, changed.localCount);
+                    }
+                }
                 List<Slot> slots = new ArrayList<>();
                 collect(body, slots);
                 images += slots.size();

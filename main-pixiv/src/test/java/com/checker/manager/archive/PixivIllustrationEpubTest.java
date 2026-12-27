@@ -62,6 +62,50 @@ class PixivIllustrationEpubTest {
         assertEquals(0,epub.inspect(out,List.of(1L)).missing());
     }
 
+    private IllustrationLayout layout(String text, int... offsets) throws Exception {
+        var digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return new IllustrationLayout(java.util.HexFormat.of().formatHex(digest),java.util.Arrays.stream(offsets)
+                .mapToObj(pos -> new IllustrationAnchor(marker,pos,url)).toList());
+    }
+
+    @Test void deepRepairRestoresErasedInlineAndBoundaryMarkersWithoutReplacingText() throws Exception {
+        var input = book(List.of(novel(1,"甲　😀[newpage][chapter:乙]\n末尾",Map.of())),false);
+        var original = layout("甲😀\0乙末尾",0,1,4,4,5,6);
+        var ids = List.of(1L);
+        assertEquals(0,epub.inspect(input,ids).images());
+        assertEquals(6,epub.inspect(input,ids,id -> original).missing());
+        Path out = dir.resolve("restored.epub");
+        epub.repair(input,ids,out,id -> List.of(new Illustration(marker,url)),link -> image(),id -> original);
+        assertEquals(new PixivIllustrationEpub.Report(6,0,0),epub.inspect(out,ids,id -> original));
+        assertEquals(0,epub.inspect(input,ids).images());
+    }
+
+    @Test void distinguishesBothSidesOfAPageBreak() throws Exception {
+        var input = book(List.of(novel(1,"abc[newpage]def",Map.of())),false);
+        var layout = layout("abc\0def",3,4);
+        Path out = dir.resolve("with-pages.epub");
+        epub.repair(input,List.of(1L),out,id -> List.of(new Illustration(marker,url)),link -> image(),id -> layout);
+        try (var zip = new ZipFile(out.toFile())) {
+            String body = new String(zip.getInputStream(zip.getEntry("OEBPS/chapter-0001.xhtml")).readAllBytes());
+            assertTrue(body.indexOf("<img") < body.indexOf("pixiv-page-break"));
+            assertTrue(body.lastIndexOf("<img") > body.indexOf("pixiv-page-break"));
+        }
+    }
+
+    @Test void keepsExistingImageWhenAnotherMarkerWasErased() throws Exception {
+        var input = book(List.of(novel(1,"ab"+marker+"cd",Map.of(marker,url))),false);
+        var good = layout("abcd",1,2);
+        var moved = layout("abcd",1,3);
+        var revised = layout("efgh",1,2);
+        var ids = List.of(1L);
+        assertEquals(1,epub.inspect(input,ids,id -> good).missing());
+        assertThrows(PixivIllustrationEpub.SourceMismatch.class,()->epub.inspect(input,ids,id -> moved));
+        assertThrows(PixivIllustrationEpub.SourceMismatch.class,()->epub.inspect(input,ids,id -> revised));
+        Path out = dir.resolve("fixed.epub");
+        epub.repair(input,ids,out,id -> List.of(new Illustration(marker,url)),link -> image(),id -> good);
+        assertEquals(2,epub.inspect(out,ids).images());
+    }
+
     @Test void refusesChangedSourceAndWrongChapterCounts() throws Exception {
         var in = book(List.of(novel(1,marker,Map.of())),false);
         assertThrows(IOException.class, () -> epub.inspect(in,List.of(1L,2L)));
