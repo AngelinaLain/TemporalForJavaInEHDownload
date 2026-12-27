@@ -1,0 +1,4 @@
+ALTER TABLE pixiv_illustration_items
+    ADD COLUMN deep_check BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN resume_at DATETIME(3) NULL,
+    ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT FALSE;

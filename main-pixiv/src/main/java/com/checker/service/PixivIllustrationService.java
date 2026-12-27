@@ -2,6 +2,11 @@ package com.checker.service;
 
 import com.checker.common.temporal.pixiv.PixivCrawlActivity.Illustration;
 import com.checker.common.temporal.pixiv.PixivTasks;
+import com.checker.common.temporal.pixiv.PixivCrawlActivity.IllustrationLayout;
+import com.checker.service.workflow.PixivDeepLookup;
+import io.temporal.failure.ApplicationFailure;
+import java.util.function.LongFunction;
+import java.util.concurrent.CancellationException;
 import com.checker.manager.archive.PixivCoverClient;
 import com.checker.manager.archive.PixivIllustrationEpub;
 import com.checker.manager.komga.PixivKomgaManager;
@@ -79,7 +84,44 @@ public class PixivIllustrationService {
         if (!Arrays.equals(expected, digest(file))) throw new IOException("检测到文件变更");
     }
 
-    public Outcome process(String key, boolean repair) {
+    private IllustrationLayout lookup(long novelId, String batch, boolean repair, boolean details) {
+        var workflow = client.newWorkflowStub(PixivDeepLookup.class, WorkflowOptions.newBuilder()
+                .setTaskQueue(PixivTasks.JAVA_QUEUE).setWorkflowExecutionTimeout(Duration.ofMinutes(12)).build());
+        return workflow.compare(novelId, batch, repair, details);
+    }
+
+    private List<Illustration> references(long id, String batch, IllustrationLayout checked) {
+        if (checked == null) return fetch(id);
+        var details = checked;
+        if (checked.anchors().stream().anyMatch(a -> a.url() == null || a.url().isBlank())) {
+            details = lookup(id, batch, true, true);
+            if (!checked.digest().equals(details.digest()) || checked.anchors().size() != details.anchors().size())
+                throw new IllegalStateException("原作已变化");
+            for (int i = 0; i < checked.anchors().size(); i++) {
+                var a = checked.anchors().get(i);
+                var b = details.anchors().get(i);
+                if (!a.marker().equals(b.marker()) || a.offset() != b.offset())
+                    throw new IllegalStateException("插图已变化");
+            }
+        }
+        return details.anchors().stream().map(a -> new Illustration(a.marker(), a.url())).toList();
+    }
+
+    static Outcome blocked(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (!(cause instanceof ApplicationFailure app)) continue;
+            String type = app.getType();
+            if ("RateLimitException".equals(type))
+                return new Outcome("COOLDOWN",0,0,0,"Pixiv 限流，30 分钟后自动继续");
+            if (type.endsWith("NoAvailablePixivAccountException") || "TokenExpiredException".equals(type))
+                return new Outcome("PAUSED",0,0,0,"暂无可用账号，请检查账号或等待冷却后继续");
+            if ("IpBlockedException".equals(type))
+                return new Outcome("PAUSED",0,0,0,"Pixiv 暂时限制访问，请检查代理后继续");
+        }
+        return null;
+    }
+
+    public Outcome process(String key, boolean repair, String deepBatch, Runnable checkpoint) {
         int images = 0, missing = 0, affected = 0;
         List<Path> temps = new ArrayList<>();
         List<Change> changes = new ArrayList<>();
@@ -103,19 +145,27 @@ public class PixivIllustrationService {
                     WHERE n.book_key=? AND ci.archive_path IS NOT NULL
                     """, String.class, key)) paths.add(Path.of(path));
             if (paths.isEmpty()) throw new IOException();
+            Map<Long, IllustrationLayout> layouts = new HashMap<>();
+            LongFunction<IllustrationLayout> originalLayout = deepBatch == null ? null :
+                    id -> layouts.computeIfAbsent(id, novelId -> {
+                        checkpoint.run();
+                        return lookup(novelId, deepBatch, repair, false);
+                    });
             Map<Path, byte[]> damaged = new LinkedHashMap<>();
             for (Path relative : paths) {
                 Path file = resolve(root, relative.toString().replace('\\','/'));
                 failure = "无法检查 EPUB，请核对章节顺序、资源清单和文件结构";
                 byte[] original = repair ? digest(file) : null;
-                var report = epub.inspect(file, ids);
+                var report = epub.inspect(file, ids, originalLayout);
                 images = Math.max(images, report.images());
                 missing = Math.max(missing, report.missing());
                 affected = Math.max(affected, report.chapters());
                 if (report.missing() > 0) damaged.put(file, original);
             }
-            if (missing == 0) return new Outcome("OK",images,0,0,images == 0 ? "正文未引用插图" : "插图完整");
-            if (!repair) return new Outcome("MISSING",images,missing,affected,"发现占位符、损坏图片或无效引用");
+            if (missing == 0) return new Outcome("OK",images,0,0,deepBatch != null
+                    ? (images == 0 ? "原站与本地均无插图" : "插图数量和位置与原站一致")
+                    : (images == 0 ? "正文未引用插图" : "插图完整"));
+            if (!repair) return new Outcome("MISSING",images,missing,affected,deepBatch == null ? "发现占位符、损坏图片或无效引用" : "已定位缺失或损坏的插图，可按原站位置补图");
 
             failure = "无法确认 Komga 书籍和归档路径，请检查书库";
             var snapshot = book == null || book.isBlank() ? null : komga.illustrationBook(book, library);
@@ -127,7 +177,10 @@ public class PixivIllustrationService {
                 failure = "补图失败，请检查原作插图、代理、章节匹配或图片格式";
                 Path temp = Files.createTempFile(file.getParent(), ".pixiv-repair-", ".part");
                 temps.add(temp);
-                epub.repair(file, ids, temp, id -> sources.computeIfAbsent(id, this::fetch), covers::downloadEmbedded);
+                epub.repair(file, ids, temp, id -> sources.computeIfAbsent(id, novelId -> {
+                    checkpoint.run();
+                    return references(novelId, deepBatch, layouts.get(novelId));
+                }), covers::downloadEmbedded, originalLayout);
                 failure = "文件发生变化或备份校验失败";
                 verify(file, entry.getValue());
                 Path backup = file.resolveSibling(".pixiv-" + HexFormat.of().formatHex(entry.getValue()) + ".bak");
@@ -143,6 +196,7 @@ public class PixivIllustrationService {
                 changes.add(new Change(file,temp,entry.getValue(),digest(temp)));
             }
             failure = "归档发生变化或替换失败，请重新检查";
+            checkpoint.run();
             if (!chapters.equals(chapters(key))) throw new IOException();
             for (Change change : changes) {
                 verify(change.file(),change.original());
@@ -157,7 +211,15 @@ public class PixivIllustrationService {
                 }
             }
             return new Outcome("FIXED",images,missing,affected,"原文件已备份，补图校验通过");
+        } catch (PixivIllustrationEpub.SourceMismatch ex) {
+            return new Outcome("WARNING",Math.max(ex.expected, ex.local),Math.max(0,ex.expected-ex.local),1,ex.getMessage());
+        } catch (CancellationException ex) {
+            return new Outcome("CANCELLED",0,0,0,"已停止，未替换原文件");
         } catch (Exception ex) {
+            if (!published && deepBatch != null) {
+                var blocked = blocked(ex);
+                if (blocked != null) return blocked;
+            }
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             if (ex instanceof io.temporal.client.WorkflowException) failure = "无法获取插图地址，请检查 Pixiv 账号或稍后重试";
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("Pixiv 插图维护 {} {} {}",key,failure,ex.getClass().getSimpleName());

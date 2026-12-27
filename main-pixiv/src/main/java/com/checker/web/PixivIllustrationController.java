@@ -16,6 +16,12 @@ public class PixivIllustrationController {
         return Result.success(jobs.submit(request));
     }
 
+    @PostMapping("/{id}/{action}")
+    public Result<Void> control(@PathVariable String id, @PathVariable String action) {
+        jobs.control(id, action);
+        return Result.success();
+    }
+
     @GetMapping
     public Result<PixivIllustrationJobs.Batch> report(@RequestParam(required = false) String id,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "false") boolean problems) {

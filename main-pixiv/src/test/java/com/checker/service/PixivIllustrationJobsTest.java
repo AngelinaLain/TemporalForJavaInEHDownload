@@ -4,6 +4,8 @@ import com.checker.common.temporal.pixiv.PixivCrawlActivity.*;
 import com.checker.manager.archive.*;
 import com.checker.manager.komga.PixivKomgaManager;
 import com.checker.service.workflow.PixivIllustrationLookup;
+import com.checker.service.workflow.PixivDeepLookup;
+import io.temporal.failure.ApplicationFailure;
 import io.temporal.client.*;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
@@ -81,6 +83,45 @@ class PixivIllustrationJobsTest {
             jobs.drain();
             assertEquals("OK",jobs.report(null,1,false).items().get(0).status());
             verify(lookup,times(1)).resolve(904321);
+
+            // Simulate an early export where even the image placeholder was dropped.
+            Path lost = new PixivEpubPackager().packageBook(List.of(new Novel(904321,"Book","2","Author",
+                    List.of(),"",null,null,"before after",null)), "Book",null,null);
+            Files.copy(lost,dir.resolve(copy),StandardCopyOption.REPLACE_EXISTING);
+            Files.move(lost,dir.resolve(name),StandardCopyOption.REPLACE_EXISTING);
+            var deep = mock(PixivDeepLookup.class);
+            when(client.newWorkflowStub(eq(PixivDeepLookup.class),any(WorkflowOptions.class))).thenReturn(deep);
+            String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest("beforeafter".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            var layout = new IllustrationLayout(digest,List.of(new IllustrationAnchor(marker,6,"https://i.pximg.net/77.png")));
+            when(deep.compare(eq(904321L),anyString(),anyBoolean(),eq(false)))
+                    .thenThrow(ApplicationFailure.newFailure("limit","RateLimitException"))
+                    .thenThrow(ApplicationFailure.newFailure("unavailable","NoAvailablePixivAccountException"))
+                    .thenReturn(layout);
+            var scan = new PixivIllustrationJobs.Request("SELECTED",false,List.of("k:example"),null,true);
+            var batch = jobs.submit(scan);
+            jobs.drain();
+            assertEquals("COOLDOWN",jobs.report(batch,1,false).items().get(0).status());
+            jobs.control(batch,"resume");
+            jobs.drain();
+            assertEquals(0,jobs.report(batch,1,false).done());
+            jdbc.update("UPDATE pixiv_illustration_items SET resume_at=NOW(3) WHERE batch_id=?",batch);
+            jobs.drain();
+            assertTrue(jobs.report(batch,1,false).resumable());
+            jobs.control(batch,"resume");
+            jobs.drain();
+            assertEquals(1,jobs.report(batch,1,false).issues());
+            var repaired = jobs.submit(new PixivIllustrationJobs.Request("ISSUES",true,null,batch));
+            jobs.drain();
+            assertTrue(jobs.report(repaired,1,false).deep());
+            assertEquals(1,jobs.report(repaired,1,false).fixed());
+            verify(deep,times(1)).compare(904321L,repaired,true,false);
+            for (var file : List.of(name,copy))
+                assertEquals(new PixivIllustrationEpub.Report(1,0,0),scanner.inspect(dir.resolve(file),List.of(904321L)));
+            var stopped = jobs.submit(scan);
+            jobs.control(stopped,"stop");
+            jobs.drain();
+            assertEquals(1,jobs.report(stopped,1,false).cancelled());
         } finally {
             jobs.stop();
             jdbc.update("DELETE FROM pixiv_illustration_items WHERE book_key='k:example'");
