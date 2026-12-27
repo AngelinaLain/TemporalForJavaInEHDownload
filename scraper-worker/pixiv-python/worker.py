@@ -63,7 +63,8 @@ def classify(error: Exception) -> ApplicationError:
     """Never return source exception text: OAuth responses may contain credentials."""
     description = str(error).lower()
     body = str(field(error, "body", "")).lower()
-    text = description + " " + body
+    status = field(field(error, "response"), "status_code", "")
+    text = f"{status} {description} {body}"
     if re.search(r"\b429\b|rate.?limit", text):
         return ApplicationError("Pixiv rate limit", type="RateLimitException", non_retryable=False)
     if re.search(r"\b403\b|cloudflare|ip.?block", text):
@@ -257,6 +258,83 @@ def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: 
             continue
         result[marker] = url
     return result
+
+
+# Match PixivEpubPackager's XML filter, chapter headings and page breaks. Offsets
+# count Unicode code points, not UTF-16 units, bytes, or visual lines.
+CHAPTER_HEADING = re.compile(r"\[chapter:([^\]\r\n]{1,200})\]")
+IGNORED_TEXT = re.compile(r"[\s\x00-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def illustration_layout(text: str) -> dict[str, Any]:
+    # Preserve page boundaries so markers on opposite sides of a page break
+    # cannot be merged at the same text offset. XML prose cannot contain NUL.
+    normalized = CHAPTER_HEADING.sub(r"\1", text.replace("\x00", ""))
+    digest = hashlib.sha256()
+    anchors = []
+    pos = offset = 0
+    def clean(chunk: str) -> str:
+        return "\x00".join(IGNORED_TEXT.sub("", part) for part in chunk.split("[newpage]"))
+
+    for match in IMAGE_MARKER.finditer(normalized):
+        if len(anchors) >= 500:
+            raise ApplicationError("Too many markers", type="InvalidNovelMetadataException", non_retryable=True)
+        part = clean(normalized[pos:match.start()])
+        digest.update(part.encode())
+        offset += len(part)
+        anchors.append({"marker": match.group(), "offset": offset, "url": ""})
+        pos = match.end()
+    digest.update(clean(normalized[pos:]).encode())
+    return {"digest": digest.hexdigest(), "anchors": anchors}
+
+
+def pace_comparison(token: str) -> None:
+    # Deep checks share the live traffic controller with all crawls. This extra
+    # account gate applies across worker processes and never stores the token.
+    key = "pixiv:deep:pace:" + hashlib.sha256(token.encode()).hexdigest()
+    while not stage_redis.set(key, "1", nx=True, ex=10):
+        time.sleep(max(0.1, min(10, stage_redis.pttl(key) / 1000)))
+
+
+@activity.defn(name="compare_pixiv_illustrations")
+def compare_pixiv_illustrations(request: dict[str, Any]) -> dict[str, Any]:
+    novel_id = int(request["novel_id"])
+    token = request["refresh_token"]
+    batch = str(uuid.UUID(request["batch_id"]))
+    repair = bool(request.get("repair"))
+    details = bool(request.get("details"))
+    if stage_redis is None or stage_cipher is None:
+        raise ApplicationError("Comparison cache unavailable", type="ChapterStoreException")
+    # Keep a short-lived encrypted checkpoint for restarting a long merged book.
+    # Independent submissions always fetch a fresh source.
+    key = f"pixiv:layout:v1:{batch}:{novel_id}:{int(repair)}:{int(details)}".encode()
+    cached = stage_redis.get(key)
+    if cached:
+        return json.loads(stage_cipher.decrypt(cached[:12], cached[12:], key))
+    pace_comparison(token)
+    api, _, _ = clients.get(token)
+    view = call(api, "webview_novel", novel_id, refresh_token=token)
+    text = field(view, "text")
+    if integer(field(view, "id")) != novel_id or not isinstance(text, str) or not text.strip():
+        raise ApplicationError("Cannot verify original", type="InvalidNovelMetadataException", non_retryable=True)
+    layout = illustration_layout(text)
+    if details:
+        urls = embedded_images(api, token, novel_id, view, text)
+        for anchor in layout["anchors"]:
+            anchor["url"] = urls.get(anchor["marker"], "")
+    elif repair:
+        # Only WebView-provided URLs here. Resolve missing illustration details
+        # lazily if repair actually needs them.
+        for anchor in layout["anchors"]:
+            match = IMAGE_MARKER.fullmatch(anchor["marker"])
+            if match[1] == "uploadedimage":
+                anchor["url"] = novel_image_url(view, match[2]) or ""
+    raw = json.dumps(layout, separators=(",", ":")).encode()
+    if len(raw) > 512 * 1024:
+        raise ApplicationError("Illustration metadata too large", type="InvalidNovelMetadataException", non_retryable=True)
+    nonce = os.urandom(12)
+    stage_redis.set(key, nonce + stage_cipher.encrypt(nonce, raw, key), ex=7200)
+    return layout
 
 
 @activity.defn(name="resolve_pixiv_illustrations")
@@ -475,7 +553,7 @@ async def main() -> None:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,
                                     fetch_pixiv_series, fetch_pixiv_novel, stage_pixiv_chapter, lookup_pixiv_novel,
-                                    resolve_pixiv_illustrations],
+                                    resolve_pixiv_illustrations, compare_pixiv_illustrations],
                         activity_executor=executor,
                         max_concurrent_activities=WORKER_CAPACITY)
         await worker.run()

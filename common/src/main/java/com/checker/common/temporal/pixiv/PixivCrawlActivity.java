@@ -51,6 +51,14 @@ public interface PixivCrawlActivity {
     List<Illustration> illustrations(NovelRequest request);
     record Illustration(String marker, String url) { }
 
+    @ActivityMethod(name = "compare_pixiv_illustrations")
+    IllustrationLayout compareIllustrations(LayoutRequest request);
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    record LayoutRequest(long novelId, String refreshToken, String batchId, boolean repair, boolean details) {}
+    record IllustrationAnchor(String marker, int offset, String url) {}
+    record IllustrationLayout(String digest, List<IllustrationAnchor> anchors) {}
+
     /** Import-only. The result is a receipt, never a chapter body. */
     @ActivityMethod(name = PixivTasks.STAGE_CHAPTER)
     long stageChapter(StageRequest request);

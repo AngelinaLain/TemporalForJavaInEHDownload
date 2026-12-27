@@ -124,6 +124,42 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual({"[uploadedimage:9]": "https://i.pximg.net/upload.jpg",
                           "[pixivimage:123-2]": "https://i.pximg.net/page1.jpg"}, result)
 
+    def test_deep_scan_reports_codepoint_offsets_and_no_prose(self):
+        source = " [uploadedimage:3]甲\u3000😀[newpage][chapter:乙]\n[pixivimage:17-2][uploadedimage:3]尾"
+        layout = worker.illustration_layout(source)
+        self.assertEqual(worker.hashlib.sha256("甲😀\x00乙尾".encode()).hexdigest(), layout["digest"])
+        self.assertEqual([0, 4, 4], [a["offset"] for a in layout["anchors"]])
+        self.assertNotIn("甲", json.dumps(layout, ensure_ascii=False))
+        self.assertLess(len(json.dumps(worker.illustration_layout("文" * 2000000))), 150)
+
+    def test_deep_checkpoint_is_scoped_and_never_calls_image_api_for_a_check(self):
+        job = {"batch_id": "12345678-1234-5678-9abc-123456789012", "novel_id": 42, "refresh_token": "private"}
+        cache = {}
+        store = Mock()
+        store.get.side_effect = cache.get
+        store.set.side_effect = lambda key, value, **kw: cache.setdefault(key, value)
+        view = {"id": 42, "text": "demo[pixivimage:19]"}
+        with patch.object(worker, "stage_redis", store), patch.object(worker, "stage_cipher", worker.AESGCM(b"D"*32)), \
+                patch.object(worker, "clients", worker.PixivClientManager(api_factory=FakeApi)), \
+                patch.object(worker, "call",return_value=view) as call:
+            layout = worker.compare_pixiv_illustrations(job)
+            self.assertEqual(layout, worker.compare_pixiv_illustrations(job))
+            call.assert_called_once()
+            self.assertEqual("webview_novel", call.call_args.args[1])
+            self.assertFalse(any("private" in str(key) for key in cache))
+            self.assertEqual(10, store.set.call_args_list[0].kwargs["ex"])
+            self.assertEqual(7200, store.set.call_args_list[1].kwargs["ex"])
+            self.assertNotIn(b"pixivimage", store.set.call_args_list[1].args[1])
+
+    def test_account_gate_waits_on_a_shared_slot(self):
+        store = Mock()
+        store.set.side_effect = [False, True]
+        store.pttl.return_value = 1234
+        with patch.object(worker, "stage_redis", store), patch.object(worker.time, "sleep") as wait:
+            worker.pace_comparison("private")
+        wait.assert_called_once_with(1.234)
+        self.assertEqual({"ex": 10, "nx": True}, store.set.call_args.kwargs)
+
     def test_repair_keeps_marker_order_without_returning_body(self):
         url = "https://i.pximg.net/7.jpg"
         view = {"id": "42", "text": "正文" * 500000 + "[uploadedimage:7]" * 2,
@@ -257,6 +293,10 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(["A"], chapters[0]["tags"])
             self.assertEqual("user", chapters[0]["author_name"])
             self.assertIsNone(chapters[1]["tags"])
+
+    def test_limit_status_code_is_detected_even_without_an_error_body(self):
+        error = worker.requests.HTTPError(response=Obj(status_code=429))
+        self.assertEqual("RateLimitException", worker.classify(error).type)
 
     def test_403_is_ip_block_even_during_auth(self):
         failure = worker.classify(Exception("auth failed! check refresh_token. HTTP 403"))
