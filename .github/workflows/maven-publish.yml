@@ -12,6 +12,10 @@ on:
         description: Existing release tag to publish
         required: true
         type: string
+      revision:
+        description: Optional Maven-only revision number for an immutable package repair
+        required: false
+        type: string
 
 jobs:
   build:
@@ -19,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      PACKAGE_REVISION: ${{ inputs.revision || '' }}
     permissions:
       contents: read
       packages: write
@@ -27,6 +32,8 @@ jobs:
     - name: Check release tag
       run: |
         [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]
+        [[ -z "$PACKAGE_REVISION" || "$PACKAGE_REVISION" =~ ^[1-9][0-9]*$ ]]
+        echo "PACKAGE_VERSION=${RELEASE_TAG#v}${PACKAGE_REVISION:+-r$PACKAGE_REVISION}" >> "$GITHUB_ENV"
     - uses: actions/checkout@v4
       with:
         ref: refs/tags/${{ env.RELEASE_TAG }}
@@ -44,7 +51,14 @@ jobs:
         # The Maven registry rejects uppercase artifact IDs. Update the parent and all references.
         sed -i 's|<artifactId>GalleryImport</artifactId>|<artifactId>galleryimport</artifactId>|g' pom.xml */pom.xml
         mvn -B -ntp org.codehaus.mojo:versions-maven-plugin:2.18.0:set \
-          -DnewVersion="${RELEASE_TAG#v}" -DprocessAllModules=true -DgenerateBackupPoms=false
+          -DnewVersion="$PACKAGE_VERSION" -DprocessAllModules=true -DgenerateBackupPoms=false
+        python3 - <<'PY'
+        import os, pathlib, xml.etree.ElementTree as ET
+        for path in pathlib.Path('.').glob('*/pom.xml'):
+            parent = ET.parse(path).find('{*}parent')
+            assert parent.findtext('{*}artifactId') == 'galleryimport', path
+            assert parent.findtext('{*}version') == os.environ['PACKAGE_VERSION'], path
+        PY
 
     - name: Build, test and publish to GitHub Packages
       run: |
