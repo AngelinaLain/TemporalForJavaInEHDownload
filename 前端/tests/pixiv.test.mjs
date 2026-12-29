@@ -1,6 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scanPages, shelfBook, tagsOf } from '../src/features/pixiv/novels.js'
+import { retryDraft, retryParams, scanPages, shelfBook, tagsOf } from '../src/features/pixiv/novels.js'
+
+test('retry preserves split, merged and single imports independently of chapter metadata', () => {
+  const row = { novelId: 42, seriesId: 99, retryCollectionId: 7 }
+  const collections = [{ id: 7, name: 'Books' }]
+  for (const mode of ['SPLIT', 'MERGED']) {
+    const draft = retryDraft({ ...row, retryMode: mode, retrySeriesId: 98 }, collections)
+    assert.deepEqual(retryParams(draft), { novelId: 42, seriesId: 98, collectionId: 7, seriesImportMode: mode })
+  }
+  const single = retryDraft({ ...row, retryMode: 'SINGLE' }, collections)
+  assert.deepEqual(retryParams(single), { novelId: 42, seriesId: null, collectionId: 7, seriesImportMode: null })
+  const unassigned = retryDraft({ ...row, retryMode: 'SINGLE', retryCollectionId: null }, collections)
+  assert.equal(retryParams(unassigned).collectionId, null)
+})
+
+test('no implicit merge or collection fallback for old or incomplete failures', () => {
+  const row = { novelId: 42, seriesId: 99 }
+  const legacy = retryDraft(row, [])
+  assert.equal(retryParams(legacy), null)
+  legacy.mode = 'SPLIT'
+  assert.equal(retryParams(legacy), null)
+  legacy.collectionId = 0
+  assert.deepEqual(retryParams(legacy), { novelId: 42, seriesId: 99, collectionId: null, seriesImportMode: 'SPLIT' })
+  const missing = retryDraft({ ...row, retryMode: 'SPLIT', retrySeriesId: 99, retryCollectionId: 8 }, [])
+  assert.equal(missing.missingCollection, true)
+  assert.equal(retryParams(missing), null)
+  missing.collectionId = 9
+  assert.equal(retryParams(missing).collectionId, 9)
+  assert.equal(retryParams(retryDraft({ ...row, retryMode: 'MERGED' }, [])), null)
+})
 
 test('hydrate both legacy tag JSON and worker tag arrays without losing chapter matches', () => {
   const book = shelfBook({

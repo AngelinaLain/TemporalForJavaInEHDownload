@@ -46,6 +46,10 @@ public class PixivNovel {
     /** 对应的 Komga 书籍 ID，未导入时为空。 */
     private String komgaBookId;
     private String lastError;
+    /** 失败请求的原始参数。旧记录没有模式，单篇请求不带系列 ID。 */
+    private String retryMode;
+    private Long retrySeriesId;
+    private Long retryCollectionId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     /** Pixiv 作品页面 URL，非表字段。 */

@@ -168,7 +168,9 @@ public class PixivImportWorkflowImpl extends PixivImportSteps implements PixivIm
             if (!allChaptersImported) {
                 if (seriesId != null) local.failedSeries(seriesId);
                 if (!recording) throw e;
-                if (!importedIds.contains(novelId)) local.failed(novelId, message);
+                if (seriesId == null && saveRetryRequest()) {
+                    local.recordImportFailure(novelId, null, collectionId, "SINGLE", message);
+                } else if (!importedIds.contains(novelId)) local.failed(novelId, message);
                 for (PixivCrawlActivity.Novel novel : novels)
                     if (novel.novelId() != novelId && !importedIds.contains(novel.novelId())) local.failed(novel.novelId(), message);
             }
@@ -230,7 +232,11 @@ public class PixivImportWorkflowImpl extends PixivImportSteps implements PixivIm
             path = series.archiveChapters(new Batch(seriesId, title, collectionId, split, false, refs));
         } catch (RuntimeException e) {
             local.failedSeries(seriesId);
-            if (tracking) series.seriesProgress(novelId, seriesId, null, true);
+            if (tracking) {
+                if (saveRetryRequest()) {
+                    local.recordImportFailure(novelId, seriesId, collectionId, split ? "SPLIT" : "MERGED", "系列导入失败");
+                } else series.seriesProgress(novelId, seriesId, null, true);
+            }
             throw e;
         }
         try {
@@ -240,6 +246,11 @@ public class PixivImportWorkflowImpl extends PixivImportSteps implements PixivIm
         }
         for (String old : previous) archive.removeMergedSeries(seriesId, old);
         return path;
+    }
+
+    // Existing histories must replay the original failure activities.
+    private static boolean saveRetryRequest() {
+        return Workflow.getVersion("pixiv-import-retry-request-v1", Workflow.DEFAULT_VERSION, 1) == 1;
     }
 
     private static ApplicationFailure incompleteSeries() {

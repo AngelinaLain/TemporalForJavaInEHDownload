@@ -46,6 +46,39 @@ class PixivImportMysqlTest {
         }
     }
 
+    @Test void retryRequestIsIndependentOfMetadataAndClearedOnSuccess() {
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(
+                new org.springframework.jdbc.datasource.SingleConnectionDataSource(session.getConnection(), true));
+        var library = new PixivNovelManager(jdbc, session.getMapper(PixivNovelMapper.class),
+                new com.fasterxml.jackson.databind.ObjectMapper(), session.getMapper(PixivSubscriptionItemMapper.class));
+        var novel = new Novel(42, "Title", "7", "author", List.of(), "", 99L, 1, "body", null);
+        library.save(novel, "Series");
+        library.recordImportFailure(42, null, 7L, "SINGLE", "failed");
+        var single = library.list(10).get(0);
+        assertEquals(99L, single.getSeriesId());
+        assertEquals("SINGLE", single.getRetryMode());
+        assertNull(single.getRetrySeriesId());
+        assertEquals(7L, single.getRetryCollectionId());
+
+        library.seriesProgress(42, 99, "Series", false);
+        library.recordImportFailure(42, 99L, 8L, "SPLIT", "failed");
+        var split = library.get(42);
+        assertEquals("FAILED", split.getStatus());
+        assertEquals("SPLIT", split.getRetryMode());
+        assertEquals(99L, split.getRetrySeriesId());
+        assertEquals(8L, split.getRetryCollectionId());
+
+        library.imported(List.of(novel), "old.epub", "book");
+        library.seriesProgress(42, 99, "Series", false);
+        library.recordImportFailure(42, 99L, null, "MERGED", "failed");
+        session.clearCache();
+        var saved = library.get(42);
+        assertEquals("IMPORTED", saved.getStatus());
+        assertNull(saved.getRetryMode());
+        assertNull(saved.getRetrySeriesId());
+        assertNull(saved.getRetryCollectionId());
+    }
+
     @Test void illustrationQueueDeduplicatesBooksAndTargetsOnlyMissing() {
         var jdbc = new org.springframework.jdbc.core.JdbcTemplate(
                 new org.springframework.jdbc.datasource.SingleConnectionDataSource(session.getConnection(), true));

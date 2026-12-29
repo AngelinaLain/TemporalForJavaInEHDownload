@@ -88,5 +88,8 @@ public class PixivLocalActivityImpl implements PixivLocalActivity {
         novels.imported(items, path, bookId);
     }
     @Override public void failed(long novelId, String error) { novels.failed(novelId, error); }
+    @Override public void recordImportFailure(long novelId, Long seriesId, Long collectionId, String mode, String message) {
+        novels.recordImportFailure(novelId, seriesId, collectionId, mode, message);
+    }
     @Override public void failedSeries(long seriesId) { novels.failedSeries(seriesId); }
 }

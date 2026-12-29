@@ -117,6 +117,8 @@ public interface PixivLocalActivity {
      * @param message 失败原因
      */
     @ActivityMethod void failed(long novelId, String message);
+    /** 与失败状态一起保存原始导入参数，供手动重试。 */
+    @ActivityMethod void recordImportFailure(long novelId, Long seriesId, Long collectionId, String mode, String message);
     /**
      * 记录系列导入失败。
      *

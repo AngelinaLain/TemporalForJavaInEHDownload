@@ -36,6 +36,33 @@ export const statusText = (status) =>
     SUBMITTED: '已提交'
   })[status] || status
 export const available = (status) => !status || ['FAILED', 'DISCOVERED'].includes(status)
+
+// 旧记录的 seriesId 只能用于提供可选项，不能据此推断当时是否导入了整部系列。
+export function retryDraft(row, collections) {
+  const known = ['SINGLE', 'MERGED', 'SPLIT'].includes(row.retryMode)
+  const target = collections.find((c) => c.id === row.retryCollectionId)
+  return {
+    novelId: row.novelId,
+    title: row.title,
+    mode: known ? row.retryMode : null,
+    seriesId: known ? row.retrySeriesId : row.seriesId,
+    collectionId: known && row.retryCollectionId == null ? 0 : target?.id,
+    legacy: !known,
+    missingCollection: known && row.retryCollectionId != null && !target
+  }
+}
+
+export function retryParams(draft) {
+  if (!draft || draft.collectionId == null) return null
+  const single = draft.mode === 'SINGLE'
+  if (!single && (!draft.seriesId || !['MERGED', 'SPLIT'].includes(draft.mode))) return null
+  return {
+    novelId: draft.novelId,
+    seriesId: single ? null : draft.seriesId,
+    collectionId: draft.collectionId || null,
+    seriesImportMode: single ? null : draft.mode
+  }
+}
 export const tagLabel = (tag) => [tag.name, tag.alias || tag.translation].filter(Boolean).join(' · ')
 
 export function shelfBook(book) {

@@ -27,7 +27,7 @@
           <NovelTags :tags="row.tags" @pick="pick" />
           <div class="px-row">
             <el-button @click="showDetail(row)">详情与日志</el-button>
-            <el-button v-if="row.status === 'FAILED'" :loading="retryingId === row.novelId" @click="retry(row)"
+            <el-button v-if="row.status === 'FAILED'" :loading="retryingId === row.novelId" :disabled="retryingId != null" @click="openRetry(row)"
               >重试</el-button
             >
             <a v-if="row.komgaUrl" class="px-link" :href="row.komgaUrl" target="_blank" rel="noopener noreferrer"
@@ -75,15 +75,48 @@
         ><el-empty v-if="!eventsLoading && !events.length" description="暂无入库日志" :image-size="64"
       /></template>
     </el-drawer>
+    <el-dialog v-model="retryOpen" title="确认重试" width="min(440px, 94vw)" :close-on-click-modal="false">
+      <div v-if="draft" class="px-stack">
+        <strong>{{ draft.title }} · #{{ draft.novelId }}</strong>
+        <el-alert v-if="draft.legacy" type="warning" :closable="false"
+          title="旧记录未保存导入参数，请重新选择导入方式和目标合集。" />
+        <el-alert v-else-if="draft.missingCollection" type="warning" :closable="false"
+          title="原目标合集已不存在，请重新选择目标合集。" />
+        <el-form label-position="top">
+          <el-form-item label="导入方式">
+            <el-select v-if="draft.legacy" v-model="draft.mode" placeholder="请选择导入方式">
+              <el-option v-for="(label, mode) in modes" :key="mode" :label="label" :value="mode"
+                :disabled="mode !== 'SINGLE' && !draft.seriesId" />
+            </el-select>
+            <span v-else>{{ modes[draft.mode] }}</span>
+            <span v-if="draft.mode && draft.mode !== 'SINGLE'">（系列 #{{ draft.seriesId }}）</span>
+          </el-form-item>
+          <el-form-item label="目标合集">
+            <el-select v-if="draft.legacy || draft.missingCollection" v-model="draft.collectionId" placeholder="请选择目标合集">
+              <el-option label="默认书库（不指定合集）" :value="0" />
+              <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+            <span v-else>{{ collections.find(c => c.id === draft.collectionId)?.name || '默认书库（不指定合集）' }}</span>
+          </el-form-item>
+        </el-form>
+        <el-alert v-if="draft.mode === 'SPLIT'" type="warning" :closable="false"
+          title="全部分册入库成功后会移除旧合并版。" />
+      </div>
+      <template #footer>
+        <el-button :disabled="retryingId != null" @click="retryOpen = false">取消</el-button>
+        <el-button type="primary" :loading="retryingId != null" :disabled="!params" @click="retry">确认重试</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import PageHeading from '../../../shared/components/PageHeading.vue'
 import * as pixiv from '../api'
+import { retryDraft, retryParams } from '../novels'
 
 import NovelTags from '../components/NovelTags.vue'
 const router = useRouter()
@@ -92,6 +125,11 @@ const records = ref([])
 const loading = ref(false)
 const limit = ref(50)
 const retryingId = ref(null)
+const modes = { SINGLE: '导入单篇', MERGED: '整部合并为一本', SPLIT: '整部按章节分册' }
+const collections = ref([])
+const retryOpen = ref(false)
+const draft = ref(null)
+const params = computed(() => retryParams(draft.value))
 const detailOpen = ref(false)
 const selected = ref(null)
 const events = ref([]),
@@ -126,15 +164,23 @@ async function showDetail(row) {
     eventsLoading.value = false
   }
 }
-async function retry(row) {
-  try {
-    await ElMessageBox.confirm(`重新提交“${row.title}”的导入任务？`, '确认重试', { type: 'warning' })
-  } catch {
-    return
-  }
+async function openRetry(row) {
   retryingId.value = row.novelId
   try {
-    await pixiv.importNovel(row.novelId, row.seriesId)
+    collections.value = row.retryMode && row.retryCollectionId == null ? [] : (await pixiv.listCollections()).data || []
+    draft.value = retryDraft(row, collections.value)
+    retryOpen.value = true
+  } finally {
+    retryingId.value = null
+  }
+}
+async function retry() {
+  if (!params.value || retryingId.value != null) return
+  const { novelId, seriesId, collectionId, seriesImportMode } = params.value
+  retryingId.value = novelId
+  try {
+    await pixiv.importNovel(novelId, seriesId, collectionId, seriesImportMode)
+    retryOpen.value = false
     ElMessage.success('已重新提交导入任务')
     await load()
   } finally {

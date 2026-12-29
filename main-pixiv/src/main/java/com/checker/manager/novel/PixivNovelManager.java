@@ -151,8 +151,7 @@ public class PixivNovelManager {
     /** Track a manual series request without replacing an existing readable copy. */
     public void seriesProgress(long novelId, long seriesId, String title, boolean failed) {
         if (failed) {
-            jdbc.update("UPDATE pixiv_novels SET status='FAILED',last_error='系列导入失败' " +
-                    "WHERE novel_id=? AND series_id=? AND archive_path IS NULL AND status='FETCHING'", novelId, seriesId);
+            recordImportFailure(novelId, seriesId, null, null, "系列导入失败");
         } else {
             jdbc.update("INSERT INTO pixiv_novels (novel_id,series_id,series_title,title,status) VALUES (?,?,?,?,'FETCHING') " +
                     "ON DUPLICATE KEY UPDATE status=IF(archive_path IS NULL,'FETCHING',status), " +
@@ -256,7 +255,8 @@ public class PixivNovelManager {
      */
     public void imported(List<PixivCrawlActivity.Novel> novels, String path, String bookId) {
         for (PixivCrawlActivity.Novel novel : novels) {
-            jdbc.update("UPDATE pixiv_novels SET status='IMPORTED', archive_path=?, komga_book_id=?, last_error=NULL WHERE novel_id=?",
+            jdbc.update("UPDATE pixiv_novels SET status='IMPORTED', archive_path=?, komga_book_id=?, last_error=NULL, " +
+                            "retry_mode=NULL, retry_series_id=NULL, retry_collection_id=NULL WHERE novel_id=?",
                     path, bookId, novel.novelId());
             event(novel.novelId(), "IMPORTED", "已入库 Komga：" + bookId);
             subscriptionItems.statusByNovel(novel.novelId(), "IMPORTED");
@@ -291,10 +291,21 @@ public class PixivNovelManager {
      * @param error   错误信息，可为 {@code null}
      */
     public void failed(long novelId, String error) {
-        jdbc.update("UPDATE pixiv_novels SET status='FAILED', last_error=? WHERE novel_id=?",
-                error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)), novelId);
-        event(novelId, "FAILED", error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000)));
-        subscriptionItems.statusByNovel(novelId, "FAILED");
+        recordImportFailure(novelId, null, null, null, error);
+    }
+
+    /** 只在失败状态落库时保存参数。历史活动没有完整参数，不能沿用上次失败的选择。 */
+    @Transactional
+    public void recordImportFailure(long novelId, Long seriesId, Long collectionId, String mode, String error) {
+        String message = error == null ? "Unknown failure" : error.substring(0, Math.min(error.length(), 2000));
+        // 系列更新失败时保留可阅读的旧归档，仅标记本次抓取的占位记录。
+        int changed = jdbc.update("""
+                UPDATE pixiv_novels SET status='FAILED', last_error=?, retry_mode=?, retry_series_id=?, retry_collection_id=?
+                WHERE novel_id=? AND (? IS NULL OR (series_id=? AND archive_path IS NULL AND status='FETCHING'))
+                """, message, mode, mode == null ? null : seriesId, collectionId, novelId, seriesId, seriesId);
+        if (changed == 0) return;
+        event(novelId, "FAILED", message);
+        if (seriesId == null) subscriptionItems.statusByNovel(novelId, "FAILED");
     }
 
     /**
