@@ -655,7 +655,7 @@ RSS 不是完整事件日志。页面会分别显示检查成功时间、完整�
 <a id="gallery-update"></a>
 ## 13. 一级菜单「系统更新」
 
-管理员打开 `/system-update` 即可检查更新。浏览器直接访问 `api.github.com` 读取 [GitHub 仓库](https://github.com/AngelinaLain/TemporalForJavaInEHDownload) 的公开版本，每页 20 条。「主分支」展示 main 上的提交和说明。「GitHub 发布」展示 Release 标题、发布时间、预发布标记和说明原文。尚无 Release 时可以直接选择 main 提交。检查更新不会安装任何内容。
+管理员打开 `/system-update` 即可检查更新。浏览器直接访问 `api.github.com` 读取 [GitHub 正式发布](https://github.com/AngelinaLain/TemporalForJavaInEHDownload/releases)，每页 20 条，默认选择 GitHub 标记的最新正式版。当前版本通过运行中的提交编号匹配正式版标签。草稿、预发布、未发布的标签和主分支提交均不触发新版提示。「提交记录」链接仅供查阅。检查更新不会安装任何内容。
 
 ### 首次启用
 
