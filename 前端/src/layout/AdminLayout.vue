@@ -52,7 +52,7 @@
 // 管理系统的导航与页面容器，提供移动端菜单、显示设置和账户操作入口。
 import { computed, markRaw, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, Collection, Connection, DataAnalysis, Expand, Finished, Fold, FolderChecked, List, Lock, Monitor, Operation, Picture, Reading, Refresh, Search, Setting, Share, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowDown, Collection, Connection, DataAnalysis, Download, Expand, Finished, Fold, FolderChecked, List, Lock, Monitor, Operation, Picture, Reading, Refresh, Search, Setting, Share, SwitchButton, User } from '@element-plus/icons-vue'
 import api from '../api'
 import SystemPreferences from '../features/settings/components/SystemPreferences.vue'
 import { FONT_PRESETS, useUiPreferences } from '../shared/stores/uiPreferences'
@@ -84,6 +84,7 @@ const navigation = [
   { label: '画廊管理', index: 'gallery', icon: markRaw(Collection), children: galleryNavigation },
   { label: 'Pixiv 小说', index: 'pixiv', icon: markRaw(Reading), children: pixivNavigation },
   item('/pixiv-traffic', '流量与代理', Operation),
+  item('/system-update', '系统更新', Download),
   { label: '归档与审核', items: [item('/dedupe-reviews', '去重审核', Finished), item('/visual-dedup', '视觉指纹', Picture), item('/comic-content', '漫画内容理解', Reading), item('/archive-sync', '群晖归档同步', FolderChecked), item('/komga-import-reviews', 'Komga 入库复核', Refresh)] },
   { label: '自动化与系统', items: [item('/operations', '工作流操作', Operation), item('/workflows', '流程监控', Connection), item('/monitoring', '监控大盘', Monitor), item('/ai-settings', 'AI 设置', Setting)] }
 ]

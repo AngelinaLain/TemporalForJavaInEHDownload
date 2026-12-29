@@ -17,11 +17,14 @@ services:
     environment:
       # 断点文件必须跨容器重启保留；可通过 .env 覆盖为宿主机挂载路径。
       DOWNLOAD_TEMP_DIR: ${DOWNLOAD_TEMP_DIR:-/data/download-cache}
+      GALLERY_UPDATE_DIR: /data/gallery-update
+      GALLERY_REVISION: ${GALLERY_REVISION:-}
       RSS_ENABLED: ${RSS_ENABLED:-true}
       RSS_HUB_URL: http://rsshub:1200
       REDIS_HOST: ${REDIS_HOST:-redis}
     volumes:
       - download-cache:/data/download-cache
+      - ./.gallery-update:/data/gallery-update
     networks:
       - eh-net
 

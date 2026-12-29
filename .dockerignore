@@ -2,6 +2,10 @@ target/
 .idea/
 *.iml
 .git/
+.gallery-update/
+docker-compose.site.yml
+.tmp/
+.tmp-uv-cache/
 前端/node_modules/
 前端/dist/
 前端/.tmp-build/

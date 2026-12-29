@@ -54,6 +54,12 @@ const routes = [
         meta: { title: '流量与代理' }
       },
       {
+        path: 'system-update',
+        name: 'SystemUpdate',
+        component: () => import('../features/update/SystemUpdate.vue'),
+        meta: { title: '系统更新' }
+      },
+      {
         path: 'collections',
         name: 'Collections',
         component: () => import('../features/collections/pages/Collections.vue'),

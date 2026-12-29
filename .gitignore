@@ -45,6 +45,8 @@ src/main/resources/application.yaml
 .idea/
 
 # Local secrets and per-developer configuration
+/.gallery-update/
+/docker-compose.site.yml
 /.env
 /.env.*
 !/.env.example

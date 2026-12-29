@@ -651,3 +651,22 @@ docker compose logs --tail=100 backend
 RSS 不是完整事件日志。页面会分别显示检查成功时间、完整补查覆盖时间以及未完成扫描页数；源码页面变化、登录失效或限流会记录错误并保留游标，不把异常页面当成历史末尾。
 
 可靠性测试可在一次性 MySQL 数据库 `rss_test` 运行（测试不会读取应用 `.env`）：设置 `RSS_TEST_JDBC_URL=jdbc:mysql://127.0.0.1:<port>/rss_test?serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false`、`RSS_TEST_DB_PASSWORD` 后运行 `mvn -pl main-service,scraper-worker -am test`。未设置测试地址时只跳过 MySQL 集成测试，其余测试正常执行。
+
+<a id="gallery-update"></a>
+## 13. 一级菜单「系统更新」
+
+管理员打开 `/system-update` 即可检查更新。浏览器直接访问 `api.github.com` 读取 [GitHub 仓库](https://github.com/AngelinaLain/TemporalForJavaInEHDownload) 的公开版本，每页 20 条。「主分支」展示 main 上的提交和说明。「GitHub 发布」展示 Release 标题、发布时间、预发布标记和说明原文。尚无 Release 时可以直接选择 main 提交。检查更新不会安装任何内容。
+
+### 首次启用
+
+1. 在 Docker 宿主机使用独立、完整的 Git 克隆，切换到 main，保留原来的 `.env`、`.env.image-ai` 和挂载。需要 Git、Docker Compose v2 和 Python 3.10 以上，无需额外 Python 包。更新进程使用有权操作该项目和 Docker 的部署账号。限制其他本地用户对部署目录的写入权限。
+2. 首次用包含此功能的代码重新构建和启动应用。默认部署运行 `bash deploy/up.sh`，Windows 使用 `.\deploy\up.ps1`。带挂载覆盖文件的站点继续使用原 Compose 命令和文件组合，先创建可写的 `.gallery-update` 目录，再构建和启动。可在运行 Compose 前设置 `GALLERY_REVISION` 为 `git rev-parse HEAD` 的输出，以显示运行版本。后续页面更新自动设置此值。
+3. 在同一部署目录运行 `python3 deploy/updater.py`，Windows 使用 `python deploy/updater.py`。保持进程运行，可以用系统服务或任务计划程序托管。更新进程只轮询本地目录，不监听端口。后端通过 `.gallery-update` 交换任务和进度，无需挂载 Docker 套接字。未连接宿主机时仍可浏览版本。
+4. 确认数据库已备份，避开正在执行的导入与归档任务。选择目标版本，核对提交编号，点击「开始更新」。后台重启期间页面会自动重连。成功后刷新管理页面。如果更新了 `deploy/updater.py`，在任务完成后重启宿主机进程以加载新代码。
+
+### 更新范围与恢复
+
+- 支持源码构建的 `docker-compose.yml`，可以叠加同目录的 `docker-compose.mount.yml`、`docker-compose.pixiv.mount.yml`、`docker-compose.comic-v2.yml` 和站点专用的 `docker-compose.site.yml`（已从 Git 和镜像构建上下文排除）。更新进程读取 `eh-backend` 的 Compose 项目名及配置文件列表。独立 Pixiv 部署、其他自定义覆盖文件和 `docker-compose.release.yml` 镜像部署不执行自动更新。
+- 只接受项目仓库 main 第一父链上的完整提交编号。可跳过中间版本，也可以先更新至中间版本。存在本地改动、历史分叉或目标落后于部署目录时停止。不会强制重置或清理本地文件。
+- 源码快进后先构建全部应用镜像。成功后先切换 `pixiv-worker`、`scraper-worker`、`ai-service`，再切换 `main-pixiv`、`backend`，最后更新 `frontend`。不重建 Redis、RSSHub、监控和可选视觉节点。通过 Compose 实际映射到宿主机的端口检查四个 Java 服务的健康接口和前端，并确认六个容器处于运行状态。
+- 构建失败时旧容器继续运行，源码可能已经前移。修复宿主机配置或网络后可选择同一提交重试。切换中断或健康检查失败时可能已有部分服务升级，先查看进程输出、`docker compose ps` 和应用日志，再重试。数据库可能已迁移，更新进程不会自动回退。宿主机进程意外退出后，重启会将遗留请求标记为中断。
