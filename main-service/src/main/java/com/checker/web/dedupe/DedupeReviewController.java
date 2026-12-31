@@ -8,18 +8,17 @@ import com.checker.service.dedupe.AiVisualReviewJobService;
 import com.checker.service.dedupe.DedupeReviewService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.checker.shared.Constants;
 import com.checker.shared.DownloadStatus;
 import com.checker.shared.Result;
 import com.checker.config.workflow.EhWorkflowConfig;
 import com.checker.model.dto.workflow.WorkflowSettings;
+import com.checker.service.activity.workflow.WorkflowSettingsFactory;
 import com.checker.entity.EhGalleriesEntity;
 import com.checker.service.catalog.EhGalleriesService;
-import com.checker.service.activity.workflow.DatabaseActivityImpl;
-import com.checker.service.workflow.SingleGalleryDownloadWorkflow;
+import com.checker.service.dedupe.GalleryDownloadClaimService;
+import com.checker.service.catalog.GalleryPersistenceService;
 import io.temporal.api.common.v1.WorkflowExecution;
-import io.temporal.client.WorkflowClient;
-import io.temporal.client.WorkflowOptions;
+import com.checker.service.workflow.GalleryWorkflowLauncher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,31 +46,35 @@ import java.util.UUID;
 public class DedupeReviewController {
     private final DedupeReviewService reviewService;
     private final EhGalleriesService galleriesService;
-    private final DatabaseActivityImpl databaseActivity;
-    private final WorkflowClient workflowClient;
+    private final GalleryDownloadClaimService claims;
+    private final GalleryPersistenceService persistence;
+    private final GalleryWorkflowLauncher launcher;
     private final EhWorkflowConfig workflowConfig;
     private final AiVisualReviewJobService visualReviewJobService;
 
     /**
-     * 注入审核、画廊、数据库活动、工作流客户端、工作流配置与 AI 复核任务服务。
+     * 注入审核、画廊、下载认领、状态写入、工作流派发、工作流配置与 AI 复核任务服务。
      *
      * @param reviewService           去重审核服务
      * @param galleriesService        画廊数据服务
-     * @param databaseActivity        数据库活动实现
-     * @param workflowClient          Temporal 工作流客户端
+     * @param claims                  下载认领服务
+     * @param persistence             画廊状态写入服务
+     * @param launcher                单画廊工作流派发服务
      * @param workflowConfig          工作流配置
      * @param visualReviewJobService  AI 视觉复核任务服务
      */
     public DedupeReviewController(DedupeReviewService reviewService,
                                   EhGalleriesService galleriesService,
-                                  DatabaseActivityImpl databaseActivity,
-                                  WorkflowClient workflowClient,
+                                  GalleryDownloadClaimService claims,
+                                  GalleryPersistenceService persistence,
+                                  GalleryWorkflowLauncher launcher,
                                   EhWorkflowConfig workflowConfig,
                                   AiVisualReviewJobService visualReviewJobService) {
         this.reviewService = reviewService;
         this.galleriesService = galleriesService;
-        this.databaseActivity = databaseActivity;
-        this.workflowClient = workflowClient;
+        this.claims = claims;
+        this.persistence = persistence;
+        this.launcher = launcher;
         this.workflowConfig = workflowConfig;
         this.visualReviewJobService = visualReviewJobService;
     }
@@ -176,45 +179,24 @@ public class DedupeReviewController {
      */
     private List<Map<String, String>> dispatch(List<Long> gids) {
         List<Map<String, String>> started = new ArrayList<>();
-        WorkflowSettings settings = buildSettings();
+        WorkflowSettings settings = WorkflowSettingsFactory.snapshot(workflowConfig);
         for (Long gid : gids) {
-            if (!databaseActivity.claimGalleryForDownload(gid)) continue;
+            if (!claims.claimGalleryForDownload(gid)) continue;
             EhGalleriesEntity gallery = galleriesService.getById(gid);
             if (gallery == null) continue;
             String workflowId = "dedupe-review-" + gid + "-" + UUID.randomUUID();
             try {
-                SingleGalleryDownloadWorkflow workflow = workflowClient.newWorkflowStub(
-                        SingleGalleryDownloadWorkflow.class,
-                        WorkflowOptions.newBuilder()
-                                .setTaskQueue(Constants.TASK_QUEUE)
-                                .setWorkflowId(workflowId)
-                                .build());
-                WorkflowExecution execution = WorkflowClient.start(
-                        workflow::processSingleGallery, gallery, false, settings);
+                WorkflowExecution execution = launcher.start(workflowId, gallery, false, settings);
                 started.add(Map.of(
                         "gid", String.valueOf(gid),
                         "workflowId", execution.getWorkflowId(),
                         "runId", execution.getRunId()));
             } catch (RuntimeException exception) {
-                databaseActivity.updateGalleryStatus(gid, DownloadStatus.PENDING.getValue());
+                persistence.updateGalleryStatus(gid, DownloadStatus.PENDING.getValue());
                 throw exception;
             }
         }
         return started;
-    }
-
-    /**
-     * 为本次补偿下载构建工作流参数快照。
-     */
-    private WorkflowSettings buildSettings() {
-        return WorkflowSettings.builder()
-                .maxConcurrency(workflowConfig.getMaxConcurrency())
-                .komgaImportMaxRetries(workflowConfig.getKomgaImportMaxRetries())
-                .komgaImportPollIntervalSeconds(workflowConfig.getKomgaImportPollIntervalSeconds())
-                .downloadPollIntervalMinutes(workflowConfig.getDownloadPollIntervalMinutes())
-                .downloadCooldownSeconds(workflowConfig.getDownloadCooldownSeconds())
-                .downloadMode(workflowConfig.getDownloadMode())
-                .build();
     }
 
     /**

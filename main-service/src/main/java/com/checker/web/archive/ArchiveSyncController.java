@@ -3,16 +3,13 @@ package com.checker.web.archive;
 import com.checker.model.dataobject.archive.ArchiveSyncReviewEntity;
 import com.checker.service.archive.ArchiveSyncService;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import com.checker.shared.Constants;
 import com.checker.shared.Result;
 import com.checker.config.workflow.EhWorkflowConfig;
-import com.checker.model.dto.workflow.WorkflowSettings;
+import com.checker.service.activity.workflow.WorkflowSettingsFactory;
 import com.checker.entity.EhGalleriesEntity;
 import com.checker.service.catalog.EhGalleriesService;
-import com.checker.service.workflow.SingleGalleryDownloadWorkflow;
 import io.temporal.api.common.v1.WorkflowExecution;
-import io.temporal.client.WorkflowClient;
-import io.temporal.client.WorkflowOptions;
+import com.checker.service.workflow.GalleryWorkflowLauncher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,7 +33,7 @@ import java.util.UUID;
 public class ArchiveSyncController {
     private final ArchiveSyncService syncService;
     private final EhGalleriesService galleriesService;
-    private final WorkflowClient workflowClient;
+    private final GalleryWorkflowLauncher launcher;
     private final EhWorkflowConfig workflowConfig;
 
     /**
@@ -44,16 +41,16 @@ public class ArchiveSyncController {
      *
      * @param syncService     归档同步服务
      * @param galleriesService 画廊查询服务
-     * @param workflowClient   Temporal 工作流客户端
+     * @param launcher   单画廊工作流派发服务
      * @param workflowConfig   工作流配置
      */
     public ArchiveSyncController(ArchiveSyncService syncService,
                                  EhGalleriesService galleriesService,
-                                 WorkflowClient workflowClient,
+                                 GalleryWorkflowLauncher launcher,
                                  EhWorkflowConfig workflowConfig) {
         this.syncService = syncService;
         this.galleriesService = galleriesService;
-        this.workflowClient = workflowClient;
+        this.launcher = launcher;
         this.workflowConfig = workflowConfig;
     }
 
@@ -148,12 +145,7 @@ public class ArchiveSyncController {
                 return Result.error(404, "画廊记录不存在");
             }
             String workflowId = "archive-sync-redownload-" + gid + "-" + UUID.randomUUID();
-            SingleGalleryDownloadWorkflow workflow = workflowClient.newWorkflowStub(
-                    SingleGalleryDownloadWorkflow.class,
-                    WorkflowOptions.newBuilder().setTaskQueue(Constants.TASK_QUEUE)
-                            .setWorkflowId(workflowId).build());
-            WorkflowExecution execution = WorkflowClient.start(
-                    workflow::processSingleGallery, gallery, false, buildSettings());
+            WorkflowExecution execution = launcher.start(workflowId, gallery, false, WorkflowSettingsFactory.snapshot(workflowConfig));
             syncService.markRedownloadStarted(gid, execution.getWorkflowId());
             return Result.success(Map.of("gid", String.valueOf(gid),
                     "workflowId", execution.getWorkflowId(), "runId", execution.getRunId()));
@@ -163,20 +155,6 @@ public class ArchiveSyncController {
             if (claimed) syncService.markRedownloadFailed(gid, failure);
             return Result.error("启动重新下载失败: " + failure.getMessage());
         }
-    }
-
-    /**
-     * 复制当前工作流设置，作为本次重新下载的运行参数。
-     */
-    private WorkflowSettings buildSettings() {
-        return WorkflowSettings.builder()
-                .maxConcurrency(workflowConfig.getMaxConcurrency())
-                .komgaImportMaxRetries(workflowConfig.getKomgaImportMaxRetries())
-                .komgaImportPollIntervalSeconds(workflowConfig.getKomgaImportPollIntervalSeconds())
-                .downloadPollIntervalMinutes(workflowConfig.getDownloadPollIntervalMinutes())
-                .downloadCooldownSeconds(workflowConfig.getDownloadCooldownSeconds())
-                .downloadMode(workflowConfig.getDownloadMode())
-                .build();
     }
 
     /**

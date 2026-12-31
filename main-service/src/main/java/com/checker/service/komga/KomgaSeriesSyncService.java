@@ -7,8 +7,9 @@ import com.checker.manager.collection.GallerySeriesPlacementService;
 import com.checker.manager.workflow.DownloadPermitService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import com.checker.archive.ComicInfo;
 import com.checker.archive.ComicInfoInjector;
+import com.checker.service.archive.ComicInfoFactory;
+import com.checker.service.archive.ArchiveValidationService;
 import com.checker.shared.DownloadStatus;
 import com.checker.config.EhNetworkConfig;
 import com.checker.entity.EhGalleriesEntity;
@@ -28,7 +29,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -256,8 +256,8 @@ public class KomgaSeriesSyncService {
                 Files.copy(input, local, StandardCopyOption.REPLACE_EXISTING);
                 return null;
             });
-            validateArchive(local);
-            ComicInfoInjector.inject(local, buildComicInfo(gallery, placement));
+            ArchiveValidationService.verifySeries(local);
+            ComicInfoInjector.inject(local, ComicInfoFactory.forSeriesSync(gallery, placement));
             guard.verify();
             uploadService.upload(local, placement.relativeDirectory(), targetFilename, bytes -> { });
             guard.verify();
@@ -324,52 +324,6 @@ public class KomgaSeriesSyncService {
         if (gallery.getSeriesSyncSignature() == null) update.isNull("series_sync_signature");
         else update.eq("series_sync_signature", gallery.getSeriesSyncSignature());
         return update;
-    }
-
-    /** 检查归档是否可读且包含需要的内容，避免发布不完整的目标文件。 */
-    private static void validateArchive(Path archive) throws IOException {
-        try (org.apache.commons.compress.archivers.zip.ZipFile zip =
-                     new org.apache.commons.compress.archivers.zip.ZipFile(archive.toFile())) {
-            boolean image = false;
-            var entries = zip.getEntries();
-            while (entries.hasMoreElements()) {
-                var entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-                String name = entry.getName().toLowerCase(Locale.ROOT);
-                image |= name.matches(".*\\.(jpg|jpeg|png|gif|webp|bmp|avif|jxl)");
-                try (var input = zip.getInputStream(entry)) {
-                    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-                    byte[] buffer = new byte[64 * 1024];
-                    long size = 0;
-                    int n;
-                    while ((n = input.read(buffer)) != -1) {
-                        crc.update(buffer, 0, n);
-                        size += n;
-                    }
-                    if (size != entry.getSize() || crc.getValue() != entry.getCrc()) {
-                        throw new IOException("归档条目校验失败: " + entry.getName());
-                    }
-                }
-            }
-            if (!image) throw new IOException("归档内没有图片，拒绝同步");
-        }
-    }
-
-    private ComicInfo buildComicInfo(EhGalleriesEntity gallery,
-                                     GallerySeriesPlacementService.SeriesPlacement placement) {
-        List<String> writers = new ArrayList<>();
-        List<String> tags = new ArrayList<>();
-        if (gallery.getTags() != null) {
-            for (String tag : gallery.getTags()) {
-                if (tag != null && (tag.startsWith("artist:") || tag.startsWith("group:"))) {
-                    writers.add(tag.substring(tag.indexOf(':') + 1));
-                } else if (tag != null) {
-                    tags.add(tag);
-                }
-            }
-        }
-        return ComicInfo.builder().title(gallery.getTitle()).series(placement.seriesName())
-                .number(placement.number()).summary(gallery.getSummary()).writers(writers).tags(tags).build();
     }
 
     private Path createTempArchive(Long gid) throws IOException {

@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ArchiveSyncServiceTest {
     @Test
     void prefersStableGidBeforeTitleMatching() {
-        ArchiveSyncService.MatchResult result = ArchiveSyncService.findCandidates(
+        ArchiveFilenameMatcher.MatchResult result = ArchiveFilenameMatcher.findCandidates(
                 gallery(647361L, "Completely New Database Title", null),
                 List.of("[647361] historical title.zip", "Completely New Database Title.cbz"));
 
@@ -23,7 +23,7 @@ class ArchiveSyncServiceTest {
 
     @Test
     void fallsBackToOriginalGalleryTitle() {
-        ArchiveSyncService.MatchResult result = ArchiveSyncService.findCandidates(
+        ArchiveFilenameMatcher.MatchResult result = ArchiveFilenameMatcher.findCandidates(
                 gallery(100L, "中文译名", "Walpurgis no Inmu Aido Iris"),
                 List.of("[chaccu] Walpurgis no Inmu Aido Iris [Chinese].zip"));
 
@@ -33,7 +33,7 @@ class ArchiveSyncServiceTest {
 
     @Test
     void returnsSeveralCloseFuzzyCandidatesForManualReview() {
-        ArchiveSyncService.MatchResult result = ArchiveSyncService.findCandidates(
+        ArchiveFilenameMatcher.MatchResult result = ArchiveFilenameMatcher.findCandidates(
                 gallery(200L, "Kotohana Seishinkan Shokushu", null),
                 List.of("Kotohana 2 Seishinkan Shokushuu.cbz", "Kotohana 3 Seishinkan Shokushu.zip"));
 
@@ -43,7 +43,7 @@ class ArchiveSyncServiceTest {
 
     @Test
     void usesDistinctiveTitleFragmentWhenOldFilenameContainsOnlyPartOfTitle() {
-        ArchiveSyncService.MatchResult result = ArchiveSyncService.findCandidates(
+        ArchiveFilenameMatcher.MatchResult result = ArchiveFilenameMatcher.findCandidates(
                 gallery(201L, "[circle] The Very Long Walpurgis Chronicle Special Edition", null),
                 List.of("old release - Walpurgis - chinese.cbz", "totally unrelated.cbz"));
 
@@ -53,7 +53,7 @@ class ArchiveSyncServiceTest {
 
     @Test
     void reportsMissingWhenNoStrategyMatches() {
-        ArchiveSyncService.MatchResult result = ArchiveSyncService.findCandidates(
+        ArchiveFilenameMatcher.MatchResult result = ArchiveFilenameMatcher.findCandidates(
                 gallery(300L, "Unique Gallery Name", null), List.of("unrelated archive.cbz"));
 
         assertEquals("MISSING", result.type());
@@ -65,7 +65,7 @@ class ArchiveSyncServiceTest {
         GalleryPageFingerprint source = fingerprint("0000000000000000", "aaaaaaaaaaaaaaaa");
         GalleryPageFingerprint candidate = fingerprint("ffffffffffffffff", "aaaaaaaaaaaaaaaa");
 
-        assertEquals(100, ArchiveSyncService.coverSimilarity(source, candidate));
+        assertEquals(100, ArchiveCoverMatchService.coverSimilarity(source, candidate));
     }
 
     @Test
@@ -73,7 +73,7 @@ class ArchiveSyncServiceTest {
         EhGalleriesEntity gallery = gallery(197775L, "Dark Make up", null);
         gallery.setFilename("[197775] Dark Make up [Chinese].zip");
 
-        Set<Long> archived = ArchiveSyncService.findArchivedGroups(List.of(gallery),
+        Set<Long> archived = ArchiveFilenameMatcher.findArchivedGroups(List.of(gallery),
                 List.of("[197775] Dark Make up [Chinese].cbz"));
 
         assertEquals(Set.of(197775L), archived);
@@ -87,7 +87,7 @@ class ArchiveSyncServiceTest {
         candidate.setDuplicateOfGid(4166897L);
         candidate.setFilename("[4166800] Historical name.zip");
 
-        Set<Long> archived = ArchiveSyncService.findArchivedGroups(List.of(preferred, candidate),
+        Set<Long> archived = ArchiveFilenameMatcher.findArchivedGroups(List.of(preferred, candidate),
                 List.of("[4166800] Historical name.cbz"));
 
         assertEquals(Set.of(4166897L), archived);

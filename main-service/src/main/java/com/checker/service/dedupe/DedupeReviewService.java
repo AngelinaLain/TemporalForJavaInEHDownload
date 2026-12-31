@@ -1,5 +1,7 @@
 package com.checker.service.dedupe;
 
+import static com.checker.service.dedupe.DedupeDecision.hasStatus;
+import static com.checker.service.dedupe.DedupeDecision.isHealthyOrActive;
 import com.checker.dedupe.GalleryDeduplication;
 import com.checker.dedupe.GalleryVisualMatching;
 import com.checker.dedupe.DedupeSettings;
@@ -199,7 +201,7 @@ public class DedupeReviewService {
     @Transactional
     public DedupeReviewEntity refreshVisualEvidence(Long reviewId) {
         DedupeReviewEntity review = require(reviewId);
-        lockCandidateKey(review.getCandidateKey());
+        DedupeDecision.lockCandidateKey(galleriesMapper, review.getCandidateKey());
         review = reviewMapper.selectByIdForUpdate(reviewId);
         if (review == null) throw new IllegalArgumentException("审核记录不存在");
         refreshVisualEvidence(review, settingsSnapshot());
@@ -371,7 +373,7 @@ public class DedupeReviewService {
         DedupeReviewEntity snapshot = reviewMapper.selectById(reviewId);
         if (snapshot == null) throw new IllegalArgumentException("审核记录不存在");
         // 与下载认领保持相同锁顺序：先候选桶、后审核记录，避免交叉等待。
-        lockCandidateKey(snapshot.getCandidateKey());
+        DedupeDecision.lockCandidateKey(galleriesMapper, snapshot.getCandidateKey());
         DedupeReviewEntity review = reviewMapper.selectByIdForUpdate(reviewId);
         if (review == null) throw new IllegalArgumentException("审核记录不存在");
         if (MATCH.equals(decision)
@@ -412,23 +414,7 @@ public class DedupeReviewService {
             EhGalleriesEntity preferred = choosePreferred(group, reviews);
             boolean affectedGroup = group.stream().anyMatch(item -> affected.contains(item.getGid()));
             for (EhGalleriesEntity member : group) {
-                boolean isPreferred = preferred.getGid().equals(member.getGid());
-                GalleryDeduplication.MatchResult match = isPreferred
-                        ? new GalleryDeduplication.MatchResult(100, "人工审核后的候选组首选版本")
-                        : GalleryDeduplication.match(preferred, member, settings);
-                UpdateWrapper<EhGalleriesEntity> update = new UpdateWrapper<>();
-                update.eq("gid", member.getGid())
-                        .set("duplicate_of_gid", isPreferred ? null : preferred.getGid())
-                        .set("dedupe_match_score", match.score())
-                        .set("dedupe_match_reason", match.reason())
-                        .set("dedupe_algorithm_version", GalleryDeduplication.ALGORITHM_VERSION);
-                if (isPreferred && (hasStatus(member, DownloadStatus.REVIEW_REQUIRED)
-                        || hasStatus(member, DownloadStatus.IGNORED))) {
-                    update.set("download_status", DownloadStatus.PENDING.getValue());
-                } else if (!isPreferred && !isHealthyOrActive(member)) {
-                    update.set("download_status", DownloadStatus.IGNORED.getValue());
-                }
-                galleriesMapper.update(null, update);
+                galleriesMapper.update(null, DedupeDecision.afterReview(member, preferred, settings));
             }
             if (affectedGroup && !isHealthyOrActive(preferred)
                     && (hasStatus(preferred, DownloadStatus.REVIEW_REQUIRED)
@@ -489,29 +475,10 @@ public class DedupeReviewService {
         return galleriesMapper.selectList(query);
     }
 
-    /** 锁定同一候选组的数据库锁桶，串行处理同时发生的选优和审核。 */
-    private void lockCandidateKey(String candidateKey) {
-        galleriesMapper.ensureDedupeLock(candidateKey);
-        galleriesMapper.lockDedupeCandidate(candidateKey);
-    }
-
     private void setStatus(Long gid, DownloadStatus status) {
         UpdateWrapper<EhGalleriesEntity> update = new UpdateWrapper<>();
         update.eq("gid", gid).set("download_status", status.getValue());
         galleriesMapper.update(null, update);
-    }
-
-    private boolean isHealthyOrActive(EhGalleriesEntity gallery) {
-        return hasStatus(gallery, DownloadStatus.IMPORTED)
-                || hasStatus(gallery, DownloadStatus.DOWNLOADED)
-                || hasStatus(gallery, DownloadStatus.WAITING_KOMGA)
-                || hasStatus(gallery, DownloadStatus.KOMGA_IMPORT_FAILED)
-                || hasStatus(gallery, DownloadStatus.DOWNLOADING);
-    }
-
-    private static boolean hasStatus(EhGalleriesEntity gallery, DownloadStatus status) {
-        return gallery != null && (status.getValue().equals(gallery.getDownloadStatus())
-                || status.name().equals(gallery.getDownloadStatus()));
     }
 
     private Date decisionTime(DedupeReviewEntity review) {

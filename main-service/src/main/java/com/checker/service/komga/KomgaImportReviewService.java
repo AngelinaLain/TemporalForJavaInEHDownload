@@ -9,12 +9,10 @@ import com.checker.config.workflow.EhWorkflowConfig;
 import com.checker.dao.catalog.EhGalleriesMapper;
 import com.checker.entity.EhGalleriesEntity;
 import com.checker.model.dto.workflow.WorkflowSettings;
+import com.checker.service.activity.workflow.WorkflowSettingsFactory;
 import com.checker.model.vo.komga.KomgaImportReviewItem;
-import com.checker.service.workflow.SingleGalleryDownloadWorkflow;
-import com.checker.shared.Constants;
 import io.temporal.api.common.v1.WorkflowExecution;
-import io.temporal.client.WorkflowClient;
-import io.temporal.client.WorkflowOptions;
+import com.checker.service.workflow.GalleryWorkflowLauncher;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -31,21 +29,21 @@ import java.util.UUID;
 public class KomgaImportReviewService {
 
     private final EhGalleriesMapper galleriesMapper;
-    private final WorkflowClient workflowClient;
+    private final GalleryWorkflowLauncher launcher;
     private final EhWorkflowConfig workflowConfig;
 
     /**
      * 注入画廊映射器、工作流客户端与导入工作流配置。
      *
      * @param galleriesMapper 画廊映射器
-     * @param workflowClient  Temporal 工作流客户端
+     * @param launcher  单画廊工作流派发服务
      * @param workflowConfig  导入工作流配置
      */
     public KomgaImportReviewService(EhGalleriesMapper galleriesMapper,
-                                    WorkflowClient workflowClient,
+                                    GalleryWorkflowLauncher launcher,
                                     EhWorkflowConfig workflowConfig) {
         this.galleriesMapper = galleriesMapper;
-        this.workflowClient = workflowClient;
+        this.launcher = launcher;
         this.workflowConfig = workflowConfig;
     }
 
@@ -116,15 +114,8 @@ public class KomgaImportReviewService {
 
         String workflowId = "komga-review-" + gid + "-" + UUID.randomUUID();
         try {
-            WorkflowSettings settings = buildSettings();
-            SingleGalleryDownloadWorkflow workflow = workflowClient.newWorkflowStub(
-                    SingleGalleryDownloadWorkflow.class,
-                    WorkflowOptions.newBuilder()
-                            .setTaskQueue(Constants.TASK_QUEUE)
-                            .setWorkflowId(workflowId)
-                            .build());
-            WorkflowExecution execution = WorkflowClient.start(
-                    workflow::processSingleGallery, gallery, true, settings);
+            WorkflowSettings settings = WorkflowSettingsFactory.snapshot(workflowConfig);
+            WorkflowExecution execution = launcher.start(workflowId, gallery, true, settings);
             return RetryOutcome.started(Map.of(
                     "gid", String.valueOf(gid),
                     "workflowId", execution.getWorkflowId(),
@@ -162,20 +153,6 @@ public class KomgaImportReviewService {
                 .lastConfirmationAt(gallery.getKomgaLastConfirmationAt())
                 .confirmationReason(gallery.getKomgaConfirmationReason())
                 .candidateBookIds(gallery.getKomgaCandidateBookIds())
-                .build();
-    }
-
-    /**
-     * 生成本次入库补偿使用的轮询与重试参数。
-     */
-    private WorkflowSettings buildSettings() {
-        return WorkflowSettings.builder()
-                .maxConcurrency(workflowConfig.getMaxConcurrency())
-                .komgaImportMaxRetries(workflowConfig.getKomgaImportMaxRetries())
-                .komgaImportPollIntervalSeconds(workflowConfig.getKomgaImportPollIntervalSeconds())
-                .downloadPollIntervalMinutes(workflowConfig.getDownloadPollIntervalMinutes())
-                .downloadCooldownSeconds(workflowConfig.getDownloadCooldownSeconds())
-                .downloadMode(workflowConfig.getDownloadMode())
                 .build();
     }
 

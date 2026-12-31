@@ -242,39 +242,19 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import PageHeading from '../../../shared/components/PageHeading.vue'
 import * as api from '../api'
 import NovelFilters from '../components/NovelFilters.vue'
 import TagInput from '../components/TagInput.vue'
 import NovelTags from '../components/NovelTags.vue'
 import NovelCover from '../components/NovelCover.vue'
-import { available, dateOnly, options, plain, scanPages, statusText } from '../novels'
+import { available, dateOnly, options, plain, statusText } from '../novels'
 
-const saved = ref([])
-const storeKey = 'pixiv-saved-searches-v1'
-try {
-  const list = JSON.parse(localStorage.getItem(storeKey) || '[]')
-  if (Array.isArray(list))
-    saved.value = list.filter((s) => s?.options && Array.isArray(s.options.excludeTags) && Array.isArray(s.tags))
-} catch {
-  /* Local storage may be disabled. */
-}
-function persist(list) {
-  try {
-    localStorage.setItem(storeKey, JSON.stringify(list))
-    saved.value = list
-    return true
-  } catch {
-    ElMessage.warning('浏览器未允许写入本机存储')
-  }
-}
-function remember() {
-  const q = active.value.q
-  const other = saved.value.filter((s) => JSON.stringify(s) !== JSON.stringify(q))
-  if (other.length >= 20) return ElMessage.warning('最多保存 20 组常用检索，请先移除一组')
-  if (persist([q, ...other])) ElMessage.success('检索条件已保存到本机')
-}
+import { description, fetchNovelPage, scopes, subscriptionDraft } from '../novelSearch'
+import { useNovelImports } from '../composables/useNovelImports'
+import { useSavedSearches } from '../composables/useSavedSearches'
+
 function restore(q) {
   mode.value = 'search'
   draft.value = JSON.parse(JSON.stringify(q))
@@ -287,12 +267,6 @@ const prompts = {
   author: '输入作者名，再从候选中选择',
   novel: '输入小说 ID 或 Pixiv 小说链接',
   series: '输入系列 ID 或 Pixiv 系列链接'
-}
-const scopes = {
-  keyword: 'Pixiv 综合关键词',
-  partial_match_for_tags: '标签部分匹配',
-  exact_match_for_tags: '标签完全匹配',
-  text: '正文'
 }
 const empty = () => ({
   keyword: '',
@@ -309,41 +283,10 @@ const draft = ref(empty()),
 const results = ref(null)
 const ready = ref(false),
   initial = ref(true),
-  busy = ref(false),
-  importing = ref(false)
+  busy = ref(false)
 const rows = ref([]),
   authors = ref([]),
-  selected = ref([]),
-  statuses = ref({}),
-  merged = ref(new Set())
-const hideImported = ref(false)
-const importedCount = computed(() => rows.value.filter((r) => statuses.value[r.novel_id] === 'IMPORTED').length)
-const visibleRows = computed(() =>
-  hideImported.value ? rows.value.filter((r) => statuses.value[r.novel_id] !== 'IMPORTED') : rows.value
-)
-async function refreshStatus() {
-  busy.value = true
-  try {
-    const latest = {},
-      series = new Set()
-    for (let i = 0; i < rows.value.length; i += 200) {
-      const batch = rows.value.slice(i, i + 200)
-      const state = (
-        await api.importStatus(
-          batch.map((r) => r.novel_id),
-          [...new Set(batch.map((r) => r.series_id).filter(Boolean))]
-        )
-      ).data
-      Object.assign(latest, state.novels)
-      for (const id of state.mergedSeriesIds || []) series.add(Number(id))
-    }
-    statuses.value = latest
-    merged.value = series
-    selected.value = selected.value.filter((id) => available(latest[id]))
-  } finally {
-    busy.value = false
-  }
-}
+  selected = ref([])
 const active = ref(null),
   heading = ref(''),
   report = ref(''),
@@ -354,6 +297,13 @@ const active = ref(null),
 const collections = ref([]),
   collectionId = ref(null),
   popular = ref([])
+const { saved, persist, remember } = useSavedSearches(active)
+const { importing, statuses, merged, refreshStatus, start, batch } = useNovelImports({ rows, selected, collectionId, busy })
+const hideImported = ref(false)
+const importedCount = computed(() => rows.value.filter((r) => statuses.value[r.novel_id] === 'IMPORTED').length)
+const visibleRows = computed(() =>
+  hideImported.value ? rows.value.filter((r) => statuses.value[r.novel_id] !== 'IMPORTED') : rows.value
+)
 const advanced = computed(
   () => JSON.stringify(draft.value.options) !== JSON.stringify(options()) || draft.value.authorName
 )
@@ -412,65 +362,12 @@ function submit() {
   if (!Number.isSafeInteger(id) || id <= 0) return ElMessage.warning('请检查 ID 或链接类型')
   return load({ mode: mode.value, id }, null)
 }
-function description(q) {
-  return [
-    q.authorId && '作者 #' + q.authorId,
-    q.keyword && (q.authorId ? '标题与简介' : scopes[q.searchTarget]) + '「' + q.keyword + '」',
-    q.tags.join(q.options.anyTag ? ' 或 ' : ' 且 '),
-    q.authorName && '作者名含 ' + q.authorName,
-    q.options.excludeTags?.length ? '排除 ' + q.options.excludeTags.join('、') : '',
-    { series: '系列章节', single: '单篇' }[q.options.kind],
-    q.options.minLength != null || q.options.maxLength != null
-      ? (q.options.minLength ?? 0) + ' 至 ' + (q.options.maxLength ?? '不限') + ' 字'
-      : '',
-    q.options.minBookmarks != null ? '收藏 ≥ ' + q.options.minBookmarks : ''
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
 async function load(request, offset, direction = 'new') {
   if (busy.value || importing.value) return
   busy.value = true
   try {
-    let items = [],
-      candidates = [],
-      more = false,
-      next = null,
-      title = '',
-      info = ''
-    const append = request.mode === 'series' && offset != null
-    if (request.mode === 'series') {
-      const result = (await api.lookupSeries(request.id, offset)).data
-      request.title = result.series_title || result.seriesTitle || '系列 #' + request.id
-      title = request.title
-      items = (result.chapters || []).map((c) => ({ ...c, series_id: request.id }))
-      next = result.next_last_order ?? result.nextLastOrder
-      more = Boolean(result.has_next ?? result.hasNext) && next != null && next !== offset
-      const total = result.total_novels || result.totalNovels
-      info =
-        '已加载 ' + ((append ? rows.value.length : 0) + items.length) + ' 章' + (total ? ' / 共 ' + total + ' 章' : '')
-    } else if (request.mode === 'novel') {
-      const novel = (await api.lookupNovel(request.id)).data
-      if (novel) items = [novel]
-      title = '单篇 #' + request.id
-    } else {
-      const result = await scanPages(api.searchNovels, request.q, offset)
-      items = result.rows
-      candidates = result.authors
-      more = result.hasNext
-      next = result.offset
-      title = request.mode === 'author' ? '作者候选 · ' + request.q.authorName : description(request.q)
-      info = '检查 ' + result.pages + ' 页 · ' + result.scanned + ' 篇中匹配 ' + items.length + ' 篇'
-    }
-    const seriesIds = [...new Set(items.map((r) => r.series_id).filter(Boolean))]
-    const state = items.length
-      ? (
-          await api.importStatus(
-            items.map((r) => r.novel_id),
-            seriesIds
-          )
-        ).data
-      : {}
+    const { items, candidates, more, next, title, info, append, state } =
+      await fetchNovelPage(api, request, offset, rows.value.length)
     statuses.value = { ...(append ? statuses.value : {}), ...state.novels }
     merged.value = new Set([...(append ? merged.value : []), ...(state.mergedSeriesIds || [])].map(Number))
     if (direction === 'new') history.value = []
@@ -532,50 +429,9 @@ async function supplement(row) {
   }
 }
 function subscribe() {
-  const r = active.value
-  const sub =
-    r.mode === 'series'
-      ? { name: r.title.slice(0, 120), scope: 'SERIES', seriesId: r.id, seriesTitle: r.title }
-      : { ...r.q, name: heading.value.slice(0, 120), scope: 'SEARCH', selectedNovelIds: selected.value }
-  sessionStorage.setItem('pixiv-subscription-draft', JSON.stringify({ ...sub, collectionId: collectionId.value }))
+  const draft = subscriptionDraft(active.value, heading.value, selected.value, collectionId.value)
+  sessionStorage.setItem('pixiv-subscription-draft', JSON.stringify(draft))
   router.push({ path: '/pixiv-subscriptions', query: { create: '1' } })
-}
-async function start(row, format) {
-  const label = format === 'SPLIT' ? '整部按章节分册，全部成功后将移除旧合并版' : format ? '整部合并为一本' : '导入单篇'
-  try {
-    await ElMessageBox.confirm('“' + row.title + '” · ' + label + '？', '确认导入', { type: 'warning' })
-  } catch {
-    return
-  }
-  importing.value = true
-  try {
-    await api.importNovel(row.novel_id, format ? row.series_id : null, collectionId.value, format)
-    const ids = rows.value.filter((r) => (format ? r.series_id === row.series_id : r === row)).map((r) => r.novel_id)
-    ids.forEach((id) => (statuses.value[id] = 'SUBMITTED'))
-    selected.value = selected.value.filter((id) => !ids.includes(id))
-    ElMessage.success('已提交，请在导入任务查看进度')
-  } finally {
-    importing.value = false
-  }
-}
-async function batch() {
-  const ids = [...selected.value]
-  try {
-    await ElMessageBox.confirm('按单篇导入 ' + ids.length + ' 篇？', '批量导入')
-  } catch {
-    return
-  }
-  importing.value = true
-  try {
-    for (const id of ids) {
-      await api.importNovel(id, null, collectionId.value)
-      statuses.value[id] = 'SUBMITTED'
-      selected.value = selected.value.filter((n) => n !== id)
-    }
-    ElMessage.success('已提交全部选中作品')
-  } finally {
-    importing.value = false
-  }
 }
 onMounted(async () => {
   if (route.query.tag) draft.value.tags = [String(route.query.tag)]

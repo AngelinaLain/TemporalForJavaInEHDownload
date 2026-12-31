@@ -1,4 +1,4 @@
-"""Stateless Pixiv activities. Only Pixiv HTTP uses PIXIV_PROXY; Temporal uses direct gRPC."""
+"""Pixiv 活动入口。仅源站请求使用代理，Temporal 通过 gRPC 直连。"""
 
 from __future__ import annotations
 
@@ -8,19 +8,16 @@ import hashlib
 import json
 import logging
 import os
-import re
-import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from typing import Any
-from urllib.parse import parse_qs, quote, urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse
 
 import redis
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from pixivpy3 import AppPixivAPI
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.converter import default
@@ -29,9 +26,11 @@ from temporalio.worker import Worker
 from payload_codec import PixivPayloadCodec
 from proxy_settings import ProxySettings
 from traffic_control import TrafficController
+from chapter_stage import stage_chapter
+from novel_images import IMAGE_MARKER, illustration_layout, novel_image_url, resolve_images
+from pixiv_client import PixivClientManager, classify, field, integer
 
 TASK_QUEUE = "pixiv-crawl-queue"
-TOKEN_LIFETIME_SECONDS = 55 * 60
 WORKER_CAPACITY = 8
 controls: TrafficController | None = None
 
@@ -40,103 +39,14 @@ def request_slot():
     return controls.request() if controls else nullcontext()
 
 
-def field(value: Any, name: str, default: Any = None) -> Any:
-    if isinstance(value, dict):
-        return value.get(name, default)
-    return getattr(value, name, default)
-
-
-def integer(value: Any, default: int | None = None) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def next_query(url: str | None) -> dict[str, str]:
     if not url:
         return {}
     return {key: values[0] for key, values in parse_qs(urlparse(url).query).items() if values}
 
 
-def classify(error: Exception) -> ApplicationError:
-    """Never return source exception text: OAuth responses may contain credentials."""
-    description = str(error).lower()
-    body = str(field(error, "body", "")).lower()
-    status = field(field(error, "response"), "status_code", "")
-    text = f"{status} {description} {body}"
-    if re.search(r"\b429\b|rate.?limit", text):
-        return ApplicationError("Pixiv rate limit", type="RateLimitException", non_retryable=False)
-    if re.search(r"\b403\b|cloudflare|ip.?block", text):
-        return ApplicationError("Pixiv IP blocked", type="IpBlockedException", non_retryable=True)
-    if "invalid_grant" in text or "refresh_token" in text or re.search(r"\b401\b", text):
-        return ApplicationError("Pixiv token expired", type="TokenExpiredException", non_retryable=True)
-    return ApplicationError("Pixiv request failed", type="PixivScrapeException", non_retryable=False)
-
-
-class PixivClientManager:
-    """One API client per refresh-token hash, with a 55-minute access-token cache."""
-
-    def __init__(self, proxy: str | None = None, api_factory: Any = AppPixivAPI,
-                 proxy_user: str | None = None, proxy_password: str | None = None,
-                 settings: ProxySettings | None = None) -> None:
-        self.proxy = self._authenticated_proxy(proxy, proxy_user, proxy_password)
-        self.settings = settings
-        self.active_settings: tuple[str, str, str] | None = None
-        self.api_factory = api_factory
-        self.cache: dict[str, tuple[Any, float, str, str]] = {}
-        self.lock = threading.RLock()
-
-    @staticmethod
-    def _authenticated_proxy(proxy: str | None, user: str | None, password: str | None) -> str | None:
-        if proxy and user:
-            parsed = urlparse(proxy)
-            auth = f"{quote(user, safe='')}:{quote(password or '', safe='')}@"
-            return urlunparse(parsed._replace(netloc=auth + parsed.netloc.rsplit("@", 1)[-1]))
-        return proxy
-
-    def get(self, refresh_token: str) -> tuple[Any, str, str]:
-        if not refresh_token:
-            raise ApplicationError("Missing refresh token", type="TokenExpiredException", non_retryable=True)
-        with self.lock:
-            return self._get_locked(refresh_token)
-
-    def _get_locked(self, refresh_token: str) -> tuple[Any, str, str]:
-        if self.settings is not None:
-            current = self.settings.current()
-            if current != self.active_settings:
-                self.proxy = self._authenticated_proxy(*current)
-                self.cache.clear()
-                self.active_settings = current
-        key = hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
-        now = time.monotonic()
-        cached = self.cache.get(key)
-        if cached and cached[1] > now:
-            return cached[0], cached[2], cached[3]
-        kwargs = {"proxies": {"http": self.proxy, "https": self.proxy}} if self.proxy else {}
-        api = self.api_factory(timeout=(10, 45), **kwargs)
-        try:
-            with request_slot():
-                result = api.auth(refresh_token=refresh_token)
-            user = field(field(result, "response"), "user")
-            user_id = str(field(user, "id", field(api, "user_id", "")))
-            user_name = str(field(user, "name", ""))
-            if not field(api, "access_token"):
-                raise RuntimeError("OAuth response did not contain access token")
-        except ApplicationError:
-            raise
-        except Exception as error:
-            raise classify(error) from None
-        self.cache[key] = (api, now + TOKEN_LIFETIME_SECONDS, user_id, user_name)
-        return api, user_id, user_name
-
-    def invalidate(self, refresh_token: str) -> None:
-        with self.lock:
-            self.cache.pop(hashlib.sha256(refresh_token.encode("utf-8")).hexdigest(), None)
-
-
 clients = PixivClientManager(os.getenv("PIXIV_PROXY"), proxy_user=os.getenv("PIXIV_PROXY_USERNAME"),
-                             proxy_password=os.getenv("PIXIV_PROXY_PASSWORD"))
+                             proxy_password=os.getenv("PIXIV_PROXY_PASSWORD"), request_slot=request_slot)
 
 
 def call(api: Any, operation: str, *args: Any, refresh_token: str, **kwargs: Any) -> Any:
@@ -184,113 +94,13 @@ def metadata(novel: Any, content: str | None = None, order: int | None = None) -
     }
 
 
-IMAGE_MARKER = re.compile(r"\[(uploadedimage|pixivimage):(\d+)(?:-(\d+))?\]")
-
-
-def first_image_url(*candidates: Any) -> str | None:
-    return next((url for url in candidates if isinstance(url, str) and url.startswith("https://")), None)
-
-
-def uploaded_image_url(images: Any, image_id: str) -> str | None:
-    item = field(images, image_id)
-    if item is None or str(field(item, "novelImageId", image_id)) != image_id:
-        return None
-    urls = field(item, "urls")
-    return first_image_url(field(urls, "original"), field(urls, "1200x1200"),
-                           field(urls, "large"), field(urls, "480mw"), field(urls, "medium"),
-                           field(urls, "240mw"), field(item, "url"))
-
-
-def novel_image_url(novel: Any, image_id: str) -> str | None:
-    # App webview/v2 uses images. Older clients and the AJAX endpoint use different fields.
-    for name in ("images", "text_embedded_images", "textEmbeddedImages"):
-        url = uploaded_image_url(field(novel, name), image_id)
-        if url:
-            return url
-    return None
-
-
 def embedded_images(api: Any, token: str, novel_id: int, webview: Any, content: str) -> dict[str, str]:
-    """Resolve only markers used by this chapter; binary image data stays out of Temporal payloads."""
-    markers = list(dict.fromkeys(IMAGE_MARKER.findall(content)))
-    if len(markers) > 100:
-        raise ApplicationError("Too many embedded images", type="InvalidNovelMetadataException", non_retryable=True)
-    result: dict[str, str] = {}
-    ajax_uploaded = None
-    ajax_fetched = False
-    for kind, image_id, page in markers:
-        marker = f"[{kind}:{image_id}{'-' + page if page else ''}]"
-        if kind == "uploadedimage":
-            url = novel_image_url(webview, image_id)
-            if not url:
-                if not ajax_fetched:
-                    proxy = clients.proxy
-                    try:
-                        with request_slot():
-                            response = requests.get(f"https://www.pixiv.net/ajax/novel/{novel_id}",
-                                                    headers={"Referer": "https://www.pixiv.net/",
-                                                             "User-Agent": "Mozilla/5.0"},
-                                                    proxies={"https": proxy} if proxy else None, timeout=30)
-                            response.raise_for_status()
-                    except Exception as error:
-                        raise classify(error) from None
-                    ajax_uploaded = field(response.json(), "body")
-                    ajax_fetched = True
-                url = novel_image_url(ajax_uploaded, image_id)
-        else:
-            detail = call(api, "illust_detail", image_id, refresh_token=token)
-            illustration = field(detail, "illust", detail)
-            pages = field(illustration, "meta_pages", []) or []
-            index = int(page or "1") - 1
-            if index < 0 or (pages and index >= len(pages)):
-                raise ApplicationError("Invalid illustration page", type="InvalidNovelMetadataException", non_retryable=True)
-            if pages:
-                page_urls = field(pages[index], "image_urls")
-                url = first_image_url(field(page_urls, "original"), field(page_urls, "large"),
-                                      field(page_urls, "medium"))
-            else:
-                image_urls = field(illustration, "image_urls")
-                url = first_image_url(field(field(illustration, "meta_single_page"), "original_image_url"),
-                                      field(image_urls, "original"), field(image_urls, "large"),
-                                      field(image_urls, "medium"))
-        if not url:
-            logging.getLogger(__name__).warning("Pixiv novel %s has no URL for embedded image %s", novel_id, marker)
-            continue
-        result[marker] = url
-    return result
-
-
-# Match PixivEpubPackager's XML filter, chapter headings and page breaks. Offsets
-# count Unicode code points, not UTF-16 units, bytes, or visual lines.
-CHAPTER_HEADING = re.compile(r"\[chapter:([^\]\r\n]{1,200})\]")
-IGNORED_TEXT = re.compile(r"[\s\x00-\x1f\ud800-\udfff\ufffe\uffff]")
-
-
-def illustration_layout(text: str) -> dict[str, Any]:
-    # Preserve page boundaries so markers on opposite sides of a page break
-    # cannot be merged at the same text offset. XML prose cannot contain NUL.
-    normalized = CHAPTER_HEADING.sub(r"\1", text.replace("\x00", ""))
-    digest = hashlib.sha256()
-    anchors = []
-    pos = offset = 0
-    def clean(chunk: str) -> str:
-        return "\x00".join(IGNORED_TEXT.sub("", part) for part in chunk.split("[newpage]"))
-
-    for match in IMAGE_MARKER.finditer(normalized):
-        if len(anchors) >= 500:
-            raise ApplicationError("Too many markers", type="InvalidNovelMetadataException", non_retryable=True)
-        part = clean(normalized[pos:match.start()])
-        digest.update(part.encode())
-        offset += len(part)
-        anchors.append({"marker": match.group(), "offset": offset, "url": ""})
-        pos = match.end()
-    digest.update(clean(normalized[pos:]).encode())
-    return {"digest": digest.hexdigest(), "anchors": anchors}
+    return resolve_images(api, token, novel_id, webview, content,
+                          clients=clients, request_slot=request_slot, call=call, logger=logging.getLogger(__name__))
 
 
 def pace_comparison(token: str) -> None:
-    # Deep checks share the live traffic controller with all crawls. This extra
-    # account gate applies across worker processes and never stores the token.
+    # 除全局限流外，深度核对还按账号跨进程限速，键中不保存原始令牌。
     key = "pixiv:deep:pace:" + hashlib.sha256(token.encode()).hexdigest()
     while not stage_redis.set(key, "1", nx=True, ex=10):
         time.sleep(max(0.1, min(10, stage_redis.pttl(key) / 1000)))
@@ -305,8 +115,7 @@ def compare_pixiv_illustrations(request: dict[str, Any]) -> dict[str, Any]:
     details = bool(request.get("details"))
     if stage_redis is None or stage_cipher is None:
         raise ApplicationError("Comparison cache unavailable", type="ChapterStoreException")
-    # Keep a short-lived encrypted checkpoint for restarting a long merged book.
-    # Independent submissions always fetch a fresh source.
+    # 同一批次的合并本可从加密检查点继续，独立提交始终重新读取源站。
     key = f"pixiv:layout:v1:{batch}:{novel_id}:{int(repair)}:{int(details)}".encode()
     cached = stage_redis.get(key)
     if cached:
@@ -323,8 +132,7 @@ def compare_pixiv_illustrations(request: dict[str, Any]) -> dict[str, Any]:
         for anchor in layout["anchors"]:
             anchor["url"] = urls.get(anchor["marker"], "")
     elif repair:
-        # Only WebView-provided URLs here. Resolve missing illustration details
-        # lazily if repair actually needs them.
+        # 此处只使用网页视图已有的地址，修复时再按需查询缺失详情。
         for anchor in layout["anchors"]:
             match = IMAGE_MARKER.fullmatch(anchor["marker"])
             if match[1] == "uploadedimage":
@@ -339,7 +147,7 @@ def compare_pixiv_illustrations(request: dict[str, Any]) -> dict[str, Any]:
 
 @activity.defn(name="resolve_pixiv_illustrations")
 def resolve_pixiv_illustrations(request: dict[str, Any]) -> list[dict[str, str]]:
-    """Return only ordered source references, including repeated markers."""
+    """按原顺序返回引用，保留重复的插图标记。"""
     novel_id = int(request["novel_id"])
     token = request["refresh_token"]
     api, _, _ = clients.get(token)
@@ -393,7 +201,7 @@ def search_pixiv_novels(request: dict[str, Any]) -> dict[str, Any]:
     if author_id:
         result = call(api, "user_novels", author_id, refresh_token=token, offset=offset)
     else:
-        # An OR query must never seed from just the first tag.
+        # 多标签任一匹配时不能只用第一个标签检索。
         term = keyword or (" OR ".join(tags) if any_tag else tags[0])
         result = call(api, "search_novel", term, refresh_token=token,
                       search_target=target if keyword else "exact_match_for_tags",
@@ -410,7 +218,7 @@ def search_pixiv_novels(request: dict[str, Any]) -> dict[str, Any]:
             continue
         if author_name and author_name not in item["author_name"].casefold():
             continue
-        # Legacy authors' subscriptions search the title and caption. No body downloads here.
+        # 旧版作者订阅只检索标题与简介，不下载正文。
         if author_id and keyword and keyword.casefold() not in (
                 item["title"] + " " + item["caption"]).casefold():
             continue
@@ -439,7 +247,7 @@ def fetch_pixiv_series(request: dict[str, Any]) -> dict[str, Any]:
     novels = field(result, "novels", []) or []
     chapters = []
     for index, novel in enumerate(novels):
-        # Import cursors need only the ID and position; discovery still gets full metadata.
+        # 导入游标只需编号和位置，发现阶段仍返回完整元数据。
         order = integer(field(novel, "series_order"), integer(field(novel, "content_order")))
         if order is None:
             order = (integer(cursor, 0) or 0) + index + 1
@@ -464,7 +272,7 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     api, _, _ = clients.get(token)
     novel_id = int(request["novel_id"])
     detail_response = call(api, "novel_detail", novel_id, refresh_token=token)
-    # pixivpy3 3.x returns {"novel": ...}; newer releases may return the model itself.
+    # 兼容不同版本返回的嵌套对象和小说模型。
     detail = field(detail_response, "novel", detail_response)
     if integer(field(detail, "id")) != novel_id or not field(detail, "title"):
         raise ApplicationError("Pixiv novel detail is incomplete", type="InvalidNovelMetadataException",
@@ -481,47 +289,18 @@ def fetch_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-# Per-run staging is shared by Python and Java, never by two successive imports of a series.
-# AES-GCM authenticates the key as well as the JSON. Expiry bounds failed/cancelled runs.
-STAGE_TTL = 7 * 24 * 3600
 stage_redis: redis.Redis | None = None
 stage_cipher: AESGCM | None = None
 
 
 @activity.defn(name="stage_pixiv_chapter")
 def stage_pixiv_chapter(request: dict[str, Any]) -> int:
-    if stage_redis is None or stage_cipher is None:
-        raise ApplicationError("Chapter store unavailable", type="ChapterStoreException")
-    run = str(uuid.UUID(request["parent_run_id"]))
-    novel_id = int(request["novel_id"])
-    key = f"pixiv:stage:v1:{run}:{novel_id}".encode()
-    try:
-        existing = stage_redis.get(key)
-        if existing:
-            saved = json.loads(stage_cipher.decrypt(existing[:12], existing[12:], key))
-            if saved["novel_id"] != novel_id or not saved["content"]:
-                raise ValueError("Invalid stage")
-            return novel_id
-    except Exception:
-        raise ApplicationError("Cannot read Pixiv chapter", type="ChapterStoreException") from None
-    novel = fetch_pixiv_novel(request)
-    raw = json.dumps(novel, ensure_ascii=False, separators=(",", ":")).encode()
-    nonce = os.urandom(12)
-    try:
-        data = nonce + stage_cipher.encrypt(nonce, raw, key)
-        # A duplicate execution cannot replace a completed chapter with a later revision.
-        if not stage_redis.set(key, data, ex=STAGE_TTL, nx=True):
-            existing = stage_redis.get(key)
-            if not existing or stage_cipher.decrypt(existing[:12], existing[12:], key) != raw:
-                raise ValueError("Conflicting stage")
-    except Exception:
-        raise ApplicationError("Cannot stage Pixiv chapter", type="ChapterStoreException") from None
-    return novel_id
+    return stage_chapter(request, stage_redis, stage_cipher, fetch_pixiv_novel)
 
 
 @activity.defn(name="lookup_pixiv_novel")
 def lookup_pixiv_novel(request: dict[str, Any]) -> dict[str, Any]:
-    """Resolve an exact novel ID using metadata only; never fetch the body for a search screen."""
+    """按编号读取元数据，搜索页无需获取正文。"""
     token = request.get("refresh_token", "")
     api, _, _ = clients.get(token)
     novel_id = int(request["novel_id"])
@@ -545,10 +324,10 @@ async def main() -> None:
     controls = TrafficController(redis_client)
     stage_redis = redis_client
     stage_cipher = AESGCM(hashlib.sha256(master_key.encode()).digest())
-    clients = PixivClientManager(settings=ProxySettings(redis_client, master_key,
+    clients = PixivClientManager(request_slot=request_slot, settings=ProxySettings(redis_client, master_key,
             os.getenv("PIXIV_PROXY", ""), os.getenv("PIXIV_PROXY_USERNAME", ""),
             os.getenv("PIXIV_PROXY_PASSWORD", "")))
-    # Pixiv calls remain synchronous; the live limiter governs outbound requests.
+    # 同步调用源站，实际并发由动态限流器控制。
     with ThreadPoolExecutor(max_workers=WORKER_CAPACITY) as executor:
         worker = Worker(client, task_queue=TASK_QUEUE,
                         activities=[verify_pixiv_token, search_pixiv_novels,

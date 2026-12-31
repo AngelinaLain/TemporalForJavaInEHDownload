@@ -1,12 +1,17 @@
 package com.checker.service.activity.workflow;
 
-import com.checker.service.dedupe.DedupeReviewService;
-import com.checker.dedupe.DedupeSettings;
-import com.checker.shared.DownloadStatus;
-import com.checker.entity.EhGalleriesEntity;
 import com.checker.dao.catalog.EhGalleriesMapper;
+import com.checker.dedupe.DedupeSettings;
+import com.checker.entity.EhGalleriesEntity;
+import com.checker.service.dedupe.DedupeReviewService;
+import com.checker.service.dedupe.GalleryDownloadClaimService;
+import com.checker.shared.DownloadStatus;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import java.util.List;
 import java.util.Set;
@@ -15,12 +20,52 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DatabaseActivityDedupeSettingsTest {
+    @Configuration(proxyBeanMethods = false)
+    @EnableTransactionManagement
+    static class Transactions {}
+
+    /** 通过真实的 Spring 代理调用服务，验证候选锁与画廊行锁都在同一事务中。 */
+    @Test void rollsBackClaimIfReviewFailsAfterLocking() {
+        var galleries = mock(EhGalleriesMapper.class);
+        var reviews = mock(DedupeReviewService.class);
+        var manager = mock(PlatformTransactionManager.class);
+        var transaction = mock(TransactionStatus.class);
+        when(manager.getTransaction(any())).thenReturn(transaction);
+        var gallery = new EhGalleriesEntity();
+        gallery.setGid(42L);
+        gallery.setCandidateKey("bucket");
+        gallery.setDownloadStatus(DownloadStatus.PENDING.getValue());
+        when(galleries.selectById(42L)).thenReturn(gallery);
+        when(galleries.selectGalleryForUpdate(42L)).thenReturn(gallery);
+        var failure = new IllegalStateException("模拟读取审核配置失败");
+        when(reviews.settingsSnapshot()).thenThrow(failure);
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(Transactions.class, GalleryDownloadClaimService.class);
+            context.registerBean(EhGalleriesMapper.class, () -> galleries);
+            context.registerBean(DedupeReviewService.class, () -> reviews);
+            context.registerBean(PlatformTransactionManager.class, () -> manager);
+            context.refresh();
+            var claims = context.getBean(GalleryDownloadClaimService.class);
+            var activity = new DatabaseActivityImpl(null, null, claims, null);
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> activity.claimGalleryForDownload(42L)));
+            var order = inOrder(manager, galleries, reviews);
+            order.verify(manager).getTransaction(any());
+            order.verify(galleries).selectById(42L);
+            order.verify(galleries).ensureDedupeLock("bucket");
+            order.verify(galleries).lockDedupeCandidate("bucket");
+            order.verify(galleries).selectGalleryForUpdate(42L);
+            order.verify(reviews).settingsSnapshot();
+            order.verify(manager).rollback(transaction);
+            verify(manager, never()).commit(any());
+        }
+    }
+
     @Test void oneDownloadClaimUsesOneSnapshotForReviewHoldingClusteringAndScores() {
         EhGalleriesMapper galleries = mock(EhGalleriesMapper.class);
         DedupeReviewService reviews = mock(DedupeReviewService.class);
-        DatabaseActivityImpl activity = new DatabaseActivityImpl();
-        ReflectionTestUtils.setField(activity, "galleriesMapper", galleries);
-        ReflectionTestUtils.setField(activity, "dedupeReviewService", reviews);
+        var claims = new GalleryDownloadClaimService(galleries, reviews);
+        DatabaseActivityImpl activity = new DatabaseActivityImpl(null, null, claims, null);
         EhGalleriesEntity gallery = new EhGalleriesEntity();
         gallery.setGid(42L); gallery.setCandidateKey("bucket"); gallery.setDownloadStatus(DownloadStatus.PENDING.getValue());
         List<EhGalleriesEntity> bucket = List.of(gallery);
